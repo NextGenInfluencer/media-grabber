@@ -3,7 +3,7 @@ from flask import Blueprint, jsonify, request
 
 import upscale
 import upscale_video
-from ai_core import catalog, engines, gpu, hardware, llm, models, settings
+from ai_core import catalog, engines, gpu, hardware, llm, models, settings, setup_plan
 from ai_core.errors import AIUnavailable, ConsentRequired
 
 bp = Blueprint('ai', __name__, url_prefix='/api/ai')
@@ -84,6 +84,12 @@ def set_profile():
         raise ValueError('Unknown profile.')
     settings.update(lambda data: data.__setitem__('profile_override', value))
     return jsonify(_profile_payload())
+
+
+@bp.get('/setup')
+def get_setup():
+    """What the setup screen shows: what people can do, and what this PC still needs for it."""
+    return jsonify(setup_plan.plan(request.args.get('hint')))
 
 
 @bp.get('/catalog')

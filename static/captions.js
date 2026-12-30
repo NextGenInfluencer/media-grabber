@@ -684,10 +684,25 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         const key=statusKey(),failed=project.state==='error',before=statusTold;
         statusTold=key;
         if(project.state==='busy') say(project.status);
-        else if(failed&&key!==errorClosed) { say(project.status,true); offerSetup(project.setup_hint); }
+        else if(failed&&key!==errorClosed) { say(project.status,true); offerSetup(project.setup_hint); if(key!==before) setUpSince(); }
         else if(!failed&&key!==before) say(project.status);
         else if(/…$/.test($('status').textContent)) say('');  // it was about work that is done now
     }
+    /** The project remembers that something was missing on this PC, also after it was set up and the app restarted. Then say how to go on instead. */
+    async function setUpSince() {
+        const hint=project?.setup_hint,key=statusKey();
+        if(!hint||project.state!=='error'||key===errorClosed||!await window.aiSetupReady?.(hint)||statusKey()!==key) return;
+        errorClosed=key;
+        say(T('Everything for this is on your PC now. You can go on where you stopped.'));
+        if(!project.cues.length) $('getCaptions').hidden=false;
+    }
+    window.addEventListener('ai-setup-says',event=>say(event.detail));
+    window.addEventListener('ai-setup-changed',()=>{
+        const status=$('status');
+        if(project?.state==='error') setUpSince();
+        else if(status.querySelector('.status-setup')) say('');  // the message of a button that was pressed too early
+        if(project&&translationModelsLoaded) refreshTranslationModels();
+    });
     /** Append a [Set up AI] action to the status line for a missing local model (never auto-downloads). */
     function offerSetup(hint) {
         if (!hint || typeof window.openAISetup !== 'function') return;

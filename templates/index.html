@@ -37,11 +37,11 @@
     <link rel="stylesheet" href="/static/app.css?v=6.6">
     <link rel="stylesheet" href="/static/library.css?v=7">
     <link rel="stylesheet" href="/static/creators.css?v=1">
-    <link rel="stylesheet" href="/static/ai_setup.css?v=6.2">
+    <link rel="stylesheet" href="/static/ai_setup.css?v=7">
     <script src="/texts.js"></script>
     <script src="/static/i18n.js?v=1"></script>
     <script src="/static/app_shell.js?v=7.1" defer></script>
-    <script src="/static/ai_setup.js?v=6.2" defer></script>
+    <script src="/static/ai_setup.js?v=7" defer></script>
 </head>
 <body class="mg">
 
@@ -1756,8 +1756,10 @@
             updateExpectedSize();
         }
 
+        window.addEventListener('ai-setup-changed', loadUpscaleInfo);
+
         function openUpscaleSetup() {
-            window.openAISetup(upscaleInfo.sharper.item, { pack: false, onClose: loadUpscaleInfo });
+            window.openAISetup(upscaleInfo.sharper.item, { onClose: loadUpscaleInfo });
         }
 
         function chooseUpscale(input, value) {
@@ -2788,7 +2790,7 @@
 
         // ─── AI Engine Pack Management ───
         // Python AI packages (status only). Installs and the header profile badge live in
-        // static/ai_setup.js, which always shows the itemized notice before anything downloads.
+        // static/ai_setup.js, which always shows the parts, sizes and licenses before anything downloads.
         let currentAiStatus = {all_installed: false, whisper: false, torch: false, is_installing: false};
 
         async function fetchAiStatus() {

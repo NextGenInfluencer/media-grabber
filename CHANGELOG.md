@@ -1,5 +1,17 @@
 # Changelog
 
+## [v1.3.1] - not released yet
+
+### Setting up subtitles and translation
+- **The setup screen says first whether everything is ready.** When it is, there is one button that takes you back to your video, and no empty boxes that look broken.
+- It lists what you can do, such as getting the words of a song, translating them or removing a background, instead of model names. Each line says if it is needed or optional, and its size.
+- The right parts for your PC are picked before you start, so one button downloads the AI pack and the models together. There is one restart, at the end. A second translator is now an extra, which makes the first download smaller on many PCs.
+- You can close the window and go on working while it downloads. When something fails, the rest goes on, and **Try again** continues from where it was.
+- After the restart, Captions Studio no longer says that something is missing when it is there. It says that you can go on.
+- The app waits until it is back before it opens your page again after a restart, and says why when it can't restart yet.
+- Model names, makers, licenses, sizes and the kind of PC are under **Details**.
+- PCs with little memory are offered the smaller models that fit.
+
 ## [v1.3.0] - 2026-12-30
 
 ### This version needs the installer, once

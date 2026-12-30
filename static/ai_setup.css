@@ -118,3 +118,45 @@
 .ais-choice-about { font-size: 13px; font-weight: 400; line-height: 1.4; opacity: .8; }
 .ais-suggestions { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0; }
 .ais-suggestion { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #7ee2a0; background: rgba(48, 209, 88, .14); }
+
+/* Setting up: first whether it works, then what people can do with it, then the details */
+.ais-hero { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border-radius: 12px; background: var(--mg-ground); }
+.ais-hero-sign { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; font-weight: 700;
+  background: rgba(255, 255, 255, .1); }
+.ais-hero.ready { background: rgba(48, 209, 88, .1); }
+.ais-hero.ready .ais-hero-sign { background: #30d158; color: #06230d; }
+.ais-hero:is(.failed, .blocked, .restart) { background: rgba(255, 200, 97, .1); }
+.ais-hero:is(.failed, .blocked, .restart) .ais-hero-sign { background: var(--mg-warn); color: var(--mg-on-warn); }
+.ais-hero-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ais-hero h3 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.3; }
+.ais-hero p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--mg-muted); }
+.ais-hero .ais-hero-now { overflow-wrap: anywhere; }
+.ais-goals { border-radius: 10px; background: var(--mg-ground); }
+.ais-goal { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; }
+.ais-goal + .ais-goal { border-top: 1px solid rgba(255, 255, 255, .06); }
+label.ais-goal { cursor: pointer; }
+label.ais-goal:hover .ais-goal-title { text-decoration: underline; text-decoration-color: rgba(255, 255, 255, .3); text-underline-offset: 3px; }
+.ais-goal-sign { flex: none; width: 20px; min-height: 20px; display: grid; place-items: center; font-weight: 700; color: var(--mg-muted); }
+.ais-goal.ready .ais-goal-sign { color: #7ee2a0; }
+.ais-goal-sign input { width: 18px; height: 18px; margin: 0; accent-color: var(--mg-accent); cursor: pointer; }
+.ais-goal-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ais-goal-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.ais-goal-title .ais-chip { padding: 0 8px; font-size: 12px; }
+.ais-chip.needed { background: rgba(255, 90, 69, .16); border-color: rgba(255, 90, 69, .5); color: #ff9a8d; }
+.ais-goal-size { flex: none; font-size: 13px; line-height: 20px; color: var(--mg-muted); }
+.ais-goal > .ais-chip { flex: none; }
+.ais-progress { display: block; }
+.ais-foot:has(.ais-agree) { flex-wrap: wrap; }
+.ais-agree { flex: 1 0 100%; font-size: 13px; line-height: 1.5; color: var(--mg-muted); }
+.ais-agree .ais-check { margin-top: 8px; }
+.ais-textlink { padding: 0; border: 0; background: none; font: inherit; color: var(--mg-text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.ais-details > summary { width: fit-content; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--mg-muted); }
+.ais-details > summary:hover { color: var(--mg-text); }
+.ais-details-in { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
+.ais-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; }
+.ais-goal input:focus-visible, .ais-textlink:focus-visible, .ais-details > summary:focus-visible { outline: 2px solid var(--mg-text); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .ais-body { padding: 14px; }
+  .ais-foot { flex-wrap: wrap; padding: 12px 14px; }
+  .ais-foot > .ais-btn.primary { flex: 1 0 100%; }
+}

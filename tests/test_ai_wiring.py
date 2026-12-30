@@ -413,10 +413,10 @@ class SetupUIStaticTests(unittest.TestCase):
                 present(self, '/static/ai_setup.js', html, 'html')
                 present(self, '/static/ai_setup.css', html, 'html')
 
-    def test_engine_pack_install_reviews_notice_and_accepts(self):
+    def test_downloads_name_their_licenses_and_accept(self):
         script = read('static/ai_setup.js')
         for expected in ('/api/install_ai/notice', 'accept: true', '/api/ai/install', 'accept_license',
-                         '/api/ai/notice/', '/api/ai/storage', '/api/ai/remove', '/api/ai/engines',
+                         '/api/ai/setup', 'With the download you accept the licenses of its parts.', '/api/ai/storage', '/api/ai/remove', '/api/ai/engines',
                          'window.openAISetup', 'window.openAIStorage', 'window.openAIEngines', 'window.ensureNoticeAccepted',
                          'Personal / non-commercial use only'):
             present(self, expected, script, 'script')

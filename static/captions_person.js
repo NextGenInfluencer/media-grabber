@@ -73,6 +73,7 @@ const CaptionPerson = (() => {
             await host.job('person', {});
         }
         for (const {start} of boxes) start.onclick = host.act(begin);
+        window.addEventListener?.('ai-setup-changed', () => { asked = ''; look(); });
 
         /** Say so when the person hides most of the words at the red line. `hidden` is a share from 0 to 1, or null when it cannot be told. */
         function covered(hidden) {

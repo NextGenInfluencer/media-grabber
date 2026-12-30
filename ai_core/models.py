@@ -245,7 +245,7 @@ def live_size(item):
     return total, ('live' if live and item.get('files') else 'catalog')
 
 
-def _closure(item_id):
+def closure(item_id):
     """Item plus companions (recursively), installation order: engines → nodes → models."""
     seen, order = set(), []
 
@@ -274,6 +274,11 @@ def _disk_free(path):
     return 0
 
 
+def free_space():
+    """Bytes free where the models go."""
+    return _disk_free(paths.MODELS_DIR)
+
+
 def notice(item_id):
     item = catalog.get(item_id)
     states = status()
@@ -281,7 +286,7 @@ def notice(item_id):
     size, size_source = live_size(item)
     companions = []
     download = 0 if states[item_id]['installed'] else (size or 0)
-    for companion_id in _closure(item_id)[:-1]:
+    for companion_id in closure(item_id)[:-1]:
         companion = catalog.get(companion_id)
         installed = states[companion_id]['installed']
         companions.append({'id': companion_id, 'name': companion['name'], 'kind': companion['kind'],
@@ -322,7 +327,7 @@ def start_install(item_id, accept_license=False):
     item = catalog.get(item_id)
     if item.get('retired'):
         raise ValueError(f'{item["name"]} is no longer used by the app and cannot be installed.')
-    plan = _closure(item_id)
+    plan = closure(item_id)
     states = status()
     pending = [i for i in plan if not (states[i]['installed'] and states[i]['verified'])]
     accepted = settings.accepted_licenses()
