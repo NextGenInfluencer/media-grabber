@@ -1,6 +1,6 @@
 # Changelog
 
-## [v1.3.1] - not released yet
+## [v1.3.1] - 2026-12-31
 
 ### Setting up subtitles and translation
 - **The setup screen says first whether everything is ready.** When it is, there is one button that takes you back to your video, and no empty boxes that look broken.
