@@ -1,0 +1,293 @@
+/* Shared look for every page: colour tokens, controls, dialogs, the main menu and the
+ * Captions Studio header. Screens of the main page are styled in app.css.
+ * Everything here is prefixed (mg-, rail-, header-) so it can sit next to page styles. */
+
+:root {
+  color-scheme: dark;
+  --mg-ground: #1a1b1e;
+  --mg-panel: #232427;
+  --mg-control: #303237;
+  --mg-control-hover: #3b3e44;
+  --mg-line: #34363b;
+  --mg-text: #f3f3f1;
+  --mg-muted: #b4b6bc;
+  --mg-accent: #ff5a45;          /* the one main action on a screen */
+  --mg-accent-hover: #ff7462;
+  --mg-on-accent: #1a0502;
+  --mg-translate: #66d0e0;       /* translation only */
+  --mg-on-translate: #04242a;
+  --mg-warn: #ffc861;            /* needs your attention */
+  --mg-on-warn: #2a1c00;
+  --mg-good: #7fd6a0;
+  --mg-bad: #ff9a8d;
+  --mg-radius: 8px;
+  --mg-font: "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans KR", sans-serif;
+}
+/* Chinese, Japanese and Korean share many characters but draw them differently, so each has its own font of Windows. */
+:root:lang(ja) { --mg-font: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif; }
+:root:lang(zh) { --mg-font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+:root:lang(ko) { --mg-font: "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", "Noto Sans KR", sans-serif; word-break: keep-all; }
+
+/* ─── Buttons ─── */
+.mg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--mg-radius);
+  background: var(--mg-control);
+  color: var(--mg-text);
+  font: 500 13px/1.2 var(--mg-font);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .12s ease;
+}
+.mg-btn:hover:not(:disabled) { background: var(--mg-control-hover); }
+.mg-btn:disabled { opacity: .5; cursor: default; }
+.mg-btn.is-main { background: var(--mg-accent); color: var(--mg-on-accent); font-weight: 650; }
+.mg-btn.is-main:hover:not(:disabled) { background: var(--mg-accent-hover); }
+.mg-btn.is-quiet { background: transparent; color: var(--mg-muted); }
+.mg-btn.is-quiet:hover:not(:disabled) { background: var(--mg-control); color: var(--mg-text); }
+.mg-btn.is-danger { color: var(--mg-bad); }
+.mg-btn.is-small { min-height: 30px; padding: 0 10px; }
+.mg-btn.is-icon { width: 34px; padding: 0; flex-shrink: 0; }
+.mg-btn.is-small.is-icon { width: 30px; }
+
+.mg-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mg-text);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: #6d7078;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.mg-link:hover { text-decoration-color: currentColor; }
+
+/* ─── Fields ─── */
+.mg-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mg-field > label, .mg-label { font: 500 13px/1.35 var(--mg-font); color: var(--mg-muted); }
+.mg-hint { margin: 0; font: 400 13px/1.45 var(--mg-font); color: var(--mg-muted); }
+
+.mg-input, .mg-select {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--mg-line);
+  border-radius: var(--mg-radius);
+  background-color: var(--mg-ground);
+  color: var(--mg-text);
+  font: 400 13px/1.2 var(--mg-font);
+}
+.mg-select {
+  appearance: none;
+  padding-right: 30px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23b4b6bc' stroke-width='1.6'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+.mg-input:hover, .mg-select:hover { border-color: #4a4d54; }
+.mg-input::placeholder { color: #93969d; opacity: 1; }
+
+.mg-check { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font: 400 13px/1.4 var(--mg-font); color: var(--mg-text); }
+.mg-check input {
+  appearance: none;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid #7d8088;
+  border-radius: 5px;
+  background: transparent center / 12px no-repeat;
+  cursor: pointer;
+}
+.mg-check:hover input { border-color: var(--mg-text); }
+.mg-check input:checked {
+  border-color: var(--mg-text);
+  background-color: var(--mg-text);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%231a1b1e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.4 2.4 2.4 4.6-5.2'/%3E%3C/svg%3E");
+}
+.mg-check small { display: block; font-size: 13px; color: var(--mg-muted); }
+
+/* A row of choices where one is picked */
+.mg-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.mg-choice {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--mg-radius);
+  background: var(--mg-control);
+  color: var(--mg-text);
+  font: 500 13px/1.2 var(--mg-font);
+  cursor: pointer;
+}
+.mg-choice:hover { background: var(--mg-control-hover); }
+.mg-choice:disabled { opacity: .5; pointer-events: none; }
+.mg-choice.active, .mg-choice[aria-pressed="true"], .mg-choice[aria-current="page"] { background: var(--mg-text); color: var(--mg-ground); }
+
+.mg-bar { height: 4px; border-radius: 2px; background: var(--mg-control); overflow: hidden; }
+.mg-bar > div { height: 100%; width: 0; border-radius: 2px; background: var(--mg-text); transition: width .3s ease; }
+
+:where(.mg-btn, .mg-link, .mg-choice, .mg-input, .mg-select, .mg-check input, .rail-item, summary):focus-visible {
+  outline: 2px solid var(--mg-text);
+  outline-offset: 2px;
+}
+
+/* ─── Dialogs ─── */
+.mg-overlay { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(10, 10, 12, .72); }
+.mg-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(86vh, 820px);
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--mg-panel);
+  color: var(--mg-text);
+  font: 400 14px/1.5 var(--mg-font);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .5);
+  overflow: hidden;
+}
+.mg-dialog.is-wide { width: min(960px, 100%); }
+dialog.mg-dialog:not([open]) { display: none; }
+dialog.mg-dialog { margin: auto; }
+dialog.mg-dialog::backdrop { background: rgba(10, 10, 12, .72); }
+.mg-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px 14px 24px; }
+.mg-dialog-head h2 { margin: 0; font: 650 18px/1.3 var(--mg-font); }
+.mg-dialog-body { flex: 1; min-height: 0; padding: 4px 24px 20px; overflow-y: auto; }
+.mg-dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--mg-line); }
+.mg-dialog-foot .push { margin-right: auto; }
+
+/* ─── Main menu ─── */
+.app-nav-rail {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 212px;
+  height: 100vh;
+  padding: 20px 12px 12px;
+  background: var(--mg-panel);
+  font-family: var(--mg-font);
+  user-select: none;
+}
+.rail-brand { padding: 0 12px 20px; font-size: 15px; font-weight: 650; color: var(--mg-text); white-space: nowrap; }
+.rail-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.rail-scroll, .rail-footer { display: flex; flex-direction: column; gap: 2px; }
+.rail-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--mg-radius);
+  background: transparent;
+  color: var(--mg-muted);
+  font: 500 14px/1.2 var(--mg-font);
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rail-item i { width: 18px; font-size: 15px; text-align: center; }
+.rail-item:hover { background: #2a2c30; color: var(--mg-text); }
+.rail-item.active { background: var(--mg-control); color: var(--mg-text); }
+.rail-label { flex: 1; min-width: 0; white-space: normal; overflow-wrap: break-word; }
+.rail-count { min-width: 20px; padding: 2px 6px; border-radius: 10px; background: var(--mg-text); color: var(--mg-ground); font-size: 12px; font-weight: 650; text-align: center; }
+.rail-update { margin-bottom: 8px; }
+
+@media (max-width: 900px) {
+  .app-nav-rail { width: 64px; }
+  .rail-brand, .rail-label { display: none; }
+  .rail-item { position: relative; justify-content: center; padding: 0; }
+  .rail-count { position: absolute; top: 3px; right: 3px; min-width: 16px; padding: 1px 4px; font-size: 11px; }
+}
+
+/* ─── Captions Studio header ─── */
+.header-home-btn,
+details.header-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--mg-radius);
+  background: var(--mg-control);
+  color: var(--mg-text);
+  font: 500 13px/1.2 var(--mg-font);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.header-home-btn:hover,
+details.header-menu > summary:hover,
+details.header-menu[open] > summary { background: var(--mg-control-hover); }
+details.header-menu { position: relative; flex-shrink: 0; }
+details.header-menu > summary::-webkit-details-marker { display: none; }
+.header-menu-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 215px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--mg-control);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+}
+.header-menu-panel.align-right { left: auto; right: 0; min-width: 245px; }
+.header-menu-panel .header-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mg-text);
+  font: 400 13px/1.2 var(--mg-font);
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.header-menu-panel .header-menu-item[hidden] { display: none; }
+.header-menu-panel .header-menu-item:hover:not(:disabled) { background: var(--mg-control-hover); }
+.header-menu-panel .header-menu-item:disabled { opacity: .45; cursor: default; }
+.header-menu-divider { height: 1px; margin: 4px 0; background: #44474e; }
+.header-menu-field { display: flex; flex-direction: column; gap: 5px; padding: 6px 10px; font: 400 13px/1.3 var(--mg-font); color: var(--mg-muted); }
+.header-menu-field select { width: 100%; max-width: none; height: 34px; padding: 0 8px; border: 1px solid var(--mg-line); border-radius: var(--mg-radius); background: var(--mg-ground); color: var(--mg-text); font-size: 13px; }
+.header-icon-group { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.header-icon-group button { min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--mg-radius); background: transparent; }
+.header-icon-group button:hover:not(:disabled) { background: var(--mg-control); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mg-btn, .mg-bar > div { transition: none; }
+}
+
+/* The exit question of the app's own window */
+dialog.mg-dialog.exit-question { width: min(500px, calc(100% - 48px)); padding: 0 !important; } /* Captions Studio pads every dialog */
+.exit-question form { margin: 0; padding: 0; }
+.exit-question p { margin: 0 0 10px; color: var(--mg-text); font: 400 14px/1.5 var(--mg-font); }
+.exit-question .mg-dialog-foot { flex-wrap: wrap; }
+.exit-question .mg-check[hidden] { display: none; }

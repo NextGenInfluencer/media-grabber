@@ -1,0 +1,98 @@
+"""Subprocess facade with per-worker cancellation, without patching other libraries."""
+import contextlib
+import os
+import subprocess as _subprocess
+import threading
+
+CANCELLED = 'Cancelled by user'
+_context = threading.local()
+_cancel_generation = 0
+
+def begin_job():
+    _context.generation = _cancel_generation
+
+def end_job():
+    if hasattr(_context, 'generation'):
+        del _context.generation
+
+def cancel_all():
+    global _cancel_generation
+    _cancel_generation += 1
+
+def cancellation_check():
+    generation = getattr(_context, 'generation', _cancel_generation)
+    callback = getattr(_context, 'cancelled', None)
+    return lambda: generation != _cancel_generation or bool(callback and callback())
+
+def __getattr__(name):
+    return getattr(_subprocess, name)
+
+def check_cancelled():
+    if cancellation_check()():
+        raise RuntimeError(CANCELLED)
+
+@contextlib.contextmanager
+def cancellation_scope(cancelled):
+    old = getattr(_context, 'cancelled', None)
+    _context.cancelled = cancelled
+    try:
+        check_cancelled()
+        yield
+        check_cancelled()
+    finally:
+        _context.cancelled = old
+
+def _kill_tree(process):
+    if process is None or process.poll() is not None:
+        return
+    if os.name == 'nt':
+        try:
+            _subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True, timeout=2,
+                            creationflags=_subprocess.CREATE_NO_WINDOW)
+        except (_subprocess.SubprocessError, OSError):
+            pass
+    if process.poll() is None:
+        process.kill()
+
+
+class Popen(_subprocess.Popen):
+    def __init__(self, *args, **kwargs):
+        check_cancelled()
+        cancelled = cancellation_check() if hasattr(_context, 'generation') or getattr(_context, 'cancelled', None) else None
+        if os.name == 'nt':
+            kwargs['creationflags'] = kwargs.get('creationflags', 0) | _subprocess.CREATE_NO_WINDOW
+        super().__init__(*args, **kwargs)
+        if cancelled:
+            def watch():
+                while self.poll() is None:
+                    if cancelled():
+                        _kill_tree(self)
+                        return
+                    threading.Event().wait(0.2)
+            threading.Thread(target=watch, daemon=True).start()
+
+def run(args, *, input=None, capture_output=False, timeout=None, check=False, **kwargs):
+    if input is not None:
+        kwargs['stdin'] = _subprocess.PIPE
+    if capture_output:
+        kwargs['stdout'] = kwargs['stderr'] = _subprocess.PIPE
+    with Popen(args, **kwargs) as process:
+        try:
+            stdout, stderr = process.communicate(input, timeout=timeout)
+        except BaseException:
+            _kill_tree(process)
+            process.communicate()
+            raise
+        check_cancelled()
+        if check and process.returncode:
+            raise _subprocess.CalledProcessError(process.returncode, args, stdout, stderr)
+        return _subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+
+def media_entries(info):
+    if not isinstance(info, dict):
+        return
+    if info.get('_type') in ('playlist', 'multi_video'):
+        for child in info.get('entries') or []:
+            yield from media_entries(child)
+    else:
+        yield info

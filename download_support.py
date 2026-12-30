@@ -1,0 +1,1415 @@
+"""Downloader support: login sessions, Instagram posts/profiles, gallery-dl fallbacks, storage helpers.
+
+Rules this module follows:
+* Downloaded media is stored byte-exact. Derived copies (``normalized_copy``) live outside the library.
+* Instagram is asked once per post (single extraction); login walls fail fast with one clear message.
+* A download only succeeds when files were actually created by this run.
+* Session choices are platform-aware and every cookies.txt use resolves to one absolute stored path.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import urllib.parse
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+import imageio_ffmpeg
+import requests
+import yt_dlp
+import yt_dlp.extractor.instagram
+
+import job_process as subprocess
+from media_safety import MEDIA_EXTENSIONS, safe_media_name
+
+_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+    'Referer': 'https://www.instagram.com/'
+}
+
+IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic'}
+VIDEO_EXTENSIONS = {'.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi'}
+DEFAULT_IG_VIDEO_FORMAT = 'bv*+ba/b'
+# The largest picture first. Only between equally large ones, H.264 wins: every editor and phone opens it. Without it
+# comes H.265, then VP9, then AV1.
+FORMAT_ORDER = ['lang', 'quality', 'res', 'fps', 'vcodec:h264']
+_IMAGE_SIGNATURES = ((b'\xff\xd8\xff', '.jpg'), (b'\x89PNG\r\n', '.png'), (b'GIF8', '.gif'))
+_RESERVED_IG_PATHS = {'p', 'reel', 'reels', 'stories', 'tv', 'explore', 'direct', 'accounts', 'api',
+                      'graphql', 'about', 'developer', 'share'}
+_IG_POST_SEGMENTS = {'p', 'reel', 'reels', 'tv'}
+INSTAGRAM_REQUEST_PAUSE = '3-6'  # seconds between gallery-dl's requests for one post
+_LOGIN_MARKERS = (
+    'login required', 'login_required', 'redirect to login', 'accounts/login', 'not logged in',
+    '--cookies', '401 unauthorized',
+    'authorizationerror', 'authenticationerror', 'locked behind the login', 'this account is private',
+)
+# Looked for before the login words: with these, signing in again changes nothing.
+_SLOW_DOWN_MARKERS = ('rate-limit', 'rate limit', 'http error 429', "'429 ", '429 too many', 'too many requests', 'please wait a few minutes')
+_CONFIRM_MARKERS = ('checkpoint_required', 'challenge page', '/challenge/')
+_CHROMIUM_COOKIE_MARKERS = ('could not copy chrome cookie database', 'failed to decrypt with dpapi',
+                            'app-bound', 'database is locked', 'failed to decrypt cookie')
+_PLATFORM_FOLDERS = (
+    (('youtube.com', 'youtu.be', 'youtube-nocookie.com'), 'YouTube'),
+    (('instagram.com', 'instagr.am'), 'Instagram'),
+    (('tiktok.com',), 'TikTok'),
+    (('twitter.com', 'x.com'), 'Twitter'),
+)
+
+
+# --- Login sessions (cookies) --------------------------------------------------------------
+# The imported cookies.txt lives in the user-data folder under cookies/cookies.txt. Its contents are
+# never logged or returned by any endpoint; only aggregate metadata (domain count, age) is exposed.
+
+MAX_COOKIE_FILE_BYTES = 2 * 1024 * 1024
+NETSCAPE_HEADER = '# Netscape HTTP Cookie File'
+_COOKIE_FILE_HEADERS = ('# Netscape HTTP Cookie File', '# HTTP Cookie File')
+_HTTPONLY_PREFIX = '#HttpOnly_'
+APP_DIR = Path(__file__).resolve().parent
+
+ANONYMOUS = 'none'
+COOKIES_FILE = 'cookies.txt'
+CHROMIUM_WINDOWS_NOTE = ("Chrome/Edge use App-Bound Encryption on Windows: export cookies.txt with the "
+                         "'Get cookies.txt LOCALLY' extension, then Import.")
+
+
+class CookieError(ValueError):
+    """Raised when a login-session choice cannot be used; the message is user-facing."""
+
+
+def data_dir() -> Path:
+    """User-data root shared with the rest of the app (honours MEDIA_GRABBER_DATA_DIR)."""
+    configured = os.environ.get('MEDIA_GRABBER_DATA_DIR')
+    return Path(configured) if configured else Path.home() / 'Documents' / 'Media Grabber'
+
+
+def stored_cookie_path() -> Path:
+    return data_dir() / 'cookies' / COOKIES_FILE
+
+
+def browser_options(platform: str | None = None) -> dict:
+    """Session choices that actually work on the given platform (defaults to ``sys.platform``)."""
+    platform = platform or sys.platform
+    anonymous = {'value': ANONYMOUS, 'label': 'Anonymous (public posts)'}
+    imported = {'value': COOKIES_FILE, 'label': 'Import cookies.txt…'}
+    if platform == 'win32':
+        options = [anonymous, {'value': 'firefox', 'label': 'Firefox (recommended)'}, imported]
+        note = CHROMIUM_WINDOWS_NOTE
+    else:
+        browsers = [('chrome', 'Chrome'), ('firefox', 'Firefox'), ('edge', 'Edge')]
+        if platform == 'darwin':
+            browsers.append(('safari', 'Safari'))
+        options = [anonymous, *({'value': value, 'label': f'{label} profile'} for value, label in browsers), imported]
+        note = ''
+    return {'platform': platform, 'options': options, 'note': note}
+
+
+def _allowed_browsers(platform: str | None = None) -> set[str]:
+    return {option['value'] for option in browser_options(platform)['options']} - {ANONYMOUS, COOKIES_FILE}
+
+
+def cookie_options(browser: str | None, platform: str | None = None) -> tuple[dict, list[str]]:
+    """Translate a session choice into a yt-dlp options patch and gallery-dl CLI arguments.
+
+    Every cookies.txt reference resolves to the single absolute stored path.
+    """
+    choice = (browser or ANONYMOUS).strip().lower()
+    if choice in {ANONYMOUS, ''}:
+        return {}, []
+    if choice == COOKIES_FILE:
+        migrate_legacy_cookies()
+        path = stored_cookie_path()
+        if not path.is_file():
+            raise CookieError('No cookies.txt imported yet. Choose "Import cookies.txt…" and select your exported file.')
+        return {'cookiefile': str(path)}, ['--cookies', str(path)]
+    if choice in _allowed_browsers(platform):
+        return {'cookiesfrombrowser': (choice, None, None, None)}, ['--cookies-from-browser', choice]
+    if choice in {'chrome', 'edge', 'brave', 'chromium', 'opera', 'vivaldi'}:
+        raise CookieError(CHROMIUM_WINDOWS_NOTE)
+    raise CookieError(f'"{browser}" is not available on this computer. Choose Anonymous, Firefox or Import cookies.txt.')
+
+
+def _cookie_domain(line: str) -> str | None:
+    """Return the cookie domain of a valid Netscape data line, else None."""
+    if line.startswith(_HTTPONLY_PREFIX):
+        line = line[len(_HTTPONLY_PREFIX):]
+    fields = line.split('\t')
+    if len(fields) != 7:
+        return None
+    domain, subdomains, path, secure, expiry, name, _value = fields
+    if not domain or not name or not path.startswith('/'):
+        return None
+    if subdomains.upper() not in {'TRUE', 'FALSE'} or secure.upper() not in {'TRUE', 'FALSE'}:
+        return None
+    if not expiry.lstrip('-').isdigit():
+        return None
+    return domain.lstrip('.').lower()
+
+
+def parse_cookie_text(text: str) -> dict:
+    """Validate Netscape cookies.txt content; returns counts only (never values)."""
+    lines = text.lstrip('\ufeff').splitlines()
+    has_header = bool(lines) and lines[0].strip().startswith(_COOKIE_FILE_HEADERS)
+    domains: set[str] = set()
+    cookies = invalid = 0
+    for raw in lines:
+        line = raw.rstrip('\r\n')
+        if not line.strip() or (line.startswith('#') and not line.startswith(_HTTPONLY_PREFIX)):
+            continue
+        domain = _cookie_domain(line)
+        if domain is None:
+            invalid += 1
+            continue
+        cookies += 1
+        domains.add(domain)
+    if cookies == 0:
+        raise CookieError('This is not a Netscape cookies.txt file (no tab-separated cookie lines found). '
+                          "Export it with the 'Get cookies.txt LOCALLY' extension.")
+    return {'has_header': has_header, 'cookies': cookies, 'domains': sorted(domains), 'invalid_lines': invalid}
+
+
+def import_cookie_bytes(raw: bytes) -> dict:
+    """Validate and store an uploaded cookies.txt atomically. Returns status metadata."""
+    if not raw:
+        raise CookieError('The selected file is empty.')
+    if len(raw) > MAX_COOKIE_FILE_BYTES:
+        raise CookieError('cookies.txt is larger than 2 MB. Export only the sites you need.')
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError as exc:
+        raise CookieError('cookies.txt must be a UTF-8 text file.') from exc
+    parse_cookie_text(text)
+    body = text.replace('\r\n', '\n').replace('\r', '\n')
+    if not body.lstrip().startswith(_COOKIE_FILE_HEADERS):
+        body = f'{NETSCAPE_HEADER}\n{body}'
+    _write_private(stored_cookie_path(), body)
+    return cookie_status()
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix='.cookies-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as handle:
+            handle.write(text)
+        if os.name != 'nt':
+            os.chmod(tmp, 0o600)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (2 ** attempt))
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def cookie_status(now: float | None = None) -> dict:
+    """Metadata about the stored cookies.txt; contains no cookie names or values."""
+    migrate_legacy_cookies()
+    path = stored_cookie_path()
+    if not path.is_file():
+        return {'exists': False}
+    modified = path.stat().st_mtime
+    try:
+        summary = parse_cookie_text(path.read_text(encoding='utf-8', errors='replace'))
+    except CookieError:
+        return {'exists': True, 'valid': False, 'modified': modified, 'age_days': _age_days(modified, now),
+                'domains': 0, 'cookies': 0, 'has_instagram': False}
+    domains = summary['domains']
+    return {
+        'exists': True,
+        'valid': True,
+        'modified': modified,
+        'age_days': _age_days(modified, now),
+        'domains': len(domains),
+        'cookies': summary['cookies'],
+        'has_instagram': any(d == 'instagram.com' or d.endswith('.instagram.com') for d in domains),
+    }
+
+
+def _age_days(modified: float, now: float | None) -> int:
+    return max(0, int(((now or time.time()) - modified) // 86400))
+
+
+def delete_cookies() -> bool:
+    path = stored_cookie_path()
+    if path.is_file():
+        path.unlink()
+        return True
+    return False
+
+
+def migrate_legacy_cookies() -> bool:
+    """Copy a legacy app-folder cookies.txt into user data once; the original is left untouched."""
+    target = stored_cookie_path()
+    legacy = APP_DIR / COOKIES_FILE
+    if target.exists() or not legacy.is_file():
+        return False
+    try:
+        parse_cookie_text(legacy.read_text(encoding='utf-8-sig', errors='replace'))
+    except (CookieError, OSError):
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(legacy, target)
+    return True
+
+
+class LoginRequiredError(RuntimeError):
+    """The site refused anonymous access; the user must choose Firefox or import cookies.txt."""
+
+    def __init__(self, site: str = 'Instagram', message: str | None = None):
+        super().__init__(message or f'{site} shows this only to someone who is logged in. Choose a login under "Login for private posts", then try again.')
+        self.site = site
+
+
+INSTAGRAM_SLOW_DOWN = 'Instagram asked us to slow down. Try again in an hour.'
+INSTAGRAM_CONFIRM = ('Instagram wants to check that it is really you. Open Instagram in your browser and follow what it asks, '
+                     'then try again in an hour.')
+
+
+class InstagramPauseError(RuntimeError):
+    """Instagram limits this PC or the account for a while. Asking on would only make it last longer."""
+
+
+class AlreadySavedError(Exception):
+    """The post is in the library already. ``files`` are its files there."""
+
+    def __init__(self, files: Iterable[str | os.PathLike]):
+        super().__init__('This post is already in your library')
+        self.files = [str(file) for file in files]
+
+
+def _instagram_media_extractor(base):
+    class InstagramMediaIE(base):
+        """Instagram extractor that permits extraction of image-only posts and carousels."""
+        def raise_no_formats(self, msg, expected=False):
+            pass
+    return InstagramMediaIE
+
+
+InstagramMediaIE = _instagram_media_extractor(yt_dlp.extractor.instagram.InstagramIE)
+
+
+# --- URL classification -------------------------------------------------------------------
+
+def url_hostname(url: str) -> str:
+    try:
+        host = urllib.parse.urlsplit((url or '').strip()).hostname or ''
+    except ValueError:
+        return ''
+    return host.lower().rstrip('.')
+
+
+def host_matches(url: str, *domains: str) -> bool:
+    """True when the URL's hostname is one of ``domains`` or a subdomain of one."""
+    host = url_hostname(url)
+    return any(host == domain or host.endswith('.' + domain) for domain in domains)
+
+
+def platform_folder(url: str) -> str:
+    for domains, folder in _PLATFORM_FOLDERS:
+        if host_matches(url, *domains):
+            return folder
+    return 'Other'
+
+
+def is_instagram_url(url: str) -> bool:
+    return bool(url) and (url.strip().startswith('@') or host_matches(url, 'instagram.com', 'instagr.am'))
+
+
+def wants_playlist(url: str) -> bool:
+    """Only a YouTube playlist page (``list=`` without ``v=``) downloads as a playlist."""
+    if not host_matches(url, 'youtube.com', 'youtu.be', 'youtube-nocookie.com'):
+        return False
+    parts = urllib.parse.urlsplit(url.strip())
+    query = urllib.parse.parse_qs(parts.query)
+    return 'list' in query and 'v' not in query and not host_matches(url, 'youtu.be')
+
+
+def is_instagram_profile_url(url: str) -> bool:
+    """True for a user profile (or one of its tabs); False for posts like ``/<user>/p/<code>``."""
+    if not url:
+        return False
+    clean = url.strip()
+    if clean.startswith('@'):
+        return True
+    if not host_matches(clean, 'instagram.com'):
+        return False
+    parts = [p for p in urllib.parse.urlsplit(clean).path.split('/') if p]
+    if not parts or parts[0].lower() in _RESERVED_IG_PATHS:
+        return False
+    if len(parts) >= 3 and parts[1].lower() in _IG_POST_SEGMENTS:
+        return False
+    return True
+
+
+def extract_instagram_profile_tab(url: str) -> str | None:
+    """Return 'reels', 'photos', 'posts', or None for an Instagram profile URL."""
+    if not url or url.strip().startswith('@') or not host_matches(url.strip(), 'instagram.com'):
+        return None
+    parts = [p for p in urllib.parse.urlsplit(url.strip()).path.split('/') if p]
+    if len(parts) < 2 or parts[0].lower() in _RESERVED_IG_PATHS:
+        return None
+    tab = parts[1].lower()
+    if tab in {'reels', 'photos', 'posts'}:
+        return tab
+    return None
+
+
+def extract_instagram_username(url: str) -> str:
+    """Extract clean username from an Instagram profile URL or handle."""
+    clean = url.strip()
+    if clean.startswith('@'):
+        return clean.lstrip('@')
+    parts = [p for p in urllib.parse.urlsplit(clean).path.split('/') if p]
+    return parts[0] if parts else 'Instagram Creator'
+
+
+def format_choice(quality: str, combined: bool = False) -> str:
+    """yt-dlp's format selector for a quality on the Download screen.
+
+    ``combined``: also look at videos that come with their sound in one file. Instagram has its H.264 only there.
+    """
+    if quality == 'audio_only':
+        return 'bestaudio/best'
+    limit = f'[height<={quality}]' if quality in {'2160', '1440', '1080', '720', '480'} else ''
+    video = ('bestvideo*' if combined else 'bestvideo') + limit
+    return f'{video}+bestaudio[ext=m4a]/{video}+bestaudio/' + (f'best{limit}/best' if limit else 'best')
+
+
+# --- Error translation -----------------------------------------------------------------------
+
+def is_login_error(message: str) -> bool:
+    text = (message or '').lower()
+    return any(marker in text for marker in _LOGIN_MARKERS)
+
+
+def instagram_pause(message: str) -> str | None:
+    """What to tell the person when Instagram asks for a pause, or None when the message says something else."""
+    text = (message or '').lower()
+    if any(marker in text for marker in _CONFIRM_MARKERS):
+        return INSTAGRAM_CONFIRM
+    return INSTAGRAM_SLOW_DOWN if any(marker in text for marker in _SLOW_DOWN_MARKERS) else None
+
+
+def raise_instagram_refusal(message: str, cause: BaseException | None = None) -> None:
+    """Raise the pause or login error that Instagram's answer stands for. Returns when it is another problem."""
+    pause = instagram_pause(message)
+    if pause:
+        raise InstagramPauseError(pause) from cause
+    if is_login_error(message):
+        raise LoginRequiredError() from cause
+
+
+YOUTUBE_BLOCKED = ('YouTube is checking for bots and is not giving this PC any videos right now. '
+                   'This usually passes by itself. Wait an hour or two, then try again.')
+
+
+def is_youtube_bot_check(message: str, url: str = '') -> bool:
+    text = (message or '').lower()
+    return 'not a bot' in text and ('[youtube' in text or host_matches(url, 'youtube.com', 'youtu.be', 'youtube-nocookie.com'))
+
+
+def friendly_download_error(message: str, url: str = '') -> str:
+    """Map raw yt-dlp/gallery-dl failures to one actionable sentence."""
+    text = (message or '').lower()
+    if any(marker in text for marker in _CHROMIUM_COOKIE_MARKERS):
+        return CHROMIUM_WINDOWS_NOTE
+    if 'could not find firefox' in text or 'firefox cookies database' in text:
+        return 'Firefox cookies were not found. Sign in to the site in Firefox, or import cookies.txt.'
+    if is_instagram_url(url) and message not in (INSTAGRAM_SLOW_DOWN, INSTAGRAM_CONFIRM):
+        pause = instagram_pause(message)
+        if pause:
+            return pause
+        if is_login_error(message):
+            return str(LoginRequiredError())
+    if is_youtube_bot_check(message, url):
+        return YOUTUBE_BLOCKED
+    return message
+
+
+def _uses_login_session(browser: str | None) -> bool:
+    return bool(browser) and browser != 'none'
+
+
+def _missing_instagram_login(browser: str | None) -> LoginRequiredError | None:
+    """Explain a failed listing when the chosen login session holds no Instagram sign-in."""
+    if not _uses_login_session(browser):
+        return None
+    try:
+        with yt_dlp.YoutubeDL({'quiet': True, 'no_warnings': True, **cookie_options(browser)[0]}) as ydl:
+            signed_in = any(cookie.name == 'sessionid' and cookie.domain.endswith('instagram.com') and not cookie.is_expired()
+                            for cookie in ydl.cookiejar)
+    except Exception:
+        return None
+    if signed_in:
+        return None
+    source = 'Your cookies.txt has no current Instagram sign-in. Export it again' if browser == COOKIES_FILE \
+        else 'Firefox is not signed in to Instagram. Sign in to instagram.com in Firefox'
+    return LoginRequiredError(message=f'{source}, then try again.')
+
+
+def _session_args(browser: str | None) -> tuple[dict, list[str]]:
+    try:
+        return cookie_options(browser)
+    except CookieError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+# --- gallery-dl helpers ---------------------------------------------------------------------
+
+def _gallery_dl(*args: str) -> list[str]:
+    return [sys.executable, '-m', 'ig_gallery_dl', *args]
+
+
+def snapshot_media(folder: Path) -> dict[str, tuple[float, int]]:
+    """Media files currently present under ``folder`` keyed by path, with (mtime, size)."""
+    folder = Path(folder)
+    if not folder.exists():
+        return {}
+    snapshot = {}
+    for file in folder.rglob('*'):
+        if file.is_file() and file.suffix.lower() in MEDIA_EXTENSIONS:
+            stat = file.stat()
+            snapshot[str(file)] = (stat.st_mtime, stat.st_size)
+    return snapshot
+
+
+def new_media_files(folder: Path, before: dict[str, tuple[float, int]]) -> list[Path]:
+    """Files created or rewritten since ``before`` was taken (gallery-dl may backdate mtimes)."""
+    after = snapshot_media(folder)
+    return sorted(Path(path) for path, stamp in after.items() if before.get(path) != stamp)
+
+
+def _run_gallery_dl(command: list[str], report: Callable[[dict], Any],
+                    until: Callable[[str], bool] | None = None) -> tuple[int, list[str], int]:
+    """Run gallery-dl streaming its log; returns (exit code, output lines, skipped-file count).
+
+    It is ended as soon as ``until`` is true for a line, which counts as success.
+    """
+    lines: list[str] = []
+    skipped = 0
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding='utf-8', errors='replace') as process:
+        for raw in process.stdout:
+            line = raw.strip()
+            if not line:
+                continue
+            lines.append(line)
+            if line.startswith('# '):
+                skipped += 1
+            report({'status': 'gallery-dl: ' + line[-150:]})
+            if until and until(line):
+                subprocess._kill_tree(process)
+                subprocess.check_cancelled()
+                return 0, lines, skipped
+        code = process.wait()
+    subprocess.check_cancelled()
+    return code, lines, skipped
+
+
+def _entries_for(files: Iterable[Path], url: str, extractor_key: str, uploader: str | None = None) -> list[dict]:
+    entries = []
+    for file in files:
+        entry = {'filepath': str(file), '_filename': str(file), 'title': file.stem,
+                 'webpage_url': url, 'extractor_key': extractor_key}
+        if uploader:
+            entry['uploader'] = uploader
+        entries.append(entry)
+    return entries
+
+
+# --- Instagram posts --------------------------------------------------------------------------
+
+def _instagram_extract(url: str, browser) -> dict:
+    """One metadata request for a post/reel/carousel, tolerant of photo-only posts."""
+    ydl_patch, _ = _session_args(browser)
+    opts = {'quiet': True, 'no_warnings': True, **ydl_patch}
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.add_info_extractor(InstagramMediaIE())
+            info = ydl.extract_info(url, download=False, process=False, ie_key=InstagramMediaIE.ie_key())
+    except yt_dlp.utils.DownloadError as exc:
+        raise_instagram_refusal(str(exc), exc)
+        raise
+    return info
+
+
+def _instagram_listed_post(post: dict) -> dict:
+    """The same details as ``_instagram_extract``, from a profile listing instead of a request."""
+    with yt_dlp.YoutubeDL({'quiet': True, 'no_warnings': True}) as ydl:
+        extractor = InstagramMediaIE()
+        extractor.set_downloader(ydl)
+        return extractor._extract_product(post, get_comments=False)
+
+
+def _post_folder(info: dict, entries: list[dict]) -> Path:
+    """Folder for a post inside its creator's folder; a carousel's slides stay together in one."""
+    if info.get('_type') == 'playlist':
+        timestamp = info.get('timestamp') or entries[0].get('timestamp')
+        date = time.strftime('%Y-%m-%d', time.localtime(timestamp)) if timestamp else ''
+        return Path('Carousels') / safe_media_name(f"{date} {info.get('id') or 'post'}".strip())
+    return Path('Reels' if _has_video(entries[0]) else 'Photos')
+
+
+def _second_folder(folder: Path) -> Path:
+    """A free folder for another copy of a post. The post's id stays at the end of the name, where the app looks for it."""
+    date, _, post = folder.name.rpartition(' ')
+    free, number = folder, 2
+    while free.exists():
+        free = folder.with_name(f'{date} ({number}) {post}'.strip())
+        number += 1
+    return free
+
+
+def _post_entries(info: dict) -> list[dict]:
+    entries = info.get('entries') if info.get('_type') == 'playlist' else [info]
+    return [entry for entry in (entries or []) if isinstance(entry, dict)]
+
+
+def extract_instagram_preview(url, browser=None):
+    """Extract metadata for UI preview without requiring video formats."""
+    info = _instagram_extract(url, browser)
+    if not info:
+        return None
+    entries = _post_entries(info)
+    first_entry = entries[0] if entries else info
+    uploader = info.get('uploader') or info.get('channel') or first_entry.get('uploader') or 'Instagram Creator'
+    title = info.get('title') or first_entry.get('title') or f"Post by {uploader}"
+    thumbs = first_entry.get('thumbnails') or info.get('thumbnails') or []
+    return {
+        'title': title,
+        'uploader': uploader,
+        'thumbnail': thumbs[-1].get('url', '') if thumbs else '',
+        'duration': first_entry.get('duration') or 0
+    }
+
+
+def _has_video(entry: dict) -> bool:
+    return any(f.get('url') and f.get('vcodec') != 'none' for f in entry.get('formats') or [])
+
+
+def _unique_stem(directory: Path, stem: str) -> str:
+    candidate, counter = stem, 1
+    while any(directory.glob(glob_escape(candidate) + '.*')):
+        candidate = f'{stem} ({counter})'
+        counter += 1
+    return candidate
+
+
+def glob_escape(text: str) -> str:
+    return ''.join(f'[{ch}]' if ch in '[]*?' else ch for ch in text)
+
+
+def _inspect_combined_video(entry: dict) -> None:
+    """Fill in what Instagram's files with picture and sound in one really are, when that can decide which video is taken.
+
+    Without a login their size is missing, and the codec Instagram names is that of its separate video streams.
+    """
+    videos = [f for f in entry.get('formats') or [] if f.get('url') and f.get('vcodec') != 'none']
+    streams = [f for f in videos if str(f.get('format_id') or '').startswith('dash')]
+    combined = [f for f in videos if f not in streams]
+
+    def side(video):
+        return min(video.get('width') or 0, video.get('height') or 0)
+    if not streams or not combined or any(str(f.get('vcodec')).startswith('avc') and side(f) == max(map(side, streams)) for f in streams):
+        return
+    found: dict[str, dict] = {}
+    for video in combined:
+        if 0 < side(video) < max(map(side, streams)):
+            continue
+        address = video['url'].split('?')[0]
+        if address not in found:
+            try:
+                text = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-nostdin', '-i', video['url']],
+                                      capture_output=True, timeout=20).stderr.decode('utf-8', errors='replace')
+            except (OSError, subprocess.TimeoutExpired):
+                text = ''
+            match = re.search(r' Video: (\w+).*?[ ,](\d{2,5})x(\d{2,5})', text)
+            found[address] = {'vcodec': match[1], 'width': int(match[2]), 'height': int(match[3]),
+                              'acodec': 'aac' if ' Audio: ' in text else 'none'} if match else {}
+        video.update(found[address])
+
+
+def _download_video_entry(entry: dict, url: str, browser, stem_path: Path, download_opts: dict | None) -> Path:
+    """Download one video slide through yt-dlp so video and audio streams are merged."""
+    ydl_patch, _ = _session_args(browser)
+    opts = {
+        'quiet': True,
+        'no_warnings': True,
+        'format': DEFAULT_IG_VIDEO_FORMAT,
+        'format_sort': FORMAT_ORDER,
+        'merge_output_format': 'mp4',
+        **(download_opts or {}),
+        **ydl_patch,
+        'outtmpl': str(stem_path) + '.%(ext)s',
+        'noplaylist': True,
+    }
+    entry = dict(entry)
+    entry.setdefault('webpage_url', url)
+    entry.setdefault('extractor', 'Instagram')
+    entry.setdefault('extractor_key', 'Instagram')
+    entry.pop('_type', None)
+    entry['formats'] = [dict(video) for video in entry.get('formats') or []]
+    _inspect_combined_video(entry)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        result = ydl.process_ie_result(entry, download=True) or {}
+    for item in result.get('requested_downloads') or []:
+        if item.get('filepath') and os.path.isfile(item['filepath']):
+            return Path(item['filepath'])
+    for candidate in sorted(stem_path.parent.glob(glob_escape(stem_path.name) + '.*')):
+        if candidate.suffix.lower() in VIDEO_EXTENSIONS | {'.mp3', '.m4a'}:
+            return candidate
+    raise RuntimeError('Video download finished without producing a file')
+
+
+def _download_image(media_url: str, dest_file: Path) -> Path:
+    """Stream an image byte-for-byte; the original is never re-encoded or cropped.
+
+    Returns where it is: the ending follows what the file really is, not what the link says.
+    """
+    resp = requests.get(media_url, headers=_HEADERS, stream=True, timeout=45)
+    resp.raise_for_status()
+    partial = dest_file.with_name(dest_file.name + '.part')
+    try:
+        with open(partial, 'wb') as handle:
+            for chunk in resp.iter_content(chunk_size=65536):
+                subprocess.check_cancelled()
+                if chunk:
+                    handle.write(chunk)
+        with open(partial, 'rb') as handle:
+            real = _image_type(handle.read(32))
+        if real:
+            dest_file = dest_file.with_name(dest_file.name[:-len(dest_file.suffix)] + real)
+        os.replace(partial, dest_file)
+        return dest_file
+    finally:
+        if partial.exists():
+            partial.unlink()
+
+
+def _image_type(start: bytes) -> str | None:
+    """The file ending for a picture, from its first bytes. None when they say nothing known."""
+    if start[:4] == b'RIFF' and start[8:12] == b'WEBP':
+        return '.webp'
+    if start[4:8] == b'ftyp' and start[8:12] in {b'heic', b'heix', b'heim', b'heis', b'hevc', b'mif1', b'msf1'} and b'avif' not in start:
+        return '.heic'
+    return next((ending for signature, ending in _IMAGE_SIGNATURES if start.startswith(signature)), None)
+
+
+def _image_extension(media_url: str) -> str:
+    suffix = Path(urllib.parse.urlsplit(media_url).path).suffix.lower()
+    return suffix if suffix in IMAGE_EXTENSIONS else '.jpg'
+
+
+def instagram_download(url, output_path, browser, report, custom_name=None, download_opts=None,
+                       post=None, slides=None, creator=None, again=False, kind_folder=None):
+    """Download every slide of an Instagram post/reel/carousel from a single extraction.
+
+    ``post`` is the post as a profile listing described it, which saves the request.
+    ``slides`` ('photo' or 'video') keeps only that kind of slide.
+    ``creator`` names the folder, so a profile's posts made with someone else stay with that profile.
+    ``again`` saves a carousel that is there already a second time, in a folder of its own.
+    ``kind_folder`` is the folder inside the creator's for a story or highlight.
+    """
+    if post:
+        info = _instagram_listed_post(post)
+    else:
+        report({'status': 'Fetching Instagram post details...'})
+        info = _instagram_extract(url, browser)
+    if not info:
+        raise RuntimeError('Could not extract Instagram post data')
+    entries = _post_entries(info)
+    if not entries:
+        raise RuntimeError('No media entries found in Instagram post')
+
+    raw_uploader = info.get('uploader') or info.get('channel') or entries[0].get('uploader') or 'Instagram'
+    safe_uploader = safe_media_name(creator or raw_uploader).rsplit('.', 1)[0] or 'Instagram'
+    target_dir = Path(output_path) / safe_uploader / (kind_folder or _post_folder(info, entries))
+    if again and target_dir.parent.name == 'Carousels':
+        target_dir = _second_folder(target_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    total = len(entries)
+    downloaded_entries = []
+    for idx, entry in enumerate(entries, 1):
+        subprocess.check_cancelled()
+        entry_id = str(entry.get('id') or f"slide_{idx}")
+        raw_title = custom_name or entry.get('title') or info.get('title') or f"Post by {safe_uploader}"
+        is_video = _has_video(entry)
+        if slides and slides != ('video' if is_video else 'photo'):
+            continue
+        if not is_video and raw_title.startswith('Video by '):
+            raw_title = 'Photo by ' + raw_title[9:]
+        clean_title = safe_media_name(raw_title).rsplit('.', 1)[0]
+        base_name = f"{idx:02d} - {clean_title}_{entry_id}" if total > 1 else f"{clean_title}_{entry_id}"
+        # A carousel has its own folder, so a slide found there was saved by an earlier, unfinished run.
+        saved = next((file for file in target_dir.glob(f'*_{glob_escape(entry_id)}.*')
+                      if file.suffix.lower() in MEDIA_EXTENSIONS), None) if total > 1 else None
+        stem = _unique_stem(target_dir, base_name)
+
+        if saved:
+            dest_file = saved
+        elif is_video:
+            report({'status': f"Downloading slide {idx}/{total} (VIDEO)..."})
+            dest_file = _download_video_entry(entry, url, browser, target_dir / stem, download_opts)
+        else:
+            thumbs = entry.get('thumbnails') or []
+            if not thumbs or not thumbs[-1].get('url'):
+                continue
+            media_url = thumbs[-1]['url']
+            ext = _image_extension(media_url)
+            report({'status': f"Downloading slide {idx}/{total} ({ext[1:].upper()})..."})
+            dest_file = _download_image(media_url, target_dir / f"{stem}{ext}")
+
+        downloaded_entries.append({
+            'filepath': str(dest_file),
+            '_filename': str(dest_file),
+            'title': raw_title,
+            'uploader': raw_uploader,
+            'channel': info.get('channel') or entries[0].get('channel'),
+            'webpage_url': url,
+            'extractor_key': 'Instagram',
+            'description': info.get('description') or entry.get('description') or '',
+        })
+
+    if not downloaded_entries:
+        raise RuntimeError('No media files could be downloaded from this Instagram post')
+    return {'_type': 'playlist', 'entries': downloaded_entries}
+
+
+# --- Generic gallery fallback -----------------------------------------------------------------
+
+def gallery_download(url, output_path, browser, report, custom_name=None, download_opts=None,
+                     folder_name=None, post=None, slides=None, creator=None, again=False, kind_folder=None):
+    """Instagram posts natively; anything else through gallery-dl.
+
+    Files go into ``folder_name`` when the creator is known, otherwise into a fresh folder.
+    """
+    if is_instagram_url(url):
+        try:
+            return instagram_download(url, output_path, browser, report, custom_name=custom_name,
+                                      download_opts=download_opts, post=post, slides=slides, creator=creator,
+                                      again=again, kind_folder=kind_folder)
+        except (LoginRequiredError, InstagramPauseError):
+            raise
+        except Exception as exc:
+            message = str(exc)
+            if 'cancelled' in message.lower():
+                raise
+            raise_instagram_refusal(message, exc)
+            report({'status': f'Native Instagram download failed ({message[:200]}); trying gallery-dl...'})
+
+    _, session_args = _session_args(browser)
+    if host_matches(url, 'tiktok.com'):
+        return _tiktok_download(url, Path(output_path), session_args, report, again)
+    folder = Path(output_path) / (safe_media_name(folder_name) if folder_name else 'Gallery-' + uuid.uuid4().hex[:12])
+    folder.mkdir(parents=True, exist_ok=True)
+    before = snapshot_media(folder)
+    try:
+        pauses = ['-o', f'extractor.instagram.sleep-request={INSTAGRAM_REQUEST_PAUSE}'] if is_instagram_url(url) else []
+        code, lines, skipped = _run_gallery_dl(_gallery_dl('-D', str(folder), *pauses, *session_args, url), report)
+        created = new_media_files(folder, before)
+        if not created and skipped:
+            raise RuntimeError('This post is already in your library')
+        if code != 0 and not created:
+            if is_instagram_url(url):
+                raise_instagram_refusal(' '.join(lines[-20:]))
+            raise RuntimeError('Gallery download failed; see activity log')
+        if not created:
+            raise RuntimeError('No media files were downloaded')
+        return {'_type': 'playlist', 'entries': _entries_for(created, url, platform_folder(url))}
+    finally:
+        if folder.exists() and not any(folder.iterdir()):
+            try:
+                folder.rmdir()
+            except OSError:
+                pass
+
+
+def _tiktok_download(url: str, output_path: Path, session_args: list[str], report: Callable[[dict], Any], again: bool) -> dict:
+    """A TikTok post through gallery-dl, which is how photo posts are saved.
+
+    Several photos get a folder of their own, ``<creator>/Carousels/<date> <post>``, like the slides of an Instagram
+    carousel. Anything else goes into the creator's folder.
+    """
+    output_path.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix='.working-', dir=output_path))
+    try:
+        # Short titles: with the folders and the helper files, a long one would pass the 260 letters Windows takes.
+        code, lines, _ = _run_gallery_dl(_gallery_dl(
+            '-d', str(work), '-o', 'extractor.tiktok.directory=["{user}", "{date:%Y-%m-%d} {id}"]',
+            '-o', 'extractor.tiktok.filename={id}{num:?_//>02} {title[b:60]}.{extension}', *session_args, url), report)
+        files = sorted(Path(path) for path in snapshot_media(work))
+        if not files:
+            if is_login_error(' '.join(lines[-20:])):
+                raise LoginRequiredError('TikTok')
+            raise RuntimeError('Gallery download failed; see activity log' if code else 'No media files were downloaded')
+        pictures = sum(file.suffix.lower() in IMAGE_EXTENSIONS for file in files)
+        creator, post = files[0].relative_to(work).parts[:2]
+        folder = output_path / creator
+        if pictures > 1:
+            folder = folder / 'Carousels' / post
+            folder = _second_folder(folder) if again else folder
+        folder.mkdir(parents=True, exist_ok=True)
+        saved, old = [], []
+        for file in files:
+            target = folder / file.name
+            if target.exists() and not again:
+                old.append(target)
+                continue
+            if target.exists():
+                target = folder / (_unique_stem(folder, file.stem) + file.suffix)
+            os.replace(file, target)
+            saved.append(target)
+        if not saved:
+            raise AlreadySavedError(old)
+        return {'_type': 'playlist', 'entries': _entries_for(saved, url, 'TikTok', creator)}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --- Derived media ----------------------------------------------------------------------------
+
+def normalized_copy(path, multiple: int = 8, dest_dir=None) -> Path:
+    """Return an image whose dimensions are multiples of ``multiple`` for tools that require it.
+
+    The original download is never modified: when it is already aligned it is returned as-is,
+    otherwise a centre-cropped ``*_normalized`` copy is written outside the media library.
+    """
+    from PIL import Image
+    source = Path(path)
+    with Image.open(source) as image:
+        width, height = image.size
+        if width % multiple == 0 and height % multiple == 0:
+            return source
+        new_w, new_h = width // multiple * multiple, height // multiple * multiple
+        if not new_w or not new_h:
+            raise ValueError(f'Image is smaller than {multiple}px')
+        tag = hashlib.sha1(str(source.resolve()).encode('utf-8')).hexdigest()[:8]
+        out_dir = Path(dest_dir) if dest_dir else data_dir() / '.derived' / 'normalized'
+        out_dir.mkdir(parents=True, exist_ok=True)
+        target = out_dir / f'{source.stem}_{tag}_normalized{source.suffix.lower() or ".png"}'
+        if target.exists() and target.stat().st_mtime >= source.stat().st_mtime:
+            return target
+        left, top = (width - new_w) // 2, (height - new_h) // 2
+        cropped = image.crop((left, top, left + new_w, top + new_h))
+        save_kwargs = {'quality': 95} if target.suffix in {'.jpg', '.jpeg'} else {}
+        if target.suffix in {'.jpg', '.jpeg'} and cropped.mode not in {'RGB', 'L'}:
+            cropped = cropped.convert('RGB')
+        cropped.save(target, **save_kwargs)
+    return target
+
+
+def ffmpeg_filter_path(path) -> str:
+    """Quote an absolute path for an ffmpeg filter option (e.g. ``subtitles=``) on any drive."""
+    text = os.path.abspath(str(path)).replace('\\', '/').replace(':', '\\:')
+    return "'" + text.replace("'", "'\\\\\\''") + "'"
+
+
+# --- JSON persistence with backup -------------------------------------------------------------
+
+def atomic_write_json(path, data) -> None:
+    """Write JSON atomically, delegating to ``storage_utils`` when it is available."""
+    try:
+        from storage_utils import atomic_write_json as shared_writer
+    except ImportError:
+        shared_writer = None
+    if shared_writer is not None:
+        shared_writer(path, data)
+        return
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f'.{target.name}.', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(5):
+            try:
+                os.replace(tmp, target)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (2 ** attempt))
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def _backup_path(path: Path) -> Path:
+    return path.with_name(path.name + '.bak')
+
+
+def _load_valid(path: Path, validate: Callable[[Any], bool]):
+    with open(path, encoding='utf-8') as handle:
+        data = json.load(handle)
+    if not validate(data):
+        raise ValueError(f'{path.name} has an unexpected structure')
+    return data
+
+
+def write_json_with_backup(path, data, validate: Callable[[Any], bool] = lambda d: True) -> None:
+    """Keep the last good version as ``<file>.bak`` and replace the file atomically."""
+    target = Path(path)
+    if target.exists():
+        try:
+            atomic_write_json(_backup_path(target), _load_valid(target, validate))
+        except (ValueError, OSError):
+            pass  # never let a corrupt file overwrite the last good backup
+    atomic_write_json(target, data)
+
+
+def read_json_with_recovery(path, default_factory: Callable[[], Any], validate: Callable[[Any], bool] = lambda d: True):
+    """Read JSON; on corruption preserve the bad file, restore ``.bak`` if valid, else start fresh."""
+    target = Path(path)
+    if not target.exists():
+        return default_factory()
+    try:
+        return _load_valid(target, validate)
+    except (ValueError, UnicodeDecodeError):
+        pass
+    preserved = target.with_name(f'{target.stem}.corrupt-{time.strftime("%Y%m%d-%H%M%S")}-{uuid.uuid4().hex[:6]}{target.suffix}')
+    os.replace(target, preserved)
+    print(f'[storage] {target.name} was unreadable; preserved as {preserved.name}')
+    backup = _backup_path(target)
+    try:
+        data = _load_valid(backup, validate)
+    except (ValueError, UnicodeDecodeError, OSError):
+        data = default_factory()
+        atomic_write_json(target, data)  # start fresh so later loads don't treat this as a first run
+        return data
+    atomic_write_json(target, data)
+    print(f'[storage] Restored {target.name} from backup')
+    return data
+
+
+# --- Download engine updates (yt-dlp & gallery-dl only) ---------------------------------------
+
+ALLOWED_ENGINE_PACKAGES: tuple[str, str] = ('yt-dlp', 'gallery-dl')
+# yt-dlp needs the matching version of this helper to solve YouTube's checks; an old one gets downloads refused.
+YOUTUBE_HELPER = 'yt-dlp-ejs'
+ENGINE_CHECK_INTERVAL_SECONDS: int = 7 * 86400  # 1 week
+ENGINE_METADATA: dict[str, dict[str, Any]] = {
+    'yt-dlp': {
+        'module': 'yt_dlp',
+        'license': 'Unlicense',
+        'approx_size_mb': 3.3,
+        'size_bytes': 3_460_000,
+        'source': 'PyPI (https://pypi.org/project/yt-dlp/)',
+        'pypi_json': 'https://pypi.org/pypi/yt-dlp/json',
+    },
+    'gallery-dl': {
+        'module': 'gallery_dl',
+        'license': 'GPL-2.0-only',
+        'approx_size_mb': 0.6,
+        'size_bytes': 630_000,
+        'source': 'PyPI (https://pypi.org/project/gallery-dl/)',
+        'pypi_json': 'https://pypi.org/pypi/gallery-dl/json',
+    },
+}
+
+_ENGINE_VERSION_PROBE = (
+    'import importlib.metadata as m, json; '
+    'print(json.dumps({"yt-dlp": m.version("yt-dlp"), "gallery-dl": m.version("gallery-dl")}))'
+)
+
+_ENGINE_VERIFY_SCRIPT = (
+    'import json, yt_dlp, yt_dlp.version, gallery_dl, gallery_dl.extractor, gallery_dl.job; '
+    'ydl = yt_dlp.YoutubeDL({"simulate": True, "quiet": True, "no_warnings": True}); '
+    'fn = ydl.prepare_filename({"id": "dry", "title": "dry", "ext": "mp4"}); '
+    'ex = gallery_dl.extractor.find("https://www.instagram.com/p/C0000000000/"); '
+    'assert fn and ex is not None and hasattr(gallery_dl.job, "SimulationJob"); '
+    'print(json.dumps({"yt-dlp": yt_dlp.version.__version__, "gallery-dl": gallery_dl.__version__}))'
+)
+
+
+def engine_state_path() -> Path:
+    return data_dir() / 'download_engines.json'
+
+
+def validate_engine_packages(packages: Any = None) -> tuple[str, ...]:
+    """Validate that only ``yt-dlp`` and ``gallery-dl`` are requested; never touch other packages."""
+    if packages is None:
+        return ALLOWED_ENGINE_PACKAGES
+    if isinstance(packages, str):
+        items = [packages]
+    elif isinstance(packages, (list, tuple, set, frozenset)):
+        items = list(packages)
+    else:
+        raise ValueError('Download engine packages must be a list of package names.')
+    if not items:
+        raise ValueError('At least one download engine package must be specified.')
+    chosen: set[str] = set()
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError(f'Invalid package name {item!r}: only yt-dlp and gallery-dl are allowed.')
+        clean = item.strip()
+        if clean not in ALLOWED_ENGINE_PACKAGES:
+            raise ValueError(f'Disallowed package {item!r}: only yt-dlp and gallery-dl may be updated.')
+        chosen.add(clean)
+    return tuple(pkg for pkg in ALLOWED_ENGINE_PACKAGES if pkg in chosen)
+
+
+def reload_yt_dlp() -> str:
+    """Use the yt-dlp that was just installed, without restarting the app; returns its version.
+
+    yt-dlp works inside this process and loads its parts when they are first needed, so after an update an old half
+    would work with a new one. gallery-dl always runs in a process of its own and needs nothing. Only call this while
+    no download runs. When the new one cannot be loaded, the old one stays in use.
+    """
+    import importlib
+    import urllib3.util.url as addresses
+    global InstagramMediaIE
+    # yt-dlp puts a wrapper round a pattern of urllib3 when it is loaded. A second one round the first does not work.
+    wrapped = pattern = addresses._PERCENT_RE
+    while type(pattern).__name__ == 'Urllib3PercentREOverride':
+        pattern = pattern.re
+    addresses._PERCENT_RE = pattern
+    old = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split('.')[0] in ('yt_dlp', 'yt_dlp_ejs')}
+    try:
+        importlib.invalidate_caches()
+        fresh = importlib.import_module('yt_dlp')
+        instagram = importlib.import_module('yt_dlp.extractor.instagram')
+        media_extractor = _instagram_media_extractor(instagram.InstagramIE)
+        with fresh.YoutubeDL({'quiet': True}):
+            addresses.parse_url('https://example.com/a%20b')  # every request goes through this
+    except BaseException:
+        addresses._PERCENT_RE = wrapped
+        for name in [name for name in sys.modules if name.split('.')[0] in ('yt_dlp', 'yt_dlp_ejs')]:
+            del sys.modules[name]
+        sys.modules.update(old)
+        raise
+    for module in list(sys.modules.values()):
+        if getattr(module, '__dict__', {}).get('yt_dlp') is old['yt_dlp']:
+            module.yt_dlp = fresh
+    InstagramMediaIE = media_extractor
+    return fresh.version.__version__
+
+
+def _engine_version_tuple(version_str: str) -> tuple[int, ...]:
+    if not version_str:
+        return (0,)
+    parts: list[int] = []
+    for piece in str(version_str).strip().lstrip('vV').replace('-', '.').split('.'):
+        digits = ''.join(ch for ch in piece if ch.isdigit())
+        if digits:
+            parts.append(int(digits))
+    return tuple(parts) or (0,)
+
+
+def _run_engine_cmd(cmd: list[str], runner=None, timeout: int = 120):
+    run = runner or subprocess.run
+    kwargs: dict[str, Any] = {
+        'capture_output': True,
+        'text': True,
+        'encoding': 'utf-8',
+        'errors': 'replace',
+        'timeout': timeout,
+    }
+    if os.name == 'nt' and runner is None and hasattr(subprocess, 'CREATE_NO_WINDOW'):
+        kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
+    return run(cmd, **kwargs)
+
+
+def get_installed_engine_versions(python_exe: str | None = None, runner=None) -> dict[str, str]:
+    """Return installed versions of ``yt-dlp`` and ``gallery-dl`` in the target Python."""
+    exe = python_exe or sys.executable
+    if runner is None and os.path.normcase(os.path.abspath(exe)) == os.path.normcase(os.path.abspath(sys.executable)):
+        try:
+            import importlib.metadata as meta
+            return {
+                'yt-dlp': meta.version('yt-dlp'),
+                'gallery-dl': meta.version('gallery-dl'),
+            }
+        except Exception:
+            pass
+    proc = _run_engine_cmd([exe, '-I', '-c', _ENGINE_VERSION_PROBE], runner=runner, timeout=30)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or '').strip()
+        raise RuntimeError(f'Could not read installed download engine versions: {detail[-300:]}')
+    data = json.loads((proc.stdout or '').strip().splitlines()[-1])
+    return {'yt-dlp': str(data['yt-dlp']), 'gallery-dl': str(data['gallery-dl'])}
+
+
+_HELPER_PROBE = (
+    'import importlib.metadata as m, json, re; '
+    'need = [r for r in m.requires("yt-dlp") or [] if r.startswith("yt-dlp-ejs")]; '
+    'have = [d.version for d in m.distributions() if (d.metadata["Name"] or "").lower() == "yt-dlp-ejs"]; '
+    'found = re.search(r"==\\s*([\\w.]+)", need[0]) if need else None; '
+    'print(json.dumps({"need": found and found[1], "have": have[0] if have else None}))'
+)
+
+
+def youtube_helper_versions(python_exe: str | None = None, runner=None) -> dict[str, str | None]:
+    """``{'need', 'have'}`` version of yt-dlp's YouTube helper; empty when that cannot be read."""
+    try:
+        proc = _run_engine_cmd([python_exe or sys.executable, '-I', '-c', _HELPER_PROBE], runner=runner, timeout=30)
+        data = json.loads((proc.stdout or '').strip().splitlines()[-1]) if proc.returncode == 0 else {}
+        return {key: data.get(key) for key in ('need', 'have')} if isinstance(data, dict) and 'need' in data else {}
+    except (OSError, ValueError, IndexError, RuntimeError):
+        return {}
+
+
+def verify_download_engines(python_exe: str | None = None, runner=None) -> dict[str, str]:
+    """Verify ``yt-dlp`` and ``gallery-dl`` by importing them and running dry ``--version`` and simulate checks."""
+    exe = python_exe or sys.executable
+    probe = _run_engine_cmd([exe, '-I', '-c', _ENGINE_VERIFY_SCRIPT], runner=runner, timeout=45)
+    if probe.returncode != 0:
+        detail = ((probe.stderr or '') + '\n' + (probe.stdout or '')).strip()
+        raise RuntimeError(f'Download engine import/simulate check failed: {detail[-400:]}')
+    try:
+        lines = [line.strip() for line in (probe.stdout or '').splitlines() if line.strip()]
+        versions = json.loads(lines[-1]) if lines else {}
+    except ValueError as exc:
+        raise RuntimeError(f'Download engine verification returned invalid JSON: {exc}') from exc
+    for pkg in ALLOWED_ENGINE_PACKAGES:
+        if not versions.get(pkg):
+            raise RuntimeError(f'Download engine verification did not return a version for {pkg}')
+        mod = ENGINE_METADATA[pkg]['module']
+        cli = _run_engine_cmd([exe, '-m', mod, '--version'], runner=runner, timeout=30)
+        if cli.returncode != 0 or not (cli.stdout or '').strip():
+            detail = ((cli.stderr or '') + '\n' + (cli.stdout or '')).strip()
+            raise RuntimeError(f'{pkg} --version check failed: {detail[-300:]}')
+    return {'yt-dlp': str(versions['yt-dlp']), 'gallery-dl': str(versions['gallery-dl'])}
+
+
+def _load_engine_state() -> dict[str, Any]:
+    return read_json_with_recovery(
+        engine_state_path(),
+        lambda: {'last_checked_at': 0.0, 'last_updated_at': 0.0, 'latest_versions': {}, 'package_info': {}, 'last_result': None},
+        lambda d: isinstance(d, dict),
+    )
+
+
+def _save_engine_state(state: dict[str, Any]) -> None:
+    write_json_with_backup(engine_state_path(), state, lambda d: isinstance(d, dict))
+
+
+def weekly_check_due(now: float | None = None) -> bool:
+    """True when at least 7 days have elapsed since the last download-engine update check."""
+    ts = time.time() if now is None else float(now)
+    state = _load_engine_state()
+    last_checked = float(state.get('last_checked_at') or 0.0)
+    return last_checked <= 0.0 or (ts - last_checked) >= ENGINE_CHECK_INTERVAL_SECONDS
+
+
+def download_engines_status(*, python_exe: str | None = None, runner=None, now: float | None = None) -> dict[str, Any]:
+    """Return current download engine versions and cached weekly-check state without network calls."""
+    ts = time.time() if now is None else float(now)
+    state = _load_engine_state()
+    try:
+        current = get_installed_engine_versions(python_exe=python_exe, runner=runner)
+    except Exception:
+        current = {'yt-dlp': getattr(yt_dlp.version, '__version__', 'unknown'), 'gallery-dl': 'unknown'}
+    latest_map = dict(state.get('latest_versions') or {})
+    pkg_info_map = dict(state.get('package_info') or {})
+    helper = youtube_helper_versions(python_exe=python_exe, runner=runner)
+    packages: dict[str, dict[str, Any]] = {}
+    has_update = False
+    for pkg in ALLOWED_ENGINE_PACKAGES:
+        meta = ENGINE_METADATA[pkg]
+        cur_v = current.get(pkg, '')
+        lat_v = latest_map.get(pkg) or cur_v
+        saved_info = pkg_info_map.get(pkg) if isinstance(pkg_info_map.get(pkg), dict) else {}
+        pkg_has_update = bool(lat_v and cur_v and _engine_version_tuple(lat_v) > _engine_version_tuple(cur_v))
+        if pkg == 'yt-dlp' and helper.get('need') and helper['need'] != helper.get('have'):
+            pkg_has_update = True  # updated by an earlier version of the app, which left the helper behind
+        if pkg_has_update:
+            has_update = True
+        packages[pkg] = {
+            'name': pkg,
+            'current_version': cur_v,
+            'latest_version': lat_v,
+            'has_update': pkg_has_update,
+            'license': saved_info.get('license') or meta['license'],
+            'size_bytes': int(saved_info.get('size_bytes') or meta['size_bytes']),
+            'approx_size_mb': meta['approx_size_mb'],
+            'source': meta['source'],
+        }
+    last_checked = float(state.get('last_checked_at') or 0.0)
+    return {
+        'allowed_packages': list(ALLOWED_ENGINE_PACKAGES),
+        'current_versions': current,
+        'latest_versions': {pkg: packages[pkg]['latest_version'] for pkg in ALLOWED_ENGINE_PACKAGES},
+        'packages': packages,
+        'has_update': has_update,
+        'last_checked_at': last_checked,
+        'last_updated_at': float(state.get('last_updated_at') or 0.0),
+        'check_interval_seconds': ENGINE_CHECK_INTERVAL_SECONDS,
+        'weekly_check_due': last_checked <= 0.0 or (ts - last_checked) >= ENGINE_CHECK_INTERVAL_SECONDS,
+        'last_result': state.get('last_result'),
+    }
+
+
+def check_download_engines(force: bool = False, *, now: float | None = None,
+                           python_exe: str | None = None, runner=None) -> dict[str, Any]:
+    """Check PyPI for newer ``yt-dlp`` / ``gallery-dl`` versions when ``force`` is True or weekly check is due."""
+    ts = time.time() if now is None else float(now)
+    status = download_engines_status(python_exe=python_exe, runner=runner, now=ts)
+    if not force and not status['weekly_check_due']:
+        return {**status, 'checked_now': False, 'error': None}
+
+    state = _load_engine_state()
+    latest_versions = dict(state.get('latest_versions') or {})
+    pkg_info = dict(state.get('package_info') or {})
+    errors: list[str] = []
+    for pkg in ALLOWED_ENGINE_PACKAGES:
+        meta = ENGINE_METADATA[pkg]
+        try:
+            resp = requests.get(meta['pypi_json'], headers={'User-Agent': 'Media-Grabber'}, timeout=6)
+            resp.raise_for_status()
+            payload = resp.json()
+            info = payload.get('info') or {}
+            ver = str(info.get('version') or '').strip()
+            if ver:
+                latest_versions[pkg] = ver
+            wheel_bytes = 0
+            for item in payload.get('urls') or []:
+                if isinstance(item, dict) and item.get('packagetype') == 'bdist_wheel' and item.get('size'):
+                    wheel_bytes = int(item['size'])
+                    break
+            pkg_info[pkg] = {
+                'license': meta['license'],
+                'size_bytes': wheel_bytes or meta['size_bytes'],
+            }
+        except Exception as exc:
+            errors.append(f'{pkg}: {exc}')
+
+    if not errors or latest_versions:
+        state['last_checked_at'] = ts
+        state['latest_versions'] = latest_versions
+        state['package_info'] = pkg_info
+        _save_engine_state(state)
+
+    updated_status = download_engines_status(python_exe=python_exe, runner=runner, now=ts)
+    return {
+        **updated_status,
+        'checked_now': True,
+        'error': '; '.join(errors) if errors else None,
+    }
+
+
+def update_download_engines(packages: Any = None, *, python_exe: str | None = None,
+                            runner=None, now: float | None = None) -> dict[str, Any]:
+    """Update only ``yt-dlp`` and ``gallery-dl`` with pip, verify import + dry checks, and roll back on failure."""
+    targets = validate_engine_packages(packages)
+    exe = python_exe or sys.executable
+    ts = time.time() if now is None else float(now)
+    previous_versions = get_installed_engine_versions(python_exe=exe, runner=runner)
+
+    helper_before = youtube_helper_versions(python_exe=exe, runner=runner) if 'yt-dlp' in targets else {}
+
+    pip_cmd = [
+        exe, '-m', 'pip', 'install', '--upgrade', '--no-deps',
+        '--only-binary', ':all:', '--disable-pip-version-check', *targets,
+    ]
+    failure_reason: str | None = None
+    verified_versions: dict[str, str] = {}
+    try:
+        proc = _run_engine_cmd(pip_cmd, runner=runner, timeout=180)
+        if proc.returncode != 0:
+            detail = ((proc.stderr or '') + '\n' + (proc.stdout or '')).strip()
+            failure_reason = f'pip install failed (exit {proc.returncode}): {detail[-300:]}'
+        else:
+            helper = youtube_helper_versions(python_exe=exe, runner=runner) if 'yt-dlp' in targets else {}
+            if helper.get('need') and helper['need'] != helper.get('have'):
+                proc = _run_engine_cmd([
+                    exe, '-m', 'pip', 'install', '--no-deps', '--only-binary', ':all:',
+                    '--disable-pip-version-check', f"{YOUTUBE_HELPER}=={helper['need']}",
+                ], runner=runner, timeout=180)
+                if proc.returncode != 0:
+                    raise RuntimeError(f"The YouTube helper {helper['need']} could not be installed")
+            verified_versions = verify_download_engines(python_exe=exe, runner=runner)
+    except Exception as exc:
+        failure_reason = str(exc)
+
+    state = _load_engine_state()
+    if failure_reason is not None:
+        rollback_pins = [f'{pkg}=={previous_versions[pkg]}' for pkg in targets if previous_versions.get(pkg)]
+        if helper_before.get('have'):
+            rollback_pins.append(f"{YOUTUBE_HELPER}=={helper_before['have']}")
+        rollback_ok = False
+        restored_versions = dict(previous_versions)
+        if rollback_pins:
+            rb_cmd = [
+                exe, '-m', 'pip', 'install', '--no-deps',
+                '--only-binary', ':all:', '--disable-pip-version-check', *rollback_pins,
+            ]
+            try:
+                rb_proc = _run_engine_cmd(rb_cmd, runner=runner, timeout=180)
+                if rb_proc.returncode == 0:
+                    restored_versions = verify_download_engines(python_exe=exe, runner=runner)
+                    rollback_ok = all(restored_versions.get(pkg) == previous_versions.get(pkg) for pkg in targets)
+            except Exception:
+                rollback_ok = False
+        summary = ', '.join(f'{pkg} {restored_versions.get(pkg, "unknown")}' for pkg in targets)
+        result = {
+            'ok': False,
+            'rolled_back': bool(rollback_pins),
+            'rollback_ok': rollback_ok,
+            'packages': list(targets),
+            'previous_versions': previous_versions,
+            'current_versions': restored_versions,
+            'updated': {},
+            'verified': rollback_ok,
+            'timestamp': ts,
+            'error': failure_reason,
+            'message': f'Download engine update failed ({failure_reason}). Rolled back to {summary}.',
+        }
+        state['last_result'] = result
+        _save_engine_state(state)
+        return result
+
+    import importlib
+    importlib.invalidate_caches()
+    updated = {
+        pkg: {'from': previous_versions.get(pkg, ''), 'to': verified_versions.get(pkg, '')}
+        for pkg in targets
+        if previous_versions.get(pkg) != verified_versions.get(pkg)
+    }
+    if updated:
+        parts = [f'{pkg} ({chg["from"]} → {chg["to"]})' for pkg, chg in updated.items()]
+        unchanged = [f'{pkg} {verified_versions[pkg]}' for pkg in targets if pkg not in updated]
+        msg = f"Updated {', '.join(parts)}. Verified import and dry checks."
+        if unchanged:
+            msg = f"Updated {', '.join(parts)}; {', '.join(unchanged)} already up to date. Verified import and dry checks."
+    else:
+        summary = ', '.join(f'{pkg} {verified_versions.get(pkg, "")}' for pkg in targets)
+        msg = f'Download engines are already up to date ({summary}). Verified import and dry checks.'
+
+    result = {
+        'ok': True,
+        'rolled_back': False,
+        'rollback_ok': None,
+        'packages': list(targets),
+        'previous_versions': previous_versions,
+        'current_versions': verified_versions,
+        'updated': updated,
+        'verified': True,
+        'timestamp': ts,
+        'error': None,
+        'message': msg,
+    }
+    state['last_checked_at'] = ts
+    state['last_updated_at'] = ts
+    latest_versions = dict(state.get('latest_versions') or {})
+    for pkg, ver in verified_versions.items():
+        if not latest_versions.get(pkg) or _engine_version_tuple(ver) >= _engine_version_tuple(latest_versions[pkg]):
+            latest_versions[pkg] = ver
+    state['latest_versions'] = latest_versions
+    state['last_result'] = result
+    _save_engine_state(state)
+    return result

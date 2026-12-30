@@ -1,0 +1,7 @@
+# AI Engine Pack - packages installed WITHOUT their declared dependencies (pip --no-deps),
+# after the pack file for this PC.
+#
+--only-binary=:all:
+# audio-separator declares onnx-weekly, onnx2torch-py313, diffq-fixed and samplerate==0.1.0;
+# the GPU pack provides standard binary wheels (onnx==1.23.2, onnx2torch==1.5.15, samplerate==0.2.4).
+audio-separator==0.48.0

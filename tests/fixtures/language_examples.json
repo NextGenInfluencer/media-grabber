@@ -1,0 +1,43 @@
+{
+  "texts": {
+    "Saved.": "Αποθηκεύτηκε.",
+    "Saved to {place}": "Στο {place}",
+    "Saved {count} files.": {"one": "Αποθηκεύτηκε {count} αρχείο.", "other": "Αποθηκεύτηκαν {count} αρχεία."},
+    "{count} posts": {"one": "{count} δημοσίευση", "other": "{count} δημοσιεύσεις"},
+    "Saved {name} files. Done.": "{name}: έτοιμα.",
+    "Update failed: {message}": "Η ενημέρωση απέτυχε: {message}",
+    "Still running: {messages}. Exiting stops them.": "Εκτελούνται ακόμα: {messages}. Η έξοδος τα σταματά.",
+    "Finished with {count} failed item(s): {messages}": "Απέτυχαν {count}: {messages}",
+    "{start} to {end}": "{start} έως {end}",
+    "a download": "μια λήψη",
+    "an export or another job": "μια εξαγωγή ή άλλη εργασία",
+    "The disk is full.": "Ο δίσκος είναι γεμάτος.",
+    "No video, no sound.": "Ούτε βίντεο, ούτε ήχος.",
+    "Making it larger...": "Μεγέθυνση…",
+    "{message} {percent}%": "{message} {percent}%"
+  },
+  "counts": [
+    ["el", 1, "one"], ["el", 2, "other"], ["es", 0, "other"], ["de", "1", "one"], ["de", "1,200", "other"], ["pt", 0, "one"], ["pt", 2, "other"],
+    ["ru", 1, "one"], ["ru", 3, "few"], ["ru", 5, "many"], ["ru", 11, "many"], ["ru", 12, "many"], ["ru", 21, "one"], ["ru", 22, "few"], ["ru", 111, "many"], ["ru", 0, "many"],
+    ["ko", 7, "other"], ["ja", 7, "other"], ["zh", 7, "other"]
+  ],
+  "messages": [
+    ["Saved.", "Αποθηκεύτηκε."],
+    ["Something the file does not have", "Something the file does not have"],
+    ["Saved to C:/My files/a.mp4", "Στο C:/My files/a.mp4"],
+    ["Saved 4 files.", "Αποθηκεύτηκαν 4 αρχεία."],
+    ["Saved 1 files.", "Αποθηκεύτηκε 1 αρχείο."],
+    ["Saved 4 files. Done.", "4: έτοιμα."],
+    ["Update failed: The disk is full.", "Η ενημέρωση απέτυχε: Ο δίσκος είναι γεμάτος."],
+    ["Update failed: WinError 5", "Η ενημέρωση απέτυχε: WinError 5"],
+    ["Still running: a download, an export or another job. Exiting stops them.", "Εκτελούνται ακόμα: μια λήψη, μια εξαγωγή ή άλλη εργασία. Η έξοδος τα σταματά."],
+    ["Finished with 2 failed item(s): [1/3] No video, no sound.; [2/3] The disk is full.", "Απέτυχαν 2: [1/3] Ούτε βίντεο, ούτε ήχος.; [2/3] Ο δίσκος είναι γεμάτος."],
+    ["[2/5] Making it larger... 40%", "[2/5] Μεγέθυνση… 40%"],
+    ["Saved. The disk is full. Unknown words here. Saved 2 files.", "Αποθηκεύτηκε. Ο δίσκος είναι γεμάτος. Unknown words here. Αποθηκεύτηκαν 2 αρχεία."],
+    ["Saved.\n\nThe disk is full.", "Αποθηκεύτηκε.\n\nΟ δίσκος είναι γεμάτος."],
+    ["Saved to C:/a.mp4. The disk is full.", "Στο C:/a.mp4. Ο δίσκος είναι γεμάτος."],
+    ["Update failed: The disk is full. Unknown words here.", "Η ενημέρωση απέτυχε: Ο δίσκος είναι γεμάτος. Unknown words here."],
+    ["Unable to download webpage", "Unable to download webpage"],
+    ["", ""]
+  ]
+}

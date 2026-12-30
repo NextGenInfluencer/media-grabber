@@ -1,0 +1,29 @@
+# AI Engine Pack - shared libraries for every pack (CPU, DirectML and NVIDIA GPU).
+# Not installed on its own: requirements-ai-cpu/-directml/-gpu.txt include it.
+# Install with the in-app installer or install_ai.bat (python -m assets.ai_setup --install),
+# which show the download notice first. Shared packages stay compatible with the core app.
+-c requirements.txt
+# Native packages must come from prebuilt wheels (the portable Python has no compiler).
+# openai-whisper is source-only, which is why the installer prepares setuptools and uses
+# --no-build-isolation.
+--only-binary=llama-cpp-python,onnx,numba,llvmlite,tiktoken,scipy,psutil
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+
+# Speech: transcription and lyric alignment
+openai-whisper==20250625
+stable-ts==2.19.1
+# Audio model support
+onnx==1.23.2
+scipy==1.18.1
+tqdm>=4.66
+# Built-in llama.cpp engine (CPU wheel; used by laptop profiles)
+llama-cpp-python==0.3.36
+# Hardware / memory detection
+psutil==7.2.2
+
+# Vocal isolation (audio-separator==0.48.0) is installed in the GPU pack: its binary-wheel
+# runtime dependencies are pinned in requirements-ai-gpu.txt and the package itself is installed
+# from requirements-ai-nodeps.txt so its onnx-weekly / diffq-fixed metadata does not override onnx.
+
+
+

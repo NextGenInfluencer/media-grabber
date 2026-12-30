@@ -1,0 +1,11 @@
+[
+  {"text": "one two three", "widest": 20, "lines": ["one two three"]},
+  {"text": "one two three four", "widest": 12, "lines": ["one two", "three four"]},
+  {"text": "I will always love you until the very end", "widest": 18, "lines": ["I will always", "love you until", "the very end"]},
+  {"text": "aa bb cc dd ee ff", "widest": 9, "lines": ["aa bb cc", "dd ee ff"]},
+  {"text": "first\nsecond line that goes on", "widest": 14, "lines": ["first", "second line", "that goes on"]},
+  {"text": "a verylongwordthatdoesnotfit b", "widest": 10, "lines": ["a", "verylongwordthatdoesnotfit", "b"]},
+  {"text": "two  spaces  here now", "widest": 9, "lines": ["two ", "spaces ", "here now"]},
+  {"text": "one", "widest": 2, "lines": ["one"]},
+  {"text": "Θα σ’ αγαπώ για πάντα μέχρι το τέλος", "widest": 15, "lines": ["Θα σ’ αγαπώ για", "πάντα μέχρι", "το τέλος"]}
+]

@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "note": "Approximate download sizes for Windows x64 / Python 3.13 wheels, measured for the pinned versions. Model files are NOT part of any pack: each model shows its own size and license and asks before downloading.",
+  "gpu_min_vram_gb": 6,
+  "packs": {
+    "cpu": {
+      "label": "AI Engine Pack - CPU",
+      "requirements": "requirements-ai-cpu.txt",
+      "onnx_provider": "CPUExecutionProvider",
+      "approx_disk_mb": 1100,
+      "summary": "For laptops and PCs without a supported GPU. Speech and translation run on the processor (slower, but works everywhere)."
+    },
+    "directml": {
+      "label": "AI Engine Pack - CPU + DirectML",
+      "requirements": "requirements-ai-directml.txt",
+      "onnx_provider": "DmlExecutionProvider",
+      "approx_disk_mb": 1150,
+      "summary": "For Windows PCs with Intel or AMD graphics. Same as the CPU pack, with the DirectML build of ONNX Runtime."
+    },
+    "gpu": {
+      "label": "AI Engine Pack - NVIDIA GPU (CUDA 13)",
+      "requirements": "requirements-ai-gpu.txt",
+      "onnx_provider": "CUDAExecutionProvider",
+      "approx_disk_mb": 3700,
+      "summary": "For NVIDIA cards from the GTX 16 and RTX 20 series on, with at least 6 GB of video memory. Speech and vocal isolation run on the GPU."
+    }
+  },
+  "nodeps_requirements": "requirements-ai-nodeps.txt",
+  "items": [
+    {
+      "id": "torch-cpu",
+      "name": "PyTorch (CPU build) with torchvision and torchaudio",
+      "packs": ["cpu", "directml"],
+      "approx_mb": 120,
+      "purpose": "Runs Whisper speech recognition on the processor.",
+      "license": "BSD-3-Clause",
+      "license_url": "https://github.com/pytorch/pytorch/blob/main/LICENSE",
+      "source": "https://download.pytorch.org/whl/cpu"
+    },
+    {
+      "id": "torch-cuda",
+      "name": "PyTorch (CUDA 13 build) with torchvision and torchaudio",
+      "packs": ["gpu"],
+      "approx_mb": 1840,
+      "disk_mb": 2740,
+      "purpose": "Runs Whisper speech recognition on the NVIDIA GPU. Includes the NVIDIA CUDA runtime libraries, which ONNX Runtime uses too.",
+      "license": "BSD-3-Clause (bundled NVIDIA CUDA libraries: NVIDIA CUDA Toolkit EULA)",
+      "license_url": "https://github.com/pytorch/pytorch/blob/main/LICENSE",
+      "source": "https://download.pytorch.org/whl/cu130"
+    },
+    {
+      "id": "onnxruntime-cpu",
+      "name": "ONNX Runtime (CPU)",
+      "packs": ["cpu"],
+      "approx_mb": 15,
+      "purpose": "Support library for audio models.",
+      "license": "MIT",
+      "license_url": "https://github.com/microsoft/onnxruntime/blob/main/LICENSE",
+      "source": "https://pypi.org/project/onnxruntime/"
+    },
+    {
+      "id": "onnxruntime-directml",
+      "name": "ONNX Runtime (DirectML)",
+      "packs": ["directml"],
+      "approx_mb": 25,
+      "purpose": "Support library for audio models.",
+      "license": "MIT",
+      "license_url": "https://github.com/microsoft/onnxruntime/blob/main/LICENSE",
+      "source": "https://pypi.org/project/onnxruntime-directml/"
+    },
+    {
+      "id": "onnxruntime-gpu",
+      "name": "ONNX Runtime (CUDA)",
+      "packs": ["gpu"],
+      "approx_mb": 160,
+      "purpose": "Runs vocal isolation on the NVIDIA GPU.",
+      "license": "MIT",
+      "license_url": "https://github.com/microsoft/onnxruntime/blob/main/LICENSE",
+      "source": "https://pypi.org/project/onnxruntime-gpu/"
+    },
+    {
+      "id": "whisper",
+      "name": "OpenAI Whisper and stable-ts (with numba / llvmlite)",
+      "packs": ["cpu", "directml", "gpu"],
+      "approx_mb": 47,
+      "purpose": "Local transcription, subtitles and word-level lyric alignment.",
+      "license": "MIT (numba, llvmlite: BSD-2-Clause)",
+      "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "source": "https://pypi.org/project/openai-whisper/"
+    },
+    {
+      "id": "onnx-scipy",
+      "name": "ONNX and SciPy",
+      "packs": ["cpu", "directml", "gpu"],
+      "approx_mb": 52,
+      "purpose": "Audio processing and model support.",
+      "license": "onnx: Apache-2.0; SciPy: BSD-3-Clause",
+      "license_url": "https://github.com/scipy/scipy/blob/main/LICENSE.txt",
+      "source": "https://pypi.org/project/scipy/"
+    },
+    {
+      "id": "llama-cpp",
+      "name": "llama-cpp-python (CPU build)",
+      "packs": ["cpu", "directml", "gpu"],
+      "approx_mb": 8,
+      "purpose": "Built-in offline engine for translation on laptops (no Ollama needed).",
+      "license": "MIT",
+      "license_url": "https://github.com/abetlen/llama-cpp-python/blob/main/LICENSE.md",
+      "source": "https://abetlen.github.io/llama-cpp-python/whl/cpu"
+    },
+    {
+      "id": "system",
+      "name": "psutil",
+      "packs": ["cpu", "directml", "gpu"],
+      "approx_mb": 1,
+      "purpose": "Reads memory and hardware information.",
+      "license": "BSD-3-Clause",
+      "license_url": "https://github.com/giampaolo/psutil/blob/master/LICENSE",
+      "source": "https://pypi.org/project/psutil/"
+    },
+    {
+      "id": "shared",
+      "name": "Other shared dependencies (sympy, rich, typer, setuptools, ...)",
+      "packs": ["cpu", "directml", "gpu"],
+      "approx_mb": 10,
+      "purpose": "Support libraries required by the packages above.",
+      "license": "Various permissive (BSD, MIT, Apache-2.0)",
+      "license_url": "https://pypi.org/",
+      "source": "https://pypi.org/"
+    },
+    {
+      "id": "audio-separator",
+      "name": "audio-separator with librosa, onnx2torch and soundfile",
+      "packs": ["gpu"],
+      "approx_mb": 18,
+      "purpose": "Isolates vocals from instrumentals before lyric alignment on music tracks.",
+      "license": "MIT (librosa: ISC; scikit-learn, soundfile: BSD-3-Clause; onnx2torch: Apache-2.0)",
+      "license_url": "https://github.com/nomadkaraoke/python-audio-separator/blob/main/LICENSE",
+      "source": "https://pypi.org/project/audio-separator/"
+    }
+  ]
+}

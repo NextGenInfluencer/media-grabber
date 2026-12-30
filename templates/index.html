@@ -1,0 +1,3238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="media-token" content="{{ api_token }}">
+    <meta name="description" content="Download, trim, caption and clean photos and videos on your own computer">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
+    <title>{{ app_title }}</title>
+    <meta name="saved-choices" content='{{ saved_choices|default({})|tojson }}'>
+    <script>
+        // Choices made before the app had its own window: fill them in once, without replacing newer ones.
+        (function (saved) {
+            if (localStorage.getItem('mg.choicesTakenOver')) return;
+            for (const [name, value] of Object.entries(saved)) if (localStorage.getItem(name) === null) localStorage.setItem(name, value);
+            localStorage.setItem('mg.choicesTakenOver', '1');
+        })(JSON.parse(document.querySelector('meta[name="saved-choices"]').content));
+    </script>
+    <script>
+        (function () {
+            const nativeFetch = window.fetch.bind(window);
+            window.__nativeFetch = nativeFetch;
+            window.fetch = (input, options = {}) => {
+                const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+                if (url.origin === location.origin) {
+                    const headers = new Headers(options.headers || (input instanceof Request ? input.headers : undefined));
+                    const meta = document.querySelector('meta[name="media-token"]');
+                    if (meta) headers.set('X-Media-Token', meta.content);
+                    options = { ...options, headers };
+                }
+                return nativeFetch(input, options);
+            };
+        })();
+    </script>
+    <link href="/static/vendor/css/fontawesome-6.7.2.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/static/app_shell.css?v=7.5">
+    <link rel="stylesheet" href="/static/app.css?v=6.6">
+    <link rel="stylesheet" href="/static/library.css?v=7">
+    <link rel="stylesheet" href="/static/creators.css?v=1">
+    <link rel="stylesheet" href="/static/ai_setup.css?v=6.2">
+    <script src="/texts.js"></script>
+    <script src="/static/i18n.js?v=1"></script>
+    <script src="/static/app_shell.js?v=7.1" defer></script>
+    <script src="/static/ai_setup.js?v=6.2" defer></script>
+</head>
+<body class="mg">
+
+    <!-- Main menu -->
+    <aside id="appNavRail" class="app-nav-rail">
+        <div class="rail-brand">Media Grabber</div>
+        <nav class="rail-scroll" aria-label="Main menu">
+            <button id="tab-downloader" type="button" onclick="switchTab('downloader')" class="rail-item active" title="Download">
+                <i class="fa-solid fa-download" aria-hidden="true"></i>
+                <span class="rail-label">Download</span>
+                <span id="headerQueueBadge" class="rail-count hidden" title="Downloads in progress">0</span>
+            </button>
+            <button id="tab-converter" type="button" onclick="switchTab('converter')" class="rail-item" title="Media Tools">
+                <i class="fa-solid fa-scissors" aria-hidden="true"></i>
+                <span class="rail-label">Media Tools</span>
+            </button>
+            <a href="/captions" class="rail-item" title="Captions Studio">
+                <i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>
+                <span class="rail-label">Captions Studio</span>
+            </a>
+            <button id="tab-cleaner" type="button" onclick="switchTab('cleaner')" class="rail-item" title="Metadata Cleaner">
+                <i class="fa-solid fa-eraser" aria-hidden="true"></i>
+                <span class="rail-label">Metadata Cleaner</span>
+            </button>
+            <button id="tab-gallery" type="button" onclick="switchTab('gallery')" class="rail-item" title="Library">
+                <i class="fa-solid fa-photo-film" aria-hidden="true"></i>
+                <span class="rail-label">Library</span>
+            </button>
+        </nav>
+        <div class="rail-footer">
+            <div id="appUpdateBadgeContainer"></div>
+            <button id="tab-settings" type="button" onclick="switchTab('settings')" class="rail-item" title="Settings">
+                <i class="fa-solid fa-gear" aria-hidden="true"></i>
+                <span class="rail-label">Settings</span>
+            </button>
+        </div>
+    </aside>
+
+    <main class="workspace">
+
+            <!-- Download -->
+            <section id="section-downloader" class="screen">
+                <div class="screen-column">
+                    <h1>Download</h1>
+                    <form id="downloadForm" class="download-form">
+                        <div class="link-box">
+                            <label for="url" class="sr-only">Links to download</label>
+                            <textarea id="url" name="url" rows="3" spellcheck="false" oninput="updateUrlBadges()" placeholder="Paste links here, one per line"></textarea>
+                            <div class="link-box-foot">
+                                <button type="button" id="pasteUrlBtn" onclick="pasteFromClipboard()" class="mg-btn">Paste</button>
+                                <button type="button" id="clearUrlBtn" onclick="clearUrlInput()" class="mg-btn is-quiet hidden">Clear</button>
+                                <span id="urlCountPill" class="link-count hidden">1 link</span>
+                                <button type="submit" id="submitBtn" class="mg-btn is-main link-submit">Download</button>
+                            </div>
+                        </div>
+                        <p id="platformBadges" class="platforms">
+                            <span data-platform="tiktok"><i class="fa-brands fa-tiktok" aria-hidden="true"></i>TikTok</span>
+                            <span data-platform="instagram"><i class="fa-brands fa-instagram" aria-hidden="true"></i>Instagram</span>
+                            <span data-platform="youtube"><i class="fa-brands fa-youtube" aria-hidden="true"></i>YouTube</span>
+                            <span data-platform="twitter"><i class="fa-brands fa-x-twitter" aria-hidden="true"></i>Twitter / X</span>
+                            <span data-platform="pinterest"><i class="fa-brands fa-pinterest" aria-hidden="true"></i>Pinterest</span>
+                            <span data-platform="vimeo"><i class="fa-brands fa-vimeo-v" aria-hidden="true"></i>Vimeo</span>
+                        </p>
+
+                        <div class="download-settings">
+                            <div class="mg-field">
+                                <label for="videoQuality">Quality</label>
+                                <select id="videoQuality" name="quality" class="mg-select">
+                                    <option value="max" selected>Best available</option>
+                                    <option value="2160">Up to 4K</option>
+                                    <option value="1440">Up to 1440p</option>
+                                    <option value="1080">Up to 1080p</option>
+                                    <option value="720">Up to 720p</option>
+                                    <option value="480">Up to 480p</option>
+                                    <option value="audio_only">Sound only (MP3)</option>
+                                </select>
+                            </div>
+                            <div class="mg-field">
+                                <label for="path">Save to</label>
+                                <div class="with-button">
+                                    <input type="text" id="path" name="path" class="mg-input is-picker" placeholder="Documents/Media Grabber" title="Choose another folder" onclick="browseFolder()" onkeydown="if (event.key === 'Enter') { event.preventDefault(); browseFolder(); }" readonly>
+                                    <button type="button" id="pathResetBtn" onclick="resetSaveFolder()" class="mg-btn is-icon hidden" title="Go back to Documents/Media Grabber" aria-label="Go back to Documents/Media Grabber"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
+                                    <button type="button" onclick="openCurrentFolder('path')" class="mg-btn is-icon" title="Open this folder" aria-label="Open this folder"><i class="fa-regular fa-folder-open" aria-hidden="true"></i></button>
+                                </div>
+                            </div>
+                            <div class="mg-field">
+                                <!-- Choices come from /api/cookies/options, because they differ per computer -->
+                                <label for="browser">Login for private posts</label>
+                                <select id="browser" name="browser" class="mg-select">
+                                    <option value="none">No login</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div id="cookieImportRow" class="cookie-row hidden">
+                            <span id="cookieStatusChip">No cookies.txt imported yet</span>
+                            <button type="button" onclick="document.getElementById('cookieFileInput').click()" class="mg-btn is-small">Import cookies.txt</button>
+                            <button type="button" id="cookieRemoveBtn" onclick="removeImportedCookies()" class="mg-btn is-small is-quiet hidden">Remove</button>
+                            <input type="file" id="cookieFileInput" accept=".txt,text/plain" class="hidden" onchange="importCookiesFile(this)">
+                        </div>
+                        <p id="cookieHelpNote" class="mg-hint hidden"></p>
+
+                        <details class="extras">
+                            <summary><span class="extras-title">Extras</span><span id="extrasSummary" class="extras-summary"></span></summary>
+                            <div class="extras-list">
+                                <label class="mg-check"><input type="checkbox" id="extractFrame" data-extra="cover image" checked><span>Cover image<small>Saves the first frame as a picture</small></span></label>
+                                <label class="mg-check"><input type="checkbox" id="identifySong" data-extra="song name" checked><span>Song name<small>Finds the track and artist with Shazam. Single posts only</small></span></label>
+                                <label class="mg-check"><input type="checkbox" id="forceH264" data-extra="H.264"><span>Works everywhere (H.264)<small>For phones, editors and AI video sites such as Kling</small></span></label>
+                                <label class="mg-check"><input type="checkbox" id="aiBypass" data-extra="metadata cleaned"><span>Clean metadata<small>Re-encodes the file and keeps a backup</small></span></label>
+                            </div>
+                        </details>
+                        <input type="hidden" id="filename" name="filename">
+                    </form>
+
+                    <!-- Saved creators (filled by static/creators.js) -->
+                    <section id="creators" class="creators" aria-labelledby="creatorsTitle" hidden></section>
+
+                    <section class="queue" aria-labelledby="queueTitle">
+                        <div class="queue-head">
+                            <h2 id="queueTitle">Your downloads</h2>
+                            <button type="button" id="stopAllBtn" onclick="window.downloadList.stopAll()" class="mg-btn is-small is-quiet">Stop all</button>
+                            <button type="button" id="clearFinishedBtn" onclick="window.downloadList.clearEnded()" class="mg-btn is-small is-quiet">Clear finished</button>
+                        </div>
+                        <p id="downloadToolsNotice" class="notice hidden">
+                            <span>Newer download tools are out. Updating often fixes downloads that fail.</span>
+                            <button type="button" id="updateDownloadEnginesBtn" onclick="openDownloadEnginesModal()" class="mg-btn is-small">Update</button>
+                        </p>
+                        <div id="queueContainer"></div>
+                        <p id="emptyQueueNotice" class="mg-hint">Paste a post, reel, short, carousel or whole profile. You'll see it here before you download it.</p>
+                    </section>
+                </div>
+            </section>
+
+            <!-- Media Tools -->
+            <section id="section-converter" class="screen screen-tools hidden">
+                <form id="converterForm" class="tools">
+                    <header class="tools-head">
+                        <h1>Media Tools</h1>
+                        <div id="selectedFileName" class="tools-file hidden">
+                            <span class="truncate"></span>
+                            <button type="button" id="changeToolsFile" onclick="chooseToolsFile()" class="mg-btn is-small">Change file</button>
+                        </div>
+                    </header>
+
+                    <div id="dropZone" class="drop" onclick="if (event.target === this || !event.target.closest('button')) document.getElementById('mediaFile').click()">
+                        <input type="file" id="mediaFile" name="files" class="hidden" accept="video/*,audio/*,image/*" multiple>
+                        <p class="drop-title">Drop videos, songs or pictures here</p>
+                        <div class="drop-actions">
+                            <button type="button" class="mg-btn is-main" onclick="chooseToolsFile()">Choose from your downloads</button>
+                            <button type="button" class="mg-btn" onclick="document.getElementById('mediaFile').click()">Choose from this PC</button>
+                        </div>
+                        <p class="mg-hint">Or press Ctrl+V to paste a screenshot</p>
+                        <p class="mg-hint">Trim, change the shape or format, make files smaller, or add effects and subtitles. One file, or several at once. Your original files aren't changed.</p>
+                    </div>
+
+                    <div class="stage">
+                        <div id="trimmerContainer" class="stage-video hidden">
+                            <div id="videoPreviewWrapper" class="stage-frame">
+                                <video id="videoPreview" controls></video>
+                                <div id="clickTrackReticle" class="reticle hidden"><span id="clickTrackBadgeLabel">Following</span></div>
+                                <div id="clickTrackOverlay" class="track-overlay hidden"><span id="clickTrackBanner">Click the face to follow</span></div>
+                            </div>
+                            <div class="trim">
+                                <div id="trimTrack" class="trim-track">
+                                    <div id="trimRange" class="trim-range"></div>
+                                    <div id="trimPlayhead" class="trim-playhead"></div>
+                                    <input type="range" id="trimStartHandle" min="0" max="1000" value="0" aria-label="Start of the clip">
+                                    <input type="range" id="trimEndHandle" min="0" max="1000" value="1000" aria-label="End of the clip">
+                                </div>
+                                <div class="trim-fields">
+                                    <label for="trimStart" class="mg-label">Start</label>
+                                    <input type="text" id="trimStart" name="trimStart" placeholder="00:00:00" class="mg-input">
+                                    <button type="button" onclick="setTime('start')" class="mg-btn" title="Start the clip where the video is now">Set to here</button>
+                                    <label for="trimEnd" class="mg-label">End</label>
+                                    <input type="text" id="trimEnd" name="trimEnd" placeholder="00:00:00" class="mg-input">
+                                    <button type="button" onclick="setTime('end')" class="mg-btn" title="End the clip where the video is now">Set to here</button>
+                                    <span id="trimDurationBadge" class="trim-length hidden"><span id="trimDurationValue"></span></span>
+                                </div>
+                            </div>
+                        </div>
+                        <img id="imagePreview" class="stage-image hidden" alt="Your picture">
+                        <p id="severalNote" class="mg-hint hidden">You see the first file. All files get the same choices, and each keeps its kind: a picture stays a picture. Trim and "Someone I click on" are for one file at a time.</p>
+                        <div id="compareView" class="compare hidden">
+                            <div id="compareFrame" class="compare-frame" role="button" tabindex="0" aria-label="Zoom in or out">
+                                <img id="compareAfter" alt="The larger picture">
+                                <div id="compareClip" class="compare-clip"><img id="compareBefore" alt="The original picture"></div>
+                                <div id="compareLine" class="compare-line"></div>
+                                <span class="compare-tag is-before">Before</span>
+                                <span class="compare-tag is-after">After</span>
+                            </div>
+                            <div class="compare-tools">
+                                <input type="range" id="compareSlider" min="0" max="100" value="50" aria-label="Show more of before or after">
+                                <div class="compare-foot">
+                                    <span class="mg-hint">Click to zoom, scroll for more.</span>
+                                    <button type="button" id="compareClose" class="mg-btn is-small is-quiet">Close</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="tool-panel">
+                        <div class="tool-scroll">
+                            <section class="tool-group" id="setupGroup">
+                                <div class="mg-field">
+                                    <label for="setupList">Setup</label>
+                                    <div class="setup-row">
+                                        <select id="setupList" class="mg-select"></select>
+                                        <button type="button" id="setupDelete" class="mg-btn is-small is-quiet hidden">Delete</button>
+                                    </div>
+                                </div>
+                                <div class="setup-state">
+                                    <span id="setupChanged" class="setup-changed hidden" role="status">Changed <button type="button" id="setupReset" class="mg-btn is-small is-quiet">Reset</button></span>
+                                    <button type="button" id="setupSave" class="mg-btn is-small hidden">Save this setup</button>
+                                </div>
+                                <div id="setupNameRow" class="hidden">
+                                    <div class="setup-row">
+                                        <input type="text" id="setupName" class="mg-input" maxlength="60" spellcheck="false" placeholder="Name, such as: vertical, half size" aria-label="Name of the setup">
+                                        <button type="button" id="setupNameSave" class="mg-btn is-small">Save</button>
+                                        <button type="button" id="setupNameCancel" class="mg-btn is-small is-quiet">Cancel</button>
+                                    </div>
+                                    <p id="setupReplaces" class="mg-hint" role="status"></p>
+                                </div>
+                            </section>
+
+                            <section class="tool-group">
+                                <h2>Shape</h2>
+                                <div class="mg-choices" id="aspectRatioChips" role="group" aria-label="Shape">
+                                    <button type="button" class="mg-choice ratio-choice" data-ratio="none"><span class="ratio" style="--w:16px;--h:12px"></span>Original</button>
+                                    <button type="button" class="mg-choice ratio-choice" data-ratio="9_16"><span class="ratio" style="--w:9px;--h:16px"></span>9:16</button>
+                                    <button type="button" class="mg-choice ratio-choice" data-ratio="16_9"><span class="ratio" style="--w:16px;--h:9px"></span>16:9</button>
+                                    <button type="button" class="mg-choice ratio-choice" data-ratio="1_1"><span class="ratio" style="--w:13px;--h:13px"></span>1:1</button>
+                                    <button type="button" class="mg-choice ratio-choice" data-ratio="4_5"><span class="ratio" style="--w:12px;--h:15px"></span>4:5</button>
+                                </div>
+                                <div id="ratioFit" class="mg-field hidden">
+                                    <label for="convResizeFit">If it doesn't fit</label>
+                                    <select id="convResizeFit" class="mg-select">
+                                        <option value="crop">Cut off the edges</option>
+                                        <option value="pad">Add black bars</option>
+                                        <option value="pad_blur">Add blurred bars</option>
+                                    </select>
+                                </div>
+                                <!-- Holds the value that is sent and remembered; the buttons above set it -->
+                                <select id="convResize" name="resize" class="hidden" aria-hidden="true" tabindex="-1">
+                                    <option value="none" selected>Original</option>
+                                    <option value="crop_9_16">9:16, cropped</option>
+                                    <option value="pad_9_16">9:16, black bars</option>
+                                    <option value="pad_blur_9_16">9:16, blurred bars</option>
+                                    <option value="crop_16_9">16:9, cropped</option>
+                                    <option value="pad_16_9">16:9, black bars</option>
+                                    <option value="crop_1_1">1:1, cropped</option>
+                                    <option value="crop_4_5">4:5, cropped</option>
+                                </select>
+                                <label class="mg-check"><input type="checkbox" id="convAutoCrop"><span>Follow a face<small>Crops to 9:16 and keeps the person in the picture</small></span></label>
+                                <div id="convTrackingOptions" class="tool-sub hidden">
+                                    <div class="mg-field">
+                                        <label for="convTrackingMode">Who to follow</label>
+                                        <select id="convTrackingMode" class="mg-select">
+                                            <option value="largest">The biggest face</option>
+                                            <option value="custom_point">Someone I click on</option>
+                                            <option value="left">The person on the left</option>
+                                            <option value="right">The person on the right</option>
+                                            <option value="center">Keep both people in view</option>
+                                            <option value="split_screen">Two people, stacked</option>
+                                        </select>
+                                    </div>
+                                    <p id="convTrackingHint" class="mg-hint"></p>
+                                    <div id="clickTrackInfoBar" class="track-info hidden">
+                                        <span id="clickTrackStatusText">Nobody picked yet</span>
+                                        <button type="button" id="btnToggleOverlay" class="mg-btn is-small">Play</button>
+                                        <button type="button" id="btnResetTrackPoint" class="mg-btn is-small is-quiet">Reset</button>
+                                    </div>
+                                    <input type="hidden" id="convTargetX" name="target_x" value="">
+                                </div>
+                            </section>
+
+                            <section id="upscaleGroup" class="tool-group hidden">
+                                <h2>Upscale</h2>
+                                <div class="mg-choices" id="upscaleSizes" role="group" aria-label="Make it larger">
+                                    <button type="button" class="mg-choice" data-upscale="off">Off</button>
+                                    <button type="button" class="mg-choice" data-upscale="2x">2× larger</button>
+                                    <button type="button" class="mg-choice" data-upscale="4x">4× larger</button>
+                                </div>
+                                <input type="hidden" id="convUpscale" name="upscale" value="off">
+                                <div id="upscaleOptions" class="tool-sub hidden">
+                                    <div class="mg-field" id="upscaleMethodField">
+                                        <span class="mg-label" id="upscaleMethodLabel">Method</span>
+                                        <div class="mg-choices" id="upscaleMethods" role="group" aria-labelledby="upscaleMethodLabel">
+                                            <button type="button" class="mg-choice" data-method="simple">Simple</button>
+                                            <button type="button" class="mg-choice" data-method="sharper">Sharper (AI)</button>
+                                        </div>
+                                        <input type="hidden" id="convUpscaleMethod" name="upscale_method" value="simple">
+                                    </div>
+                                    <p id="upscaleHint" class="mg-hint" role="status"></p>
+                                    <button type="button" id="upscaleAction" class="mg-btn is-small hidden"></button>
+                                </div>
+                                <p id="upscaleNote" class="mg-hint hidden">Choose PNG or JPG under File to make this picture larger.</p>
+                            </section>
+
+                            <section class="tool-group">
+                                <h2>File</h2>
+                                <div class="mg-field">
+                                    <label for="convFormat">Format</label>
+                                    <select id="convFormat" name="format" class="mg-select">
+                                        <optgroup label="Video">
+                                            <option value="mp4" selected>Works everywhere (H.264, MP4)</option>
+                                            <option value="mp4_hevc">MP4, H.265 (smaller, newer devices)</option>
+                                            <option value="mov_prores">MOV, ProRes (for editing)</option>
+                                            <option value="mkv">MKV</option>
+                                            <option value="gif">GIF</option>
+                                        </optgroup>
+                                        <optgroup label="Sound only">
+                                            <option value="mp3">MP3</option>
+                                            <option value="wav">WAV</option>
+                                        </optgroup>
+                                        <optgroup label="Picture">
+                                            <option value="png">PNG</option>
+                                            <option value="jpg">JPG</option>
+                                        </optgroup>
+                                    </select>
+                                </div>
+                                <div class="mg-field">
+                                    <label for="convCompress">Quality and size</label>
+                                    <select id="convCompress" name="compress" class="mg-select" aria-describedby="convSizeHint">
+                                        <option value="none" selected>High quality</option>
+                                        <option value="half">Half the size</option>
+                                        <option value="quarter">A quarter of the size</option>
+                                        <option value="tenth">A tenth of the size (looks rough)</option>
+                                    </select>
+                                    <p id="convSizeHint" class="mg-hint" role="status"></p>
+                                </div>
+                            </section>
+
+                            <details class="tool-group" data-tool="look">
+                                <summary><h2>Look</h2><span class="tool-value"></span></summary>
+                                <div class="mg-field">
+                                    <label for="convVideoFilter">Filter</label>
+                                    <select id="convVideoFilter" name="video_filter" class="mg-select">
+                                        <option value="none" selected>None</option>
+                                        <option value="bw">Black and white</option>
+                                        <option value="sepia">Sepia</option>
+                                        <option value="vintage">Vintage film</option>
+                                        <option value="cyberpunk">Cyberpunk neon</option>
+                                        <option value="warm">Golden hour</option>
+                                        <option value="cool">Cool cinema</option>
+                                        <option value="dramatic">Dramatic contrast</option>
+                                        <option value="dreamy">Dreamy glow</option>
+                                    </select>
+                                </div>
+                                <div class="slider"><label for="convFilmGrain">Film grain</label><input type="range" id="convFilmGrain" name="film_grain" min="0" max="30" step="1" value="0"><output for="convFilmGrain">0</output></div>
+                                <div class="slider"><label for="convSharpen">Sharpen</label><input type="range" id="convSharpen" name="sharpen" min="0" max="2" step="0.1" value="0"><output for="convSharpen">0</output></div>
+                                <div class="slider"><label for="convChromatic">Color glitch</label><input type="range" id="convChromatic" name="chromatic" min="0" max="10" step="1" value="0"><output for="convChromatic">0</output></div>
+                                <label class="mg-check"><input type="checkbox" id="convVignette"><span>Dark corners</span></label>
+                            </details>
+
+                            <details class="tool-group" data-tool="sound">
+                                <summary><h2>Sound</h2><span class="tool-value"></span></summary>
+                                <div class="mg-field">
+                                    <label for="convAudioEffect">Effect</label>
+                                    <select id="convAudioEffect" name="audio_effect" class="mg-select">
+                                        <option value="none" selected>None</option>
+                                        <option value="slowed_reverb">Slowed and reverb</option>
+                                        <option value="nightcore">Nightcore</option>
+                                        <option value="vocal_remover">Remove vocals</option>
+                                        <option value="echo">Echo</option>
+                                        <option value="concert_hall">Concert hall</option>
+                                        <option value="studio_vocal">Studio vocal</option>
+                                        <option value="lofi_radio">Lo-fi radio</option>
+                                        <option value="bass_boost">Bass boost</option>
+                                        <option value="chorus">Chorus</option>
+                                    </select>
+                                </div>
+                                <label class="mg-check"><input type="checkbox" id="convNoiseCancel"><span>Reduce background noise</span></label>
+                                <label class="mg-check"><input type="checkbox" id="convVoiceIsolation"><span>Make voices clearer</span></label>
+                            </details>
+
+                            <details class="tool-group" data-tool="subtitles">
+                                <summary><h2>Subtitles</h2><span class="tool-value"></span></summary>
+                                <label class="mg-check"><input type="checkbox" id="convBurnSubtitles"><span>Draw subtitles on the video</span></label>
+                                <label class="mg-check"><input type="checkbox" id="convExportSubtitles"><span>Save a subtitle file (.srt)</span></label>
+                                <div class="mg-field">
+                                    <label for="convTranslateLang">Translate to</label>
+                                    <select id="convTranslateLang" class="mg-select">
+                                        <option value="none" selected>Don't translate</option>
+                                        <option value="English">English</option>
+                                        <option value="Greek">Greek</option>
+                                        <option value="Spanish">Spanish</option>
+                                        <option value="French">French</option>
+                                        <option value="German">German</option>
+                                        <option value="Japanese">Japanese</option>
+                                    </select>
+                                </div>
+                                <div class="translator-row"><span class="mg-label">Translator</span><button type="button" class="ai-model-chip" data-ai-chip="translator" onclick="window.openAIEngines()" title="Choose the translator">Checking…</button></div>
+                                <p class="mg-hint">To edit the words or their timing, use <a class="mg-link" href="/captions">Captions Studio</a>.</p>
+                            </details>
+                        </div>
+
+                        <div class="tool-foot">
+                            <div id="convStatusContainer" class="hidden" data-state="running">
+                                <div class="conv-status"><span id="convStatusText" role="status">Working…</span><button type="button" id="convStopBtn" onclick="stopExport()" class="mg-btn is-small is-quiet">Stop</button></div>
+                                <div class="mg-bar"><div id="convProgressBar"></div></div>
+                            </div>
+                            <button type="submit" id="convSubmitBtn" class="mg-btn is-main is-wide">Export</button>
+                        </div>
+                    </div>
+                </form>
+            </section>
+
+            <!-- Metadata Cleaner -->
+            <section id="section-cleaner" class="screen hidden">
+                <div class="screen-column">
+                    <h1>Metadata Cleaner</h1>
+                    <p class="screen-lead">Remove private details from your photos and videos. Your originals are never changed.</p>
+                    <form id="cleanerForm">
+                        <div id="cleanerDropZone" class="drop is-compact" onclick="if (!event.target.closest('button')) document.getElementById('cleanerFile').click()">
+                            <input type="file" id="cleanerFile" name="files" class="hidden" multiple accept="video/*,image/*">
+                            <p id="cleanerSelectedFiles" class="drop-title">Drop photos or videos here</p>
+                            <div class="drop-actions">
+                                <button type="button" class="mg-btn" onclick="document.getElementById('cleanerFile').click()">Choose files</button>
+                                <button type="button" class="mg-btn" onclick="browseCleanerFolder()">Choose a whole folder</button>
+                            </div>
+                        </div>
+                        <input type="hidden" id="cleaner_dir" name="cleaner_dir">
+
+                        <fieldset class="modes">
+                            <legend>How to clean</legend>
+                            <label class="mode"><input type="radio" name="cleaner_mode" value="privacy" checked><span><strong>Privacy only</strong>Removes location, device, name, dates and editing history. Keeps full quality and AI labels.</span></label>
+                            <label class="mode"><input type="radio" name="cleaner_mode" value="full"><span><strong>Original clean</strong>Crops, filters and re-encodes every file. Doesn't work with HEIC photos or animated images.</span></label>
+                        </fieldset>
+                        <div id="cleanerFullOptions" class="hidden">
+                            <label class="mg-check"><input type="checkbox" id="injectExif" name="inject_exif"><span>Add iPhone 15 Pro camera details<small>Writes made-up camera information into the cleaned copy</small></span></label>
+                        </div>
+
+                        <button type="submit" id="cleanerSubmitBtn" class="mg-btn is-main cleaner-submit">Clean files</button>
+                        <pre id="cleanerTerminal" class="log hidden" role="log"></pre>
+                    </form>
+                </div>
+            </section>
+
+            <!-- Library (filled by static/library.js) -->
+            <section id="section-gallery" class="screen hidden">
+                <div class="screen-wide">
+                    <h1>Library</h1>
+                    <div id="libraryRoot" class="lib-root"></div>
+                </div>
+            </section>
+
+            <!-- Settings -->
+            <section id="section-settings" class="screen hidden">
+                <div class="screen-column">
+                    <h1>Settings</h1>
+                    <div class="setting">
+                        <div><h2 id="appLanguageLabel">Language</h2><p>For the app's own screens. Captions and translations have their own choice.</p></div>
+                        <select id="appLanguage" class="mg-select" aria-labelledby="appLanguageLabel" onchange="saveLanguage()">
+                            {%- for code, name in app_languages|default({})|items %}
+                            <option value="{{ code }}" lang="{{ code }}" translate="no"{% if code == app_language %} selected{% endif %}>{{ name }}</option>
+                            {%- endfor %}
+                        </select>
+                    </div>
+                    <div class="setting">
+                        <div><h2>Download tools</h2><p>TikTok, Instagram and YouTube change often. If downloads start failing, update these first.</p></div>
+                        <button type="button" onclick="openDownloadEnginesModal()" class="mg-btn">Check download tools</button>
+                    </div>
+                    <div class="setting">
+                        <div><h2>Subtitles and translation</h2><p>These run on your computer and need a one-time download. Everything else works without them.</p></div>
+                        <div class="setting-actions">
+                            <button type="button" onclick="window.openAISetup()" class="mg-btn">Set up</button>
+                            <button type="button" onclick="window.openAIEngines()" class="mg-btn">Choose models</button>
+                            <button type="button" onclick="window.openAIStorage()" class="mg-btn">Manage storage</button>
+                        </div>
+                    </div>
+                    <div class="setting">
+                        <div><h2>App version</h2><p>You have version {{ version }}.</p></div>
+                        <button type="button" onclick="checkAppUpdates(false)" class="mg-btn">Check for updates</button>
+                    </div>
+                    <div class="setting">
+                        <div><h2>Video exports use</h2><p id="gpuStatusText">Checking…</p></div>
+                    </div>
+                    <div class="setting">
+                        <div><h2>Keyboard shortcuts</h2><p>Ctrl+Enter starts the screen you're on. Esc closes a window.</p></div>
+                    </div>
+                    <div class="setting" id="closeChoiceRow" hidden>
+                        <div><h2 id="closeChoiceLabel">When I close the window</h2><p>If it keeps running, you find it next to the clock, under the ^ arrow.</p></div>
+                        <select id="closeChoice" class="mg-select" aria-labelledby="closeChoiceLabel" onchange="saveCloseChoice()">
+                            <option value="ask">Ask me</option>
+                            <option value="keep">Keep running</option>
+                            <option value="exit">Exit</option>
+                        </select>
+                    </div>
+                    <div class="setting" id="browserWindowRow" hidden>
+                        <div><h2>App window</h2><p id="browserWindowWhy">The app is using your browser, because this PC does not have Microsoft Edge WebView2. With it, the app gets its own window.</p></div>
+                        <a id="browserWindowGet" class="mg-btn" href="https://developer.microsoft.com/microsoft-edge/webview2/#download" target="_blank" rel="noopener">Get it from Microsoft</a>
+                    </div>
+                    <div class="setting">
+                        <div><h2>Quit</h2><p>Closes the app and everything it runs in the background.</p></div>
+                        <button type="button" onclick="exitApp()" class="mg-btn">Quit Media Grabber</button>
+                    </div>
+                    <details class="setting-log">
+                        <summary data-show="Show" data-hide="Hide"><h2>Activity log</h2><p>What the app is doing behind the scenes. Useful when something fails.</p></summary>
+                        <div class="log-tools">
+                            <label class="mg-check"><input type="checkbox" id="autoScrollConsole" checked><span>Follow new lines</span></label>
+                            <button type="button" onclick="clearConsoleLogs()" class="mg-btn is-small is-quiet">Clear</button>
+                        </div>
+                        <div id="liveConsoleLogs" class="log"></div>
+                    </details>
+                </div>
+            </section>
+    </main>
+
+    <!-- Folder and file picker -->
+    <div id="browserModal" style="display:none;" class="mg-overlay" onclick="if (event.target === this) closeBrowserModal()">
+        <div class="mg-dialog" role="dialog" aria-modal="true" aria-labelledby="browserModalTitle">
+            <div class="mg-dialog-head">
+                <h2 id="browserModalTitle">Choose a folder</h2>
+                <button type="button" onclick="closeBrowserModal()" class="mg-btn is-quiet is-icon" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </div>
+            <div class="picker-bar">
+                <button type="button" onclick="browserGoUp()" class="mg-btn is-small">Up one level</button>
+                <button type="button" onclick="browserGoHome()" class="mg-btn is-small">Home</button>
+                <select id="drivePicker" class="mg-select" aria-label="Drive" onchange="browserNavigate(this.value)"></select>
+            </div>
+            <p id="browserPath" class="picker-path"></p>
+            <div id="browserEntries" class="mg-dialog-body picker-list"></div>
+            <div class="mg-dialog-foot">
+                <button type="button" onclick="closeBrowserModal()" class="mg-btn is-quiet">Cancel</button>
+                <button type="button" id="browserSelectBtn" onclick="browserConfirmSelection()" class="mg-btn is-main">Use this folder</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pick posts from a profile -->
+    <div id="profilePostPickerModal" style="display:none;" class="mg-overlay" onclick="if (event.target === this) closeProfilePostPicker()">
+        <div class="mg-dialog is-wide" role="dialog" aria-modal="true" aria-labelledby="profilePickerTitle">
+            <div class="mg-dialog-head">
+                <h2 id="profilePickerTitle">Pick posts</h2>
+                <button type="button" onclick="closeProfilePostPicker()" class="mg-btn is-quiet is-icon" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </div>
+            <div id="profilePickerFilters" class="mg-choices picker-filters" role="group" aria-label="Show"></div>
+            <div id="profilePickerGrid" class="mg-dialog-body post-grid"></div>
+            <div id="storiesPanel" class="mg-dialog-body hidden">
+                <div id="storiesAsk">
+                    <p><strong>Be careful with this one.</strong> The app asks Instagram with your own login. When you do this often, Instagram may limit your account for a while, and the person may see that your account looked at their stories. A second account is safer than your main one.</p>
+                    <button type="button" id="storiesLook" class="mg-btn is-main">Look for stories</button>
+                    <p id="storiesStatus" class="mg-hint" role="status"></p>
+                </div>
+                <div id="storiesFound"></div>
+                <div class="stories-foot"><button type="button" id="storiesDownload" class="mg-btn is-main hidden">Download</button></div>
+            </div>
+            <div id="profilePickerFoot" class="mg-dialog-foot">
+                <span id="profilePickerCount" class="push">0 posts picked</span>
+                <button type="button" onclick="toggleSelectAllProfilePosts(true)" class="mg-btn is-quiet">Pick all</button>
+                <button type="button" onclick="toggleSelectAllProfilePosts(false)" class="mg-btn is-quiet">Pick none</button>
+                <button id="profilePickerConfirmBtn" type="button" onclick="confirmProfileSelection()" class="mg-btn is-main">Use these posts</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='media_stream.js') }}"></script>
+    <script src="/static/library.js?v=8"></script>
+    <script src="/static/creators.js?v=3"></script>
+    <script src="/static/download_list.js?v=1"></script>
+    <!-- Scripts -->
+    <script>
+        // ─── Browser Modal State ───
+        let _browserCurrentPath = '';
+        let _browserMode = 'folder'; // 'folder' or 'file'
+        let _browserCallback = null;
+        let _browserSelectedFile = null;
+
+        async function openBrowserModal(mode, callback) {
+            _browserMode = mode;
+            _browserCallback = callback;
+            _browserSelectedFile = null;
+            const modal = document.getElementById('browserModal');
+            modal.style.display = 'flex';
+            
+            // Set title
+            const title = document.getElementById('browserModalTitle');
+            const selectBtn = document.getElementById('browserSelectBtn');
+            if (mode === 'file') {
+                title.textContent = T('Choose a file');
+                selectBtn.textContent = T('Use this file');
+                selectBtn.style.display = 'none'; // only show when file is selected
+            } else {
+                title.textContent = T('Choose a folder');
+                selectBtn.textContent = T('Use this folder');
+                selectBtn.style.display = '';
+            }
+
+            // Load drives
+            try {
+                const res = await fetch('/api/list_drives');
+                const data = await res.json();
+                const picker = document.getElementById('drivePicker');
+                picker.innerHTML = '';
+                data.drives.forEach(d => {
+                    const opt = document.createElement('option');
+                    opt.value = d;
+                    opt.textContent = d;
+                    picker.appendChild(opt);
+                });
+                picker.classList.toggle('hidden', data.drives.length < 2);
+            } catch(e) {}
+
+            // Start at user home
+            browserNavigate('');
+        }
+
+        function closeBrowserModal() {
+            document.getElementById('browserModal').style.display = 'none';
+            _browserCallback = null;
+        }
+
+        async function browserNavigate(path) {
+            _browserCurrentPath = path;
+            _browserSelectedFile = null;
+            document.getElementById('browserPath').textContent = path || '~';
+            const container = document.getElementById('browserEntries');
+            container.innerHTML = `<p class="mg-hint">${T('Loading…')}</p>`;
+
+            const endpoint = _browserMode === 'file' ? '/api/list_files' : '/api/list_dirs';
+            try {
+                const res = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({path: path})
+                });
+                const data = await res.json();
+                _browserCurrentPath = data.path || path;
+                document.getElementById('browserPath').textContent = _browserCurrentPath || '~';
+
+                const items = data.dirs || data.entries || [];
+                if (items.length === 0) {
+                    container.innerHTML = `<p class="mg-hint">${T('This folder is empty.')}</p>`;
+                    return;
+                }
+
+                container.innerHTML = '';
+                items.forEach(item => {
+                    const row = document.createElement('button');
+                    const isDir = item.is_dir !== undefined ? item.is_dir : true;
+                    row.type = 'button';
+                    row.className = 'picker-row';
+                    const isImg = /\.(jpe?g|png|webp)$/i.test(item.name);
+                    const icon = isDir ? 'fa-solid fa-folder' : isImg ? 'fa-regular fa-image' : 'fa-solid fa-film';
+                    row.innerHTML = `<i class="${icon}" aria-hidden="true"></i><span>${escapeHtml(item.name)}</span>`;
+                    const pick = () => {
+                        container.querySelectorAll('.picker-row').forEach(other => other.classList.toggle('active', other === row));
+                    };
+                    if (isDir && _browserMode === 'file') {
+                        row.onclick = () => browserNavigate(item.path);
+                    } else if (isDir) {
+                        row.ondblclick = () => browserNavigate(item.path);
+                        row.onclick = () => {
+                            pick();
+                            _browserCurrentPath = item.path;
+                            document.getElementById('browserPath').textContent = item.path;
+                        };
+                    } else {
+                        row.onclick = () => {
+                            pick();
+                            _browserSelectedFile = item.path;
+                            document.getElementById('browserSelectBtn').style.display = '';
+                        };
+                    }
+                    container.appendChild(row);
+                });
+            } catch(e) {
+                container.innerHTML = `<p class="mg-hint">${T("This folder can't be opened: {message}", { message: escapeHtml(translateMessage(e.message)) })}</p>`;
+            }
+        }
+
+        function browserGoUp() {
+            if (!_browserCurrentPath) return;
+            const parts = _browserCurrentPath.replace(/\\/g, '/').split('/').filter(Boolean);
+            if (parts.length <= 1) {
+                // Go to drive root
+                const drive = parts[0] || '';
+                if (drive.includes(':')) {
+                    browserNavigate(drive + '/');
+                }
+                return;
+            }
+            parts.pop();
+            let parent = parts.join('/');
+            // Preserve drive letter format on Windows
+            if (parent.match(/^[A-Za-z]:$/)) parent += '/';
+            browserNavigate(parent);
+        }
+
+        function browserGoHome() {
+            browserNavigate('');
+        }
+
+        function browserConfirmSelection() {
+            const selected = (_browserMode === 'file') ? _browserSelectedFile : _browserCurrentPath;
+            if (selected && _browserCallback) {
+                _browserCallback(selected);
+            }
+            closeBrowserModal();
+        }
+
+        // ─── Original browse functions, now use HTML modal ───
+        function browseFolder() {
+            openBrowserModal('folder', (path) => {
+                setSaveFolder(path);
+            });
+        }
+
+        function setSaveFolder(path) {
+            document.getElementById('path').value = path;
+            document.getElementById('pathResetBtn').classList.toggle('hidden', !path);
+        }
+
+        function resetSaveFolder() {
+            setSaveFolder('');
+        }
+
+        function browseCleanerFolder() {
+            openBrowserModal('folder', (path) => {
+                document.getElementById('cleaner_dir').value = path;
+                cleanerFileInput.value = '';
+                cleanerSelectedFiles.textContent = path;
+            });
+        }
+
+        const SCREENS = ['downloader', 'converter', 'cleaner', 'gallery', 'settings'];
+
+        function switchTab(tab) {
+            // History is a view of Library; old #history links still open it.
+            if (tab === 'history') {
+                window.showLibraryView?.('history');
+                tab = 'gallery';
+            }
+            const targetTab = SCREENS.includes(tab) ? tab : 'downloader';
+            SCREENS.forEach(name => {
+                document.getElementById('section-' + name).classList.toggle('hidden', name !== targetTab);
+                const item = document.getElementById('tab-' + name);
+                item.classList.toggle('active', name === targetTab);
+                if (name === targetTab) item.setAttribute('aria-current', 'page');
+                else item.removeAttribute('aria-current');
+            });
+
+            if (window.location.hash !== '#ai-setup' && window.location.hash !== '#' + targetTab) {
+                history.replaceState(null, '', '#' + targetTab);
+            }
+
+            if (targetTab === 'gallery') window.loadGallery?.();
+            if (targetTab === 'settings') loadCloseChoice();
+        }
+        window.switchTab = switchTab;
+        
+        // ─── Download list: link previews, then one row per running or finished download ───
+        let previewTimeout = null;
+        const processedUrls = new Set();
+        const linkPreviews = {};  // link -> what /api/preview said about it
+
+        const PLATFORMS = [
+            { id: 'tiktok', name: 'TikTok', icon: 'fa-brands fa-tiktok', hosts: ['tiktok.com'] },
+            { id: 'instagram', name: 'Instagram', icon: 'fa-brands fa-instagram', hosts: ['instagram.com'] },
+            { id: 'youtube', name: 'YouTube', icon: 'fa-brands fa-youtube', hosts: ['youtube.com', 'youtu.be'] },
+            { id: 'twitter', name: 'Twitter / X', icon: 'fa-brands fa-x-twitter', hosts: ['twitter.com', 'x.com'] },
+            { id: 'pinterest', name: 'Pinterest', icon: 'fa-brands fa-pinterest', hosts: ['pinterest.com', 'pin.it'] },
+            { id: 'vimeo', name: 'Vimeo', icon: 'fa-brands fa-vimeo-v', hosts: ['vimeo.com'] }
+        ];
+
+        function platformOf(url) {
+            const host = urlHostname(url);
+            return PLATFORMS.find(p => hostMatches(host, ...p.hosts)) || { id: 'other', name: T('Link'), icon: 'fa-solid fa-link' };
+        }
+
+        function linksInBox() {
+            return document.getElementById('url').value.split('\n').map(u => u.trim()).filter(u => u.startsWith('http'));
+        }
+
+        function formatDuration(seconds) {
+            const total = Math.round(seconds);
+            return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+        }
+
+        /** Picture, title and one line of detail; the same block is used by previews and downloads. */
+        function describeLink(row, url, info = linkPreviews[url]) {
+            const platform = platformOf(url);
+            const picture = safeWebUrl(info?.thumbnail || '');
+            const thumb = row.querySelector('.task-thumb');
+            thumb.innerHTML = picture
+                ? `<img src="${escapeHtml(picture)}" alt="">`
+                : `<i class="${platform.icon}" aria-hidden="true"></i>`;
+            const image = thumb.querySelector('img');
+            if (image) image.onerror = () => { thumb.innerHTML = `<i class="${platform.icon}" aria-hidden="true"></i>`; };
+            const name = info?.is_playlist ? info.username : info?.is_profile ? `@${info.username || info.uploader}` : info?.title;
+            const title = row.querySelector('.task-title');
+            title.textContent = name || url.replace(/^https?:\/\/(www\.)?/, '');
+            title.title = url;
+        }
+
+        /** For each kind of post: one, several, and a number of them. */
+        const POST_KINDS = {
+            reel: [T('Reel'), T('Reels'), count => Tn(count, '{count} reel', '{count} reels')],
+            video: [T('Video'), T('Videos'), count => Tn(count, '{count} video', '{count} videos')],
+            photo: [T('Photo'), T('Photos'), count => Tn(count, '{count} photo', '{count} photos')],
+            carousel: [T('Carousel'), T('Carousels'), count => Tn(count, '{count} carousel', '{count} carousels')]
+        };
+
+        /** Instagram says which kind each post is. TikTok and YouTube posts are only videos or photos. */
+        function postKind(post) {
+            return post.kind || (Number(post.count) > 1 ? 'carousel' : post.type === 'video' ? 'video' : 'photo');
+        }
+
+        function previewDetail(url, info) {
+            const platform = platformOf(url).name;
+            if (info.is_playlist) return Tn(info.total, '{platform} playlist, {count} video', '{platform} playlist, {count} videos', { platform });
+            if (info.is_profile) {
+                const found = Object.entries(POST_KINDS)
+                    .map(([kind, names]) => [(info.posts || []).filter(post => postKind(post) === kind).length, names[2]])
+                    .filter(([count]) => count)
+                    .map(([count, words]) => words(count));
+                return found.length ? T('{platform} profile. Latest posts: {posts}', { platform, posts: found.join(', ') }) : T('{platform} profile', { platform });
+            }
+            const parts = [platform];
+            if (info.uploader && info.uploader !== 'Unknown Creator') parts.push(T('by {name}', { name: info.uploader }));
+            if (info.duration) parts.push(formatDuration(info.duration));
+            return parts.join(', ');
+        }
+
+        function dismissPreview(card) {
+            const url = card.dataset.url;
+            const box = document.getElementById('url');
+            box.value = box.value.split('\n').filter(line => line.trim() !== url).join('\n');
+            card.remove();
+            processedUrls.delete(url);
+            updateUrlBadges();
+        }
+
+        function createPreviewCard(url) {
+            const card = document.createElement('div');
+            card.id = 'preview-' + generateUUID();
+            card.className = 'task is-preview';
+            card.dataset.url = url;
+            card.dataset.state = 'loading';
+            card.innerHTML = `
+                <div class="task-thumb"></div>
+                <div class="task-main">
+                    <div class="task-title"></div>
+                    <div class="task-status" role="status">${T('Looking up the link…')}</div>
+                </div>
+                <button type="button" class="mg-btn is-quiet is-small is-icon task-dismiss" title="${T('Remove this link')}" aria-label="${T('Remove this link')}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            `;
+            card.querySelector('.task-dismiss').onclick = () => dismissPreview(card);
+            describeLink(card, url);
+            return card;
+        }
+
+        async function loadPreview(url) {
+            processedUrls.add(url);
+            const card = createPreviewCard(url);
+            document.getElementById('queueContainer').prepend(card);
+            try {
+                const res = await fetch('/api/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url, browser: document.getElementById('browser').value })
+                });
+                const data = await res.json();
+                if (!data.error) {
+                    linkPreviews[url] = data;
+                    window.downloadList.shareInfo();  // the download may have started in the meantime
+                }
+                if (card.isConnected) showPreview(card, url, data);
+            } catch {
+                if (card.isConnected) showPreview(card, url, { error: T('No preview') });
+            }
+        }
+
+        function showPreview(card, url, data) {
+            const status = card.querySelector('.task-status');
+            card.dataset.state = 'ready';
+            if (data.error) {
+                processedUrls.delete(url);
+                if (data.login_required) {
+                    card.dataset.state = 'attention';
+                    status.textContent = translateMessage(data.error);
+                    card.querySelector('.task-main').insertAdjacentHTML('beforeend', loginActionsHtml());
+                } else {
+                    status.textContent = T('No preview for this {platform} link. You can still try to download it.', { platform: platformOf(url).name });
+                }
+                return;
+            }
+            describeLink(card, url, data);
+            status.textContent = previewDetail(url, data);
+            if (data.is_profile) showProfileChoices(card, url, data);
+            if (data.is_playlist) showPlaylistFolder(card, url, data);
+            if (data.playlist_url) offerWholePlaylist(card, url, data.playlist_url);
+        }
+
+        // ─── Playlists: the folder to save in, and links to one video of a playlist ───
+        window.playlistFolders = {};
+
+        function playlistPlace() {
+            return document.getElementById('videoQuality').value === 'audio_only' ? 'Music' : 'YouTube';
+        }
+
+        function showPlaylistFolder(card, url, data) {
+            const label = document.createElement('label');
+            label.className = 'playlist-folder';
+            label.innerHTML = `<span>${T('Folder name')}</span><input type="text" class="mg-input" maxlength="100" spellcheck="false"><span class="playlist-place" aria-live="polite"></span>`;
+            const input = label.querySelector('input');
+            input.value = window.playlistFolders[url] ?? data.folder_name;
+            input.oninput = () => {
+                window.playlistFolders[url] = input.value;
+                markPlaylistPlaces();
+            };
+            // Enter would otherwise start the download while the name is still being typed.
+            input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); input.blur(); } };
+            input.onblur = () => { if (!input.value.trim()) { input.value = data.folder_name; input.oninput(); } };
+            window.playlistFolders[url] = input.value;
+            card.querySelector('.task-main').append(label);
+            markPlaylistPlaces();
+        }
+
+        function markPlaylistPlaces() {
+            document.querySelectorAll('.playlist-folder').forEach(label => {
+                label.querySelector('.playlist-place').textContent = T('Saved in {folder}', { folder: `${playlistPlace()} > ${label.querySelector('input').value.trim() || '…'}` });
+            });
+        }
+        document.getElementById('videoQuality').addEventListener('change', markPlaylistPlaces);
+
+        function offerWholePlaylist(card, url, playlistUrl) {
+            const choices = document.createElement('div');
+            choices.className = 'mg-choices profile-choices';
+            choices.setAttribute('role', 'group');
+            choices.setAttribute('aria-label', T('What to download'));
+            [[T('Only this video'), true], [T('Whole playlist'), false]].forEach(([text, chosen]) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'mg-choice';
+                button.textContent = text;
+                button.setAttribute('aria-pressed', String(chosen));
+                if (!chosen) button.onclick = () => {
+                    const box = document.getElementById('url');
+                    const lines = box.value.split('\n').map(line => line.trim() === url ? playlistUrl : line);
+                    box.value = [...new Set(lines)].join('\n');
+                    box.dispatchEvent(new Event('input', { bubbles: true }));
+                };
+                choices.append(button);
+            });
+            card.querySelector('.task-main').append(choices);
+        }
+
+        document.getElementById('url').addEventListener('input', () => {
+            clearTimeout(previewTimeout);
+            const urls = linksInBox();
+            document.querySelectorAll('#queueContainer .is-preview').forEach(card => {
+                if (urls.includes(card.dataset.url)) return;
+                card.remove();
+                processedUrls.delete(card.dataset.url);
+            });
+            previewTimeout = setTimeout(() => {
+                // Last link first, because each one is added on top: the list ends up in the order it was pasted.
+                [...new Set(linksInBox())].reverse().forEach(url => {
+                    if (!processedUrls.has(url)) {
+                        document.querySelectorAll('#queueContainer .is-preview').forEach(card => { if (card.dataset.url === url) card.remove(); });
+                        loadPreview(url);
+                    }
+                });
+            }, 500);
+        });
+
+        // ─── Whole profiles: what to download ───
+        window.profileDownloadModes = {};
+        window.selectedProfileUrls = {};
+        window.currentProfileData = {};
+        window.activeProfileUrl = '';
+        window.activeProfilePreviewId = '';
+
+        const PROFILE_MODES = { all: T('Everything'), photos: T('Photos only'), videos: T('All videos'), reels: T('Reels only') };
+        const MODES_NOT_OFFERED = { tiktok: ['reels'], youtube: ['photos', 'videos', 'reels'] };
+
+        function showProfileChoices(card, url, data) {
+            window.currentProfileData[card.id] = data;
+            window.profileDownloadModes[url] = data.default_mode || 'all';
+            const choices = document.createElement('div');
+            choices.className = 'mg-choices profile-choices';
+            choices.setAttribute('role', 'group');
+            choices.setAttribute('aria-label', T('What to download'));
+            Object.entries(PROFILE_MODES).forEach(([mode, label]) => {
+                if (MODES_NOT_OFFERED[data.platform]?.includes(mode)) return;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'mg-choice';
+                button.dataset.mode = mode;
+                button.textContent = label;
+                button.onclick = () => setProfileDownloadMode(card.id, url, mode);
+                choices.append(button);
+            });
+            if (data.posts?.length) {
+                const pick = document.createElement('button');
+                pick.type = 'button';
+                pick.className = 'mg-choice';
+                pick.dataset.mode = 'selected';
+                pick.textContent = data.is_playlist ? T('Pick videos…') : T('Pick posts…');
+                pick.onclick = () => openProfilePostPicker(card.id, url);
+                choices.append(pick);
+            }
+            card.querySelector('.task-main').append(choices);
+            window.offerCreator?.(card, url, data);
+            markProfileMode(card.id, window.profileDownloadModes[url]);
+        }
+
+        function markProfileMode(previewId, mode) {
+            document.getElementById(previewId)?.querySelectorAll('.profile-choices .mg-choice').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+            });
+        }
+
+        function setProfileDownloadMode(previewId, url, mode) {
+            window.profileDownloadModes[url] = mode;
+            markProfileMode(previewId, mode);
+        }
+
+        function openProfilePostPicker(previewId, url) {
+            const data = window.currentProfileData?.[previewId];
+            if (!data || !data.posts || data.posts.length === 0) return;
+
+            window.activeProfileUrl = url;
+            window.activeProfilePreviewId = previewId;
+            document.getElementById('profilePickerTitle').textContent = data.is_playlist ? T('Pick videos from {name}', { name: data.username }) : T('Pick posts from {name}', { name: `@${data.username || data.uploader}` });
+            const grid = document.getElementById('profilePickerGrid');
+            grid.innerHTML = '';
+            const previouslySelected = window.selectedProfileUrls?.[url] || [];
+
+            data.posts.forEach((post, i) => {
+                const isSelected = previouslySelected.length === 0 || previouslySelected.includes(post.url);
+                const picture = safeWebUrl(post.thumbnail || '');
+                const card = document.createElement('label');
+                const kind = postKind(post);
+                card.className = 'post';
+                card.dataset.kind = kind;
+                card.innerHTML = `
+                    ${picture ? `<img src="${escapeHtml(picture)}" alt="" loading="lazy">` : '<i class="fa-solid fa-image" aria-hidden="true"></i>'}
+                    <span class="post-type">${POST_KINDS[kind][0]}${kind === 'carousel' ? `, ${Number(post.count)}` : ''}</span>
+                    <input type="checkbox" value="${escapeHtml(post.url)}" class="profile-post-checkbox" ${isSelected ? 'checked' : ''} onchange="updateProfilePickerCount()">
+                    <span class="post-title">${escapeHtml(post.title || T('Post {number}', { number: i + 1 }))}</span>
+                `;
+                grid.appendChild(card);
+            });
+
+            const kinds = Object.keys(POST_KINDS).filter(kind => data.posts.some(post => postKind(post) === kind));
+            const filters = document.getElementById('profilePickerFilters');
+            filters.innerHTML = '';
+            filters.classList.toggle('hidden', kinds.length < 2);
+            ['all', ...kinds].forEach(kind => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'mg-choice';
+                button.dataset.kind = kind;
+                button.textContent = kind === 'all' ? T('All') : POST_KINDS[kind][1];
+                button.onclick = () => filterProfilePosts(kind);
+                filters.append(button);
+            });
+            const stories = window.offerStories(data);
+            if (stories) { filters.append(stories); filters.classList.remove('hidden'); }
+            filterProfilePosts('all');
+            updateProfilePickerCount();
+            document.getElementById('profilePostPickerModal').style.display = 'flex';
+        }
+
+        function updateProfilePickerCount() {
+            const count = document.querySelectorAll('.profile-post-checkbox:checked').length;
+            document.getElementById('profilePickerCount').textContent = Tn(count, '{count} post picked', '{count} posts picked');
+            document.getElementById('profilePickerConfirmBtn').disabled = count === 0;
+        }
+
+        function filterProfilePosts(kind) {
+            window.showStories(false);
+            document.querySelectorAll('#profilePickerFilters .mg-choice').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.kind === kind));
+            });
+            document.querySelectorAll('#profilePickerGrid .post').forEach(post => {
+                post.classList.toggle('hidden', kind !== 'all' && post.dataset.kind !== kind);
+            });
+        }
+
+        // Works on the posts that are showing, so "Reels" then "Pick none" leaves photos as they were.
+        function toggleSelectAllProfilePosts(select) {
+            document.querySelectorAll('#profilePickerGrid .post:not(.hidden) .profile-post-checkbox').forEach(cb => {
+                cb.checked = select;
+            });
+            updateProfilePickerCount();
+        }
+
+        function confirmProfileSelection() {
+            const checked = Array.from(document.querySelectorAll('.profile-post-checkbox:checked')).map(cb => cb.value);
+            if (checked.length === 0) return;
+            const url = window.activeProfileUrl;
+            window.selectedProfileUrls[url] = checked;
+            setProfileDownloadMode(window.activeProfilePreviewId, url, 'selected');
+            const button = document.getElementById(window.activeProfilePreviewId)?.querySelector('[data-mode="selected"]');
+            if (button) button.textContent = T('{count} picked', { count: checked.length });
+            closeProfilePostPicker();
+        }
+
+        function closeProfilePostPicker() {
+            const modal = document.getElementById('profilePostPickerModal');
+            if (modal) modal.style.display = 'none';
+        }
+
+        function generateUUID() {
+            if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+            return Math.random().toString(36).substring(2) + Date.now().toString(36);
+        }
+
+        function urlHostname(url) {
+            try {
+                return new URL(url).hostname.toLowerCase();
+            } catch (e) {
+                return '';
+            }
+        }
+
+        function hostMatches(host, ...domains) {
+            return domains.some(domain => host === domain || host.endsWith('.' + domain));
+        }
+
+        // --- Login Session: platform-aware options, cookies.txt import & status ---
+        let cookieOptionsInfo = { options: [], note: '' };
+
+        function loginActionsHtml() {
+            const hasFirefox = cookieOptionsInfo.options.some(o => o.value === 'firefox');
+            return `
+                <div class="login-actions">
+                    ${hasFirefox ? `<button type="button" onclick="chooseLoginSession('firefox')" class="mg-btn is-small">${T('Use my Firefox login')}</button>` : ''}
+                    <button type="button" onclick="chooseLoginSession('cookies.txt', true)" class="mg-btn is-small">${T('Import cookies.txt')}</button>
+                </div>`;
+        }
+
+        function chooseLoginSession(value, openImport = false) {
+            const select = document.getElementById('browser');
+            if (!select || !Array.from(select.options).some(o => o.value === value)) return;
+            select.value = value;
+            select.dispatchEvent(new Event('change'));
+            showToast(T('Login changed'), value === 'firefox' ? T('Using your Firefox login. Try the download again.') : T('Import your cookies.txt, then try again.'));
+            if (openImport) document.getElementById('cookieFileInput')?.click();
+        }
+
+        function describeCookieStatus(status) {
+            if (!status || !status.exists) return T('No cookies.txt imported yet');
+            if (status.valid === false) return T("This cookies.txt can't be read. Import it again.");
+            const age = status.age_days === 0 ? T('imported today') : Tn(status.age_days, 'imported {count} day ago', 'imported {count} days ago');
+            return Tn(status.domains, 'cookies.txt for {count} site, {age}', 'cookies.txt for {count} sites, {age}', { age });
+        }
+
+        async function refreshCookieStatus() {
+            const chip = document.getElementById('cookieStatusChip');
+            const removeBtn = document.getElementById('cookieRemoveBtn');
+            try {
+                const status = await (await fetch('/api/cookies/status')).json();
+                if (chip) {
+                    chip.textContent = describeCookieStatus(status);
+                    chip.classList.toggle('is-good', !!status.exists && status.valid !== false);
+                }
+                if (removeBtn) {
+                    removeBtn.classList.toggle('hidden', !status.exists);
+                }
+            } catch (e) {
+                if (chip) chip.textContent = T('Cookie status unavailable');
+            }
+        }
+
+        function updateCookieUi() {
+            const select = document.getElementById('browser');
+            const row = document.getElementById('cookieImportRow');
+            const note = document.getElementById('cookieHelpNote');
+            const usesFile = select && select.value === 'cookies.txt';
+            if (row) {
+                row.classList.toggle('hidden', !usesFile);
+            }
+            if (note) {
+                note.textContent = translateMessage(cookieOptionsInfo.note || '');
+                note.classList.toggle('hidden', !cookieOptionsInfo.note || !select || select.value === 'none');
+            }
+        }
+
+        async function loadCookieOptions() {
+            const select = document.getElementById('browser');
+            if (!select) return;
+            try {
+                cookieOptionsInfo = await (await fetch('/api/cookies/options')).json();
+                const saved = localStorage.getItem('setting_browser');
+                select.innerHTML = '';
+                cookieOptionsInfo.options.forEach(option => {
+                    const el = document.createElement('option');
+                    el.value = option.value;
+                    el.textContent = option.value === 'none' ? T('No login') : translateMessage(option.label);
+                    select.appendChild(el);
+                });
+                select.value = cookieOptionsInfo.options.some(o => o.value === saved) ? saved : 'none';
+            } catch (e) {
+                console.error('Could not load login session options', e);
+            }
+            select.addEventListener('change', () => {
+                localStorage.setItem('setting_browser', select.value);
+                processedUrls.clear();
+                document.getElementById('url').dispatchEvent(new Event('input'));  // look links up again with this login
+                updateCookieUi();
+            });
+            updateCookieUi();
+            refreshCookieStatus();
+        }
+
+        async function importCookiesFile(input) {
+            const file = input.files && input.files[0];
+            input.value = '';
+            if (!file) return;
+            const body = new FormData();
+            body.append('file', file);
+            try {
+                const res = await fetch('/api/cookies/import', { method: 'POST', body });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.error) {
+                    showToast(T('Import Failed'), data.error || T('The app answered with error {status}.', { status: res.status }));
+                    return;
+                }
+                chooseLoginSession('cookies.txt');
+                showToast(T('cookies.txt Imported'), describeCookieStatus(data.status));
+            } catch (e) {
+                showToast(T('Import Failed'), T('Could not reach the app server'));
+            }
+            refreshCookieStatus();
+        }
+
+        async function removeImportedCookies() {
+            try {
+                const res = await fetch('/api/cookies', { method: 'DELETE' });
+                const data = await res.json().catch(() => ({}));
+                showToast(T('cookies.txt Removed'), data.deleted ? T('Imported cookies were deleted from this PC') : T('Nothing to remove'));
+            } catch (e) {
+                showToast(T('Remove Failed'), T('Could not reach the app server'));
+            }
+            refreshCookieStatus();
+        }
+
+        document.addEventListener('DOMContentLoaded', loadCookieOptions);
+        
+        // --- UX Polish: Clipboard, URL Detection & Folder Shortcuts ---
+        async function pasteFromClipboard() {
+            try {
+                const text = await navigator.clipboard.readText();
+                if (!text || !text.trim()) {
+                    showToast(T('Nothing to paste'), T('Copy a link first.'));
+                    return;
+                }
+                const textarea = document.getElementById('url');
+                if (!textarea) return;
+                if (textarea.value.trim()) {
+                    textarea.value = textarea.value.trim() + '\n' + text.trim();
+                } else {
+                    textarea.value = text.trim();
+                }
+                textarea.dispatchEvent(new Event('input'));
+            } catch {
+                document.getElementById('url')?.focus();
+                showToast(T('Paste with Ctrl+V'), T('The browser blocked the Paste button. Click in the box and press Ctrl+V.'));
+            }
+        }
+
+        function clearUrlInput() {
+            const textarea = document.getElementById('url');
+            if (textarea) {
+                textarea.value = '';
+                textarea.dispatchEvent(new Event('input'));
+                textarea.focus();
+            }
+        }
+
+        function updateUrlBadges() {
+            const links = linksInBox();
+            const hasText = document.getElementById('url').value.trim() !== '';
+            document.getElementById('clearUrlBtn').classList.toggle('hidden', !hasText);
+            const count = document.getElementById('urlCountPill');
+            count.classList.toggle('hidden', !hasText);
+            count.textContent = links.length ? Tn(links.length, '{count} link', '{count} links') : T("That doesn't look like a link");
+            const found = new Set(links.map(link => platformOf(link).id));
+            document.querySelectorAll('#platformBadges [data-platform]').forEach(badge => {
+                badge.classList.toggle('is-found', found.has(badge.dataset.platform));
+            });
+        }
+
+        async function openCurrentFolder(inputId = 'path') {
+            const p = document.getElementById(inputId)?.value || '';
+            try {
+                const res = await fetch('/api/open_folder', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path: p })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && (data.status === 'success' || data.success)) {
+                    showToast(T('Folder Opened'), T('Showing directory in File Explorer'));
+                } else {
+                    showToast(T('Explorer Notice'), data.error || data.message || T('Could not open folder'));
+                }
+            } catch (e) {
+                showToast(T('Explorer Error'), T('Unable to open folder'));
+            }
+        }
+
+        async function openFolder(path) {
+            try {
+                await fetch('/api/open_folder', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path: path })
+                });
+            } catch (e) {
+                console.error("Failed to open folder", e);
+            }
+        }
+
+        async function playCompletedFile(path) {
+            try {
+                await fetch('/api/open_file', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path: path })
+                });
+            } catch (e) {
+                console.error("Failed to play file", e);
+                showToast(T('Playback Error'), T('Could not open file in player'));
+            }
+        }
+
+        function copyCompletedPath(path) {
+            if (!path) return;
+            navigator.clipboard.writeText(path).then(() => {
+                showToast(T('Path Copied'), path);
+            }).catch(() => {
+                showToast(T('Copy Failed'), T('Unable to copy path'));
+            });
+        }
+
+        /** Captions go on a video, or on a song; a picture has nothing to hear. */
+        function canHaveCaptions(path) { return !/\.(jpe?g|png|webp|gif|bmp|avif|heic)$/i.test(path); }
+        function taskButton(label, onclick, className = '') {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `mg-btn is-small ${className}`.trim();
+            button.textContent = label;
+            button.onclick = onclick;
+            return button;
+        }
+
+        async function initHwaccelTelemetry() {
+            try {
+                const res = await fetch('/api/hwaccel');
+                const data = await res.json();
+                document.getElementById('gpuStatusText').textContent = data.hardware_accelerated
+                    ? T('Your graphics card ({name}), which is faster', { name: translateMessage(data.display_name || data.vendor) })
+                    : T('Your processor, because no supported graphics card was found');
+            } catch (e) {
+                console.warn("GPU telemetry fetch failed", e);
+            }
+        }
+
+        async function restartUpdatedApp() {
+            const response = await fetch('/api/restart', { method: 'POST' });
+            if (!response.ok) { showToast(T("Can't restart yet"), T('Something is still running. Wait for it to finish.')); return; }
+            showToast(T('Restarting'), T('The app comes back in a few seconds.'));
+            
+            // Poll for server to come back online, then reload seamlessly
+            let attempts = 0;
+            const maxAttempts = 35;
+            const interval = setInterval(async () => {
+                attempts++;
+                try {
+                    const health = await fetch('/api/health_check', { cache: 'no-store' });
+                    if (health.ok) {
+                        clearInterval(interval);
+                        location.reload();
+                    }
+                } catch (e) {
+                    // Server is rebooting
+                }
+                if (attempts >= maxAttempts) {
+                    clearInterval(interval);
+                    location.reload();
+                }
+            }, 1000);
+        }
+        /** Put links in the download list with the settings chosen on the screen. */
+        function queueDownloads(urls, extra = {}) {
+            const items = urls.map(url => ({
+                info: linkPreviews[url] || null,
+                payload: {
+                    url,
+                    path: document.getElementById('path').value,
+                    filename: document.getElementById('filename').value,
+                    browser: document.getElementById('browser').value,
+                    profile_mode: window.profileDownloadModes?.[url] || 'all',
+                    selected_urls: window.selectedProfileUrls?.[url] || null,
+                    playlist_folder: window.playlistFolders[url] || null,
+                    processing_options: {
+                        quality: document.getElementById('videoQuality')?.value || 'max',
+                        forceH264: document.getElementById('forceH264').checked,
+                        extractFrame: document.getElementById('extractFrame').checked,
+                        aiBypass: document.getElementById('aiBypass').checked,
+                        identifySong: document.getElementById('identifySong').checked
+                    },
+                    ...extra
+                }
+            }));
+            return window.downloadList.add(items);
+        }
+
+        /** One row that downloads several posts, under a title of its own. */
+        window.queuePosts = (urls, title, thumbnail) => {
+            const links = urls.join('\n');
+            linkPreviews[links] = { title, thumbnail };
+            queueDownloads([links], { skip_downloaded: true });
+            return links;
+        };
+        window.queueProfile = (url, info) => {
+            linkPreviews[url] ??= info;
+            delete window.profileDownloadModes[url];
+            delete window.selectedProfileUrls[url];
+            queueDownloads([url]);
+            return url;
+        };
+        window.queueStories = (url, info, extra) => {
+            linkPreviews[url] = info;
+            return queueDownloads([url], extra);
+        };
+        window.linkPreviewOf = url => linkPreviews[url];
+
+        document.getElementById('downloadForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const urls = [...new Set(linksInBox())];
+            if (urls.length === 0) {
+                document.getElementById('url').focus();
+                showToast(T('Paste a link first'), T('It should start with https://'));
+                return;
+            }
+            // First download only: the download & copyright notice (stored after acceptance).
+            if (!(await window.ensureNoticeAccepted('download_copyright'))) return;
+
+            urls.forEach(url => {
+                document.querySelectorAll('#queueContainer .is-preview').forEach(card => {
+                    if (card.dataset.url === url) card.remove();
+                });
+            });
+            // A link that could not be added stays in the box.
+            if (!(await queueDownloads(urls))) return;
+
+            document.getElementById('url').value = '';
+            updateUrlBadges();
+            processedUrls.clear();
+        });
+
+        // ─── Media Tools ───
+        const mediaFileInput = document.getElementById('mediaFile');
+        const dropZone = document.getElementById('dropZone');
+        const converterForm = document.getElementById('converterForm');
+        const selectedFileName = document.getElementById('selectedFileName');
+        const trimmerContainer = document.getElementById('trimmerContainer');
+        const videoPreview = document.getElementById('videoPreview');
+        const imagePreview = document.getElementById('imagePreview');
+        const trimStartInput = document.getElementById('trimStart');
+        const trimEndInput = document.getElementById('trimEnd');
+        const trimStartHandle = document.getElementById('trimStartHandle');
+        const trimEndHandle = document.getElementById('trimEndHandle');
+
+        // Face-tracking UI sync; replaced with the real renderer once the converter controls are wired (DOMContentLoaded).
+        let syncTrackingUI = () => {};
+
+        // A file chosen from the downloads is read where it is saved: nothing is uploaded or copied.
+        let savedFilePath = '';
+        // More than one file for the same export: { name, path } for a saved one, { name, file } for one from this PC.
+        let severalFiles = [];
+
+        function setSeveral(files) {
+            severalFiles = files.length > 1 ? files : [];
+            const several = severalFiles.length > 0;
+            converterForm.classList.toggle('has-several', several);
+            document.getElementById('severalNote').classList.toggle('hidden', !several);
+            document.getElementById('changeToolsFile').textContent = several ? T('Change files') : T('Change file');
+            document.getElementById('convSubmitBtn').textContent = several ? Tn(files.length, 'Export {count} file', 'Export {count} files') : T('Export');
+            if (several) selectedFileName.querySelector('span.truncate').textContent = Tn(files.length, '{count} file', '{count} files');
+            const who = document.getElementById('convTrackingMode');
+            const click = who.querySelector('[value="custom_point"]');
+            click.disabled = several;
+            syncUpscale();
+            if (several && who.value === 'custom_point') { who.value = 'largest'; who.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+
+        /** Put a file on the screen. ``kind`` is video, audio or image; ``source`` is what the preview shows. */
+        function openInTools(name, kind, source) {
+            selectedFileName.querySelector('span.truncate').textContent = name;
+            selectedFileName.classList.remove('hidden');
+            converterForm.classList.add('has-file');
+            document.getElementById('convStatusContainer').classList.add('hidden');
+            trimStartInput.value = '';
+            trimEndInput.value = '';
+            document.getElementById('btnResetTrackPoint').click();
+
+            [videoPreview, imagePreview].forEach(node => {
+                if (node.src.startsWith('blob:')) URL.revokeObjectURL(node.src);
+                node.removeAttribute('src');
+            });
+            const isImage = kind === 'image';
+            const preview = isImage ? imagePreview : videoPreview;
+            preview.src = source;
+            if (isImage) videoPreview.load();
+            videoPreview.classList.toggle('is-audio', kind === 'audio');
+            imagePreview.classList.toggle('hidden', !isImage);
+            trimmerContainer.classList.toggle('hidden', isImage);
+            updateTrimDurationDisplay();
+            setTimeout(() => syncTrackingUI(), 100);
+
+            fitFormatToFile(kind, name);
+            hideCompare();
+            upscaleSizeEl.value = 'off';
+            [videoTime, videoMeasured] = [null, ''];
+            syncUpscale();
+            if (kind !== 'audio') loadUpscaleInfo();
+        }
+
+        function handleFileSelect(files) {
+            const [file] = files;
+            if (!file) return;
+            savedFilePath = '';
+            openInTools(file.name, file.type.split('/')[0], URL.createObjectURL(file));
+            setSeveral([...files].map(one => ({ name: one.name, file: one })));
+            readFileForSize(file);
+        }
+
+        /** Open a file the app has saved. ``item`` is a file as the Library lists it. */
+        function openSavedInTools(item) {
+            openSavedFiles([item]);
+        }
+
+        function openSavedFiles(items) {
+            const [item] = items;
+            mediaFileInput.value = '';
+            savedFilePath = item.full_path;
+            openInTools(item.name, item.type, item.url);
+            setSeveral(items.map(one => ({ name: one.name, path: one.full_path })));
+            readFileForSize(item.full_path);
+        }
+
+        /** Choose among the files the app has saved; a file from the PC is one more button there. */
+        function chooseToolsFile() {
+            window.chooseSavedFile({
+                title: T('Choose a file'),
+                note: T("Your original file isn't changed."),
+                several: openSavedFiles,
+                other: [T('Choose from this PC'), () => mediaFileInput.click()],
+                done: openSavedInTools
+            });
+        }
+
+        /** "Edit in Media Tools" on a file in the Library. */
+        window.editInMediaTools = item => {
+            switchTab('converter');
+            openSavedInTools(item);
+        };
+
+        // ─── Upscale: make a picture larger ───
+        const convFormatEl = document.getElementById('convFormat');
+        const upscaleSizeEl = document.getElementById('convUpscale');
+        const upscaleMethodEl = document.getElementById('convUpscaleMethod');
+        const upscaleAction = document.getElementById('upscaleAction');
+        const PICTURE_FORMATS = ['png', 'jpg'];
+        const LARGER_VIDEO_FORMATS = ['mp4', 'mp4_hevc', 'mov_prores', 'mkv'];
+        const SIMPLE_ONLY = { sharper: { offered: false } };
+        let openedKind = '';
+        let formatForVideos = '';      // the format that was chosen before a picture was opened
+        let upscaleInfo = null;        // what the app says about the sharper method on this PC
+        let upscaleChecking = false;
+        let videoTime = null;          // how long making this video larger takes: { size, seconds, ask, words }
+        let videoMeasured = '';        // the size that was measured last, so a failed try is not repeated for ever
+
+        /** A picture is saved as a picture. The format for videos comes back with the next video. */
+        function fitFormatToFile(kind, name) {
+            openedKind = kind;
+            if (kind === 'image' && !PICTURE_FORMATS.includes(convFormatEl.value)) {
+                formatForVideos = convFormatEl.value;
+                const remembered = localStorage.getItem('setting_pictureFormat');
+                convFormatEl.value = PICTURE_FORMATS.includes(remembered) ? remembered : /\.jpe?g$/i.test(name) ? 'jpg' : 'png';
+            } else if (kind !== 'image' && formatForVideos) {
+                convFormatEl.value = formatForVideos;
+                formatForVideos = '';
+            }
+        }
+
+        /** The format of a setup is the one for videos and songs. An open picture keeps its own. */
+        window.formatForMedia = () => formatForVideos || convFormatEl.value;
+        window.setFormatForMedia = format => {
+            if (openedKind === 'image' && !PICTURE_FORMATS.includes(format)) {
+                formatForVideos = format;
+                if (!PICTURE_FORMATS.includes(convFormatEl.value)) convFormatEl.value = 'png';
+            } else {
+                convFormatEl.value = format;
+                formatForVideos = '';
+            }
+            convFormatEl.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+
+        /** True when the chosen format is for this picture only, and the saved one for videos stays. */
+        function isPictureOnlyFormat() {
+            return Boolean(formatForVideos) && PICTURE_FORMATS.includes(convFormatEl.value);
+        }
+
+        /** Why the sharper method cannot start right now, or '' when it can. */
+        function sharperWaitsFor() {
+            const sharper = upscaleInfo?.sharper;
+            if (upscaleSizeEl.value === 'off' || (openedKind === 'image' && upscaleMethodEl.value !== 'sharper')) return '';
+            if (!sharper || upscaleChecking) return T('Wait until the check on this PC is done.');
+            if (!sharper.installed) return openedKind === 'image' ? T('Download the sharper method first, or choose Simple.') : T('Download the sharper method first, under Upscale.');
+            return sharper.check?.ok === false ? sharper.check.message : '';
+        }
+
+        function syncUpscale() {
+            const isPicture = openedKind === 'image';
+            const isVideo = openedKind === 'video' && !severalFiles.length;
+            const allowed = (isPicture ? PICTURE_FORMATS : isVideo ? LARGER_VIDEO_FORMATS : []).includes(convFormatEl.value);
+            const sharper = upscaleInfo?.sharper;       // nothing until the app has answered
+            const simpleOnly = sharper?.offered === false;
+            if (!allowed || (isVideo && (simpleOnly || upscaleSizeEl.value === '4x'))) upscaleSizeEl.value = 'off';
+            if (simpleOnly) upscaleMethodEl.value = 'simple';
+            const size = upscaleSizeEl.value;
+            const method = isVideo ? 'sharper' : upscaleMethodEl.value;   // a plain resize of a video has no use
+            document.getElementById('upscaleGroup').classList.toggle('hidden', !(isPicture || (isVideo && !simpleOnly)));
+            document.getElementById('upscaleMethodField').classList.toggle('hidden', !isPicture);
+            document.getElementById('upscaleNote').classList.toggle('hidden', allowed);
+            document.getElementById('upscaleNote').textContent = isPicture ? T('Choose PNG or JPG under File to make this picture larger.') : T('Choose MP4, MOV or MKV under File to make this video larger.');
+            document.getElementById('upscaleOptions').classList.toggle('hidden', size === 'off');
+            document.querySelectorAll('#upscaleSizes .mg-choice').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.upscale === size));
+                button.disabled = !allowed;
+                button.classList.toggle('hidden', isVideo && button.dataset.upscale === '4x');
+            });
+            document.querySelectorAll('#upscaleMethods .mg-choice').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.method === method));
+                button.classList.toggle('hidden', button.dataset.method === 'sharper' && simpleOnly);
+            });
+
+            let hint = T('A careful resize. It adds no detail and invents nothing.');
+            let action = null;
+            if (method === 'sharper' && !sharper) {
+                hint = T('Checking what this PC can do…');
+            } else if (method === 'sharper' && !sharper.installed) {
+                hint = T('Redraws fine detail with AI on your graphics card. It needs a one-time download of {size} MB, and you see what it is before anything downloads.', { size: Math.round(sharper.download_bytes / 1048576) });
+                action = [T('Download…'), openUpscaleSetup];
+            } else if (method === 'sharper' && upscaleChecking) {
+                hint = T('Checking that it runs on this PC. The first time can take a minute.');
+            } else if (method === 'sharper' && sharper.check?.ok === false) {
+                hint = translateMessage(sharper.check.message);
+                action = [T('Check again'), checkUpscale];
+            } else if (isVideo) {
+                hint = videoTime?.words ? T('Redraws every picture of the video with AI on your graphics card. This one takes {time}. Faces stay close to the original, but fine detail can shimmer a little.', { time: translateMessage(videoTime.words) })
+                    : T('Measuring how long this takes on your PC…');
+                if (sharper.busy) hint += ` ${T('A game or another program is using most of the graphics memory right now. Close it first, or this can be slow or fail.')}`;
+            } else if (method === 'sharper') {
+                hint = T('Redraws fine detail with AI on your graphics card. Faces stay close to the original, but tiny details can come out a little different.');
+                if (sharper.busy) hint += ` ${T('A game or another program is using most of the graphics memory right now. Close it first, or this can be slow or fail.')}`;
+            }
+            document.getElementById('upscaleHint').textContent = hint;
+            upscaleAction.classList.toggle('hidden', !action);
+            if (action) [upscaleAction.textContent, upscaleAction.onclick] = action;
+        }
+
+        async function loadUpscaleInfo() {
+            try {
+                const response = await fetch('/api/ai/upscale');
+                upscaleInfo = response.ok ? await response.json() : SIMPLE_ONLY;
+            } catch {
+                upscaleInfo = SIMPLE_ONLY;      // Simple works without an answer
+            }
+            syncUpscale();
+            const sharper = upscaleInfo.sharper;
+            if (sharper.installed && !sharper.check && !upscaleChecking && (openedKind === 'image' || upscaleSizeEl.value !== 'off')) checkUpscale();
+        }
+
+        /** How long a video takes depends on this PC, so a few pictures go through the model once. */
+        async function measureVideoTime() {
+            if (!videoTime || videoTime.seconds || upscaleChecking || upscaleSizeEl.value === 'off') return;
+            const sharper = upscaleInfo?.sharper;
+            if (!sharper?.installed) return;
+            if (!sharper.check) { await checkUpscale(); return; }
+            const [width, height] = videoTime.size;
+            if (sharper.check.ok === false || videoMeasured === `${width}x${height}`) return;
+            videoMeasured = `${width}x${height}`;
+            upscaleChecking = true;
+            try {
+                const response = await fetch('/api/ai/upscale/video-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ width, height }) });
+                if (!response.ok) showToast(T('The time could not be measured'), (await response.json().catch(() => ({}))).error || '');
+            } catch { /* the export still tells how far it is */ }
+            upscaleChecking = false;
+            updateExpectedSize();
+            syncUpscale();
+        }
+
+        /** Try the sharper method on a small picture: does it run on this PC, and how fast? */
+        async function checkUpscale() {
+            upscaleChecking = true;
+            syncUpscale();
+            try {
+                const response = await fetch('/api/ai/upscale/check', { method: 'POST' });
+                if (response.ok) upscaleInfo = await response.json();
+            } catch { /* the hint keeps offering the check */ }
+            upscaleChecking = false;
+            syncUpscale();
+            updateExpectedSize();
+        }
+
+        function openUpscaleSetup() {
+            window.openAISetup(upscaleInfo.sharper.item, { pack: false, onClose: loadUpscaleInfo });
+        }
+
+        function chooseUpscale(input, value) {
+            input.value = value;
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            syncUpscale();
+        }
+        document.querySelectorAll('#upscaleSizes .mg-choice').forEach(button => {
+            button.onclick = () => chooseUpscale(upscaleSizeEl, button.dataset.upscale);
+        });
+        document.querySelectorAll('#upscaleMethods .mg-choice').forEach(button => {
+            button.onclick = () => chooseUpscale(upscaleMethodEl, button.dataset.method);
+        });
+        convFormatEl.addEventListener('change', () => {
+            if (isPictureOnlyFormat()) localStorage.setItem('setting_pictureFormat', convFormatEl.value);
+            else if (openedKind === 'image' && formatForVideos) formatForVideos = convFormatEl.value;
+            syncUpscale();
+        });
+
+        // ─── Before and after, once a larger picture is saved ───
+        const compareView = document.getElementById('compareView');
+        const compareFrame = document.getElementById('compareFrame');
+        const compareSlider = document.getElementById('compareSlider');
+        const compareBefore = document.getElementById('compareBefore');
+        const compareAfter = document.getElementById('compareAfter');
+        let compareZoom = 1;        // 1 shows the whole picture
+        let compareShown = 0;       // counts the comparisons, so a slow picture cannot open an old one
+
+        function moveCompare() {
+            document.getElementById('compareClip').style.width = `${compareSlider.value}%`;
+            document.getElementById('compareLine').style.left = `${compareSlider.value}%`;
+        }
+
+        /** Fit the frame to the stage, in the shape of the picture. */
+        function sizeCompare() {
+            if (compareView.classList.contains('hidden') || !compareAfter.naturalWidth) return;
+            const tools = compareView.querySelector('.compare-tools');
+            const room = compareView.getBoundingClientRect();
+            const height = room.height - tools.offsetHeight - 12;
+            const scale = Math.min(room.width / compareAfter.naturalWidth, height / compareAfter.naturalHeight);
+            const [wide, high] = [Math.floor(compareAfter.naturalWidth * scale), Math.floor(compareAfter.naturalHeight * scale)];
+            Object.assign(compareFrame.style, { width: `${wide}px`, height: `${high}px` });
+            // The original lies over the whole frame, and its holder shows the left part of it.
+            Object.assign(compareBefore.style, { width: `${wide}px`, height: `${high}px` });
+            tools.style.width = `${wide}px`;
+            moveCompare();
+        }
+
+        /** Zoom both pictures around a point of the frame, at most to the real size of the larger one. */
+        function zoomCompare(zoom, point) {
+            const most = Math.max(2, compareAfter.naturalWidth / (compareFrame.clientWidth || 1));
+            compareZoom = Math.min(most, Math.max(1, zoom));
+            compareFrame.classList.toggle('is-zoomed', compareZoom > 1);
+            for (const picture of [compareBefore, compareAfter]) {
+                if (point) picture.style.transformOrigin = `${point[0]}% ${point[1]}%`;
+                picture.style.transform = compareZoom > 1 ? `scale(${compareZoom})` : '';
+            }
+        }
+
+        async function showCompare(before, after) {
+            const shown = ++compareShown;
+            compareBefore.src = before;
+            compareAfter.src = after;
+            try {
+                await Promise.all([compareBefore.decode(), compareAfter.decode()]);
+            } catch {
+                return;     // the saved file is fine: only this view stays away
+            }
+            const shape = picture => picture.naturalWidth / picture.naturalHeight;
+            // The two only lie on each other when they have the same shape.
+            if (shown !== compareShown || Math.abs(shape(compareBefore) / shape(compareAfter) - 1) > 0.02) return;
+            compareSlider.value = 50;
+            imagePreview.classList.add('hidden');
+            compareView.classList.remove('hidden');
+            sizeCompare();
+            zoomCompare(1, [50, 50]);
+        }
+
+        function hideCompare() {
+            compareShown++;
+            if (compareView.classList.contains('hidden')) return;
+            compareView.classList.add('hidden');
+            compareBefore.removeAttribute('src');
+            compareAfter.removeAttribute('src');
+            imagePreview.classList.toggle('hidden', openedKind !== 'image');
+        }
+
+        const pointOf = event => {
+            const box = compareFrame.getBoundingClientRect();
+            return [(event.clientX - box.left) / box.width * 100, (event.clientY - box.top) / box.height * 100];
+        };
+        compareFrame.addEventListener('click', event => zoomCompare(compareZoom > 1 ? 1 : 4, pointOf(event)));
+        compareFrame.addEventListener('wheel', event => {
+            event.preventDefault();
+            zoomCompare(compareZoom * (event.deltaY < 0 ? 1.5 : 1 / 1.5), pointOf(event));
+        }, { passive: false });
+        // While zoomed in, the picture follows the mouse.
+        compareFrame.addEventListener('pointermove', event => {
+            if (compareZoom > 1) zoomCompare(compareZoom, pointOf(event));
+        });
+        compareFrame.addEventListener('keydown', event => {
+            if (event.key === 'Escape') hideCompare();
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            zoomCompare(compareZoom > 1 ? 1 : 4, [50, 50]);
+        });
+        compareSlider.addEventListener('input', moveCompare);
+        document.getElementById('compareClose').onclick = hideCompare;
+        window.addEventListener('resize', sizeCompare);
+
+        // The shape buttons and the "if it doesn't fit" choice together pick one value of #convResize.
+        const convResizeEl = document.getElementById('convResize');
+        const convResizeFitEl = document.getElementById('convResizeFit');
+        const hasResizeOption = value => [...convResizeEl.options].some(option => option.value === value);
+
+        function setAspectRatio(ratio, fit = 'crop') {
+            const value = ratio === 'none' ? 'none' : [`${fit}_${ratio}`, `crop_${ratio}`].find(hasResizeOption);
+            convResizeEl.value = value;
+            convResizeEl.dispatchEvent(new Event('change'));
+        }
+
+        function syncAspectRatio() {
+            const [, fit = 'crop', ratio = 'none'] = convResizeEl.value.match(/^(crop|pad_blur|pad)_(.+)$/) || [];
+            const following = document.getElementById('convAutoCrop').checked;
+            document.querySelectorAll('#aspectRatioChips .ratio-choice').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.ratio === (following ? '9_16' : ratio)));
+                button.disabled = following;
+            });
+            const fits = [...convResizeFitEl.options].filter(option => {
+                option.hidden = option.disabled = !hasResizeOption(`${option.value}_${ratio}`);
+                return !option.hidden;
+            });
+            document.getElementById('ratioFit').classList.toggle('hidden', following || fits.length < 2);
+            convResizeFitEl.value = fit;
+        }
+
+        document.querySelectorAll('#aspectRatioChips .ratio-choice').forEach(button => {
+            button.onclick = () => setAspectRatio(button.dataset.ratio, convResizeFitEl.value || 'crop');
+        });
+        convResizeFitEl.addEventListener('change', () => {
+            setAspectRatio(convResizeEl.value.replace(/^(crop|pad_blur|pad)_/, ''), convResizeFitEl.value);
+        });
+        convResizeEl.addEventListener('change', syncAspectRatio);
+
+        // Closed groups say what is set inside them, so nothing is applied unseen.
+        function updateToolSummaries() {
+            const label = id => {
+                const select = document.getElementById(id);
+                return select.value === 'none' ? '' : select.selectedOptions[0].textContent;
+            };
+            const amount = (id, name) => (Number(document.getElementById(id).value) ? name : '');
+            const ticked = (id, name) => (document.getElementById(id).checked ? name : '');
+            const summaries = {
+                look: [label('convVideoFilter'), amount('convFilmGrain', T('grain')), amount('convSharpen', T('sharpen')), amount('convChromatic', T('glitch')), ticked('convVignette', T('dark corners'))],
+                sound: [label('convAudioEffect'), ticked('convNoiseCancel', T('less noise')), ticked('convVoiceIsolation', T('clearer voices'))],
+                subtitles: [ticked('convBurnSubtitles', T('on the video')), ticked('convExportSubtitles', T('file')), label('convTranslateLang')]
+            };
+            Object.entries(summaries).forEach(([group, values]) => {
+                document.querySelector(`[data-tool="${group}"] .tool-value`).textContent = values.filter(Boolean).join(', ') || T('None');
+            });
+            document.querySelectorAll('#converterForm .slider').forEach(slider => {
+                slider.querySelector('output').textContent = slider.querySelector('input').value;
+            });
+        }
+        converterForm.addEventListener('input', updateToolSummaries);
+        converterForm.addEventListener('change', updateToolSummaries);
+
+        // The expected size. The app looks at the file once, then works out the size for every change of the choices.
+        // ``file`` is a file from the PC, or the place of a saved file, which the app looks at where it is.
+        const sizeHint = document.getElementById('convSizeHint');
+        const sizeChoice = document.getElementById('convCompress');
+        let sizeInfo = null;
+        let sizeRequest = 0;
+        let sizeTimer = null;
+
+        async function askForSize(file) {
+            const request = ++sizeRequest;
+            const body = new FormData(converterForm);
+            body.delete('files');
+            body.set('compress', sizeChoice.value);
+            body.set('autocrop', document.getElementById('convAutoCrop').checked);
+            if (typeof file === 'string') {
+                body.set('source_path', file);
+            } else if (file) {
+                // A long video goes as its two ends, which hold everything the size depends on.
+                const isLong = file.size > 48 * 1024 * 1024;
+                body.set('size', file.size);
+                body.set('head', isLong ? file.slice(0, 4 * 1024 * 1024) : file, file.name);
+                if (isLong) body.set('tail', file.slice(-12 * 1024 * 1024), 'tail');
+            } else {
+                body.set('info', JSON.stringify(sizeInfo));
+            }
+            let answer = null;
+            try {
+                const response = await fetch('/api/convert/estimate', { method: 'POST', body });
+                if (response.ok) answer = await response.json();
+            } catch { /* the export works without it */ }
+            if (request !== sizeRequest) return;
+            if (answer) sizeInfo = answer.info;
+            sizeHint.textContent = severalFiles.length ? T('Each file is measured by itself. For the first one: {message}', { message: translateMessage(answer?.text ?? '') })
+                : translateMessage(answer?.text ?? '');
+            sizeChoice.disabled = answer?.selectable === false;
+            videoTime = answer?.video ?? null;
+            syncUpscale();
+            measureVideoTime();
+        }
+
+        function readFileForSize(file) {
+            sizeInfo = null;
+            clearTimeout(sizeTimer);
+            sizeHint.textContent = T('Working out the size…');
+            askForSize(file);
+        }
+
+        function updateExpectedSize() {
+            const file = savedFilePath || mediaFileInput.files[0];
+            if (!file) return;
+            clearTimeout(sizeTimer);
+            sizeTimer = setTimeout(() => askForSize(sizeInfo ? null : file), 200);
+        }
+        converterForm.addEventListener('input', updateExpectedSize);
+        converterForm.addEventListener('change', (e) => {
+            if (e.target !== mediaFileInput) updateExpectedSize();
+        });
+        convResizeEl.addEventListener('change', updateExpectedSize);
+
+        mediaFileInput.addEventListener('change', (e) => {
+            handleFileSelect(e.target.files);
+        });
+
+        ['dragover', 'dragleave', 'drop'].forEach(name => converterForm.addEventListener(name, (e) => {
+            e.preventDefault();
+            dropZone.classList.toggle('is-over', name === 'dragover');
+            if (name === 'drop' && e.dataTransfer.files?.length) {
+                mediaFileInput.files = e.dataTransfer.files;
+                handleFileSelect(e.dataTransfer.files);
+            }
+        }));
+
+        // Ctrl+V opens a copied picture, such as a Win+Shift+S screenshot. Text still goes into the field it is pasted in.
+        document.addEventListener('paste', (e) => {
+            if (document.getElementById('section-converter').classList.contains('hidden') || document.querySelector('dialog[open]')) return;
+            const picture = [...e.clipboardData.files].find(file => file.type.startsWith('image/'));
+            const typing = e.target.closest?.('input:not([type=range], [type=checkbox]), textarea, [contenteditable]');
+            if (!picture || (typing && e.clipboardData.types.includes('text/plain'))) return;
+            e.preventDefault();
+            if (document.getElementById('convSubmitBtn').disabled) {
+                showToast(T('Still exporting'), T('Paste the picture when the export is done.'));
+                return;
+            }
+            // Windows calls every screenshot image.png, and the saved file is named after it.
+            const now = new Date();
+            const time = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ').replaceAll(':', '.');
+            const name = picture.name === 'image.png' ? `Pasted picture ${time}.png` : picture.name;
+            const files = new DataTransfer();
+            files.items.add(new File([picture], name, { type: picture.type }));
+            mediaFileInput.files = files.files;
+            handleFileSelect(files.files);
+        });
+
+        // Remember user's preferred quality and codec settings
+        try {
+            const savedQuality = localStorage.getItem('preferred_video_quality');
+            if (savedQuality && document.getElementById('videoQuality')) {
+                document.getElementById('videoQuality').value = savedQuality;
+            }
+            document.getElementById('videoQuality')?.addEventListener('change', (e) => {
+                localStorage.setItem('preferred_video_quality', e.target.value);
+            });
+
+            const savedH264 = localStorage.getItem('preferred_force_h264');
+            if (savedH264 !== null && document.getElementById('forceH264')) {
+                document.getElementById('forceH264').checked = (savedH264 === 'true');
+            }
+            document.getElementById('forceH264')?.addEventListener('change', (e) => {
+                localStorage.setItem('preferred_force_h264', e.target.checked);
+            });
+        } catch (e) {
+            console.warn('localStorage access failed:', e);
+        }
+
+        function parseTimeToSec(t) {
+            if (!t) return null;
+            const parts = t.split(':').map(Number);
+            if (parts.length === 3 && !parts.some(isNaN)) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+            if (parts.length === 2 && !parts.some(isNaN)) return parts[0] * 60 + parts[1];
+            if (parts.length === 1 && !isNaN(parts[0])) return parts[0];
+            return null;
+        }
+
+        function formatTrimTime(seconds) {
+            const tenths = Math.round(seconds * 10);
+            const h = Math.floor(tenths / 36000);
+            const m = Math.floor((tenths % 36000) / 600);
+            const s = (tenths % 600) / 10;
+            return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${s.toFixed(s % 1 ? 1 : 0).padStart(s % 1 ? 4 : 2, '0')}`;
+        }
+
+        /** Draw the trim bar, its handles and the clip length from the Start and End fields. */
+        function updateTrimDurationDisplay() {
+            const duration = Number.isFinite(videoPreview.duration) ? videoPreview.duration : 0;
+            const start = parseTimeToSec(trimStartInput.value) ?? 0;
+            const end = parseTimeToSec(trimEndInput.value) ?? duration;
+            const badge = document.getElementById('trimDurationBadge');
+            const value = document.getElementById('trimDurationValue');
+            const trimmed = Boolean(trimStartInput.value || trimEndInput.value);
+            const wrong = trimmed && end <= start && (duration > 0 || trimEndInput.value !== '');
+
+            badge.classList.toggle('hidden', !trimmed && !duration);
+            badge.classList.toggle('is-wrong', wrong);
+            value.textContent = wrong ? T('The end must be after the start') : T('{seconds} seconds', { seconds: Math.round((end - start) * 10) / 10 });
+
+            const position = seconds => (duration ? Math.min(1, Math.max(0, seconds / duration)) : 0);
+            const from = position(start);
+            const to = duration ? position(end) : 1;
+            trimStartHandle.value = from * 1000;
+            trimEndHandle.value = to * 1000;
+            const range = document.getElementById('trimRange');
+            range.style.left = `${from * 100}%`;
+            range.style.right = `${(1 - to) * 100}%`;
+            if (sizeInfo) updateExpectedSize();
+        }
+
+        function setTime(type) {
+            (type === 'start' ? trimStartInput : trimEndInput).value = formatTrimTime(videoPreview.currentTime);
+            updateTrimDurationDisplay();
+        }
+
+        // Dragging a handle shows that moment in the preview. A handle left at its edge means "no trim there".
+        function dragTrimHandle(handle, field, isStart) {
+            const duration = videoPreview.duration;
+            if (!Number.isFinite(duration) || !duration) return;
+            const gap = Math.max(1, 100 / duration);  // keep at least a tenth of a second
+            const position = isStart
+                ? Math.min(Number(handle.value), Number(trimEndHandle.value) - gap)
+                : Math.max(Number(handle.value), Number(trimStartHandle.value) + gap);
+            const atEdge = isStart ? position <= 0 : position >= 1000;
+            const seconds = Math.min(duration, Math.max(0, (position / 1000) * duration));
+            field.value = atEdge ? '' : formatTrimTime(seconds);
+            videoPreview.currentTime = seconds;
+            updateTrimDurationDisplay();
+        }
+        trimStartHandle.addEventListener('input', () => dragTrimHandle(trimStartHandle, trimStartInput, true));
+        trimEndHandle.addEventListener('input', () => dragTrimHandle(trimEndHandle, trimEndInput, false));
+        videoPreview.addEventListener('loadedmetadata', updateTrimDurationDisplay);
+        videoPreview.addEventListener('timeupdate', () => {
+            const duration = videoPreview.duration || 1;
+            document.getElementById('trimPlayhead').style.left = `${(videoPreview.currentTime / duration) * 100}%`;
+        });
+        trimStartInput.addEventListener('input', updateTrimDurationDisplay);
+        trimEndInput.addEventListener('input', updateTrimDurationDisplay);
+
+        function setConvertState(state, message) {
+            const container = document.getElementById('convStatusContainer');
+            container.classList.remove('hidden');
+            container.dataset.state = state;
+            document.getElementById('convStatusText').textContent = translateMessage(message);
+            document.getElementById('convStopBtn').classList.toggle('hidden', state !== 'running');
+            document.getElementById('convSubmitBtn').disabled = state === 'running';
+        }
+
+        let exportTask = null;    // { id, stopped } of the export that runs
+        async function stopExport() {
+            if (!exportTask) return;
+            exportTask.stopped = true;
+            setConvertState('running', T('Stopping after the current step…'));
+            await fetch(`/api/cancel/${exportTask.id}`, { method: 'POST' });
+        }
+
+        /** Several files: the saved ones are named, and those from this PC are handed over one by one. */
+        async function addSeveralFiles(formData, task) {
+            formData.delete('files');
+            for (const [index, { name, path, file }] of severalFiles.entries()) {
+                if (path) { formData.append('source_path', path); continue; }
+                setConvertState('running', T('Reading file {number} of {total}…', { number: index + 1, total: severalFiles.length }));
+                const body = new FormData();
+                body.set('file', file);
+                const response = await fetch('/api/convert/upload', { method: 'POST', body });
+                const answer = await response.json().catch(() => ({}));
+                if (task.stopped) throw new Error(T('Stopped'));
+                if (!response.ok) throw new Error(`${name}: ${translateMessage(answer.error) || T('This file could not be read. It may be too large.')}`);
+                formData.append('upload', answer.id);
+                formData.append('upload_name', name);
+            }
+        }
+
+        function showExported(data) {
+            const { saved_count: saved = 1, failed = [] } = data, total = saved + failed.length;
+            if (total === 1) return T('Saved ({size}) to {place}', { size: data.size, place: data.file_path });
+            return failed.length ? T('Saved {count} of {total} files to {place}', { count: saved, total, place: data.output_path })
+                : Tn(saved, 'Saved {count} file to {folder}', 'Saved {count} files to {folder}', { folder: data.output_path });
+        }
+
+        document.getElementById('converterForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData(e.target);
+            formData.set('autocrop', document.getElementById('convAutoCrop').checked);
+            formData.set('tracking_mode', document.getElementById('convTrackingMode') ? document.getElementById('convTrackingMode').value : 'largest');
+            formData.set('target_x', document.getElementById('convTargetX') ? document.getElementById('convTargetX').value : '');
+            formData.set('burn_subtitles', document.getElementById('convBurnSubtitles').checked);
+            formData.set('export_subtitles', document.getElementById('convExportSubtitles').checked);
+            formData.set('translate_lang', document.getElementById('convTranslateLang').value);
+            formData.set('video_filter', document.getElementById('convVideoFilter')?.value || 'none');
+            formData.set('audio_effect', document.getElementById('convAudioEffect')?.value || 'none');
+            formData.set('film_grain', document.getElementById('convFilmGrain')?.value || '0');
+            formData.set('sharpen', document.getElementById('convSharpen')?.value || '0');
+            formData.set('chromatic', document.getElementById('convChromatic')?.value || '0');
+            formData.set('vignette', document.getElementById('convVignette')?.checked || false);
+            formData.set('noise_cancel', document.getElementById('convNoiseCancel')?.checked || false);
+            formData.set('voice_isolation', document.getElementById('convVoiceIsolation')?.checked || false);
+            const statusContainer = document.getElementById('convStatusContainer');
+            const progressBar = document.getElementById('convProgressBar');
+            if (!mediaFileInput.files.length && !savedFilePath) {
+                showToast(T('Choose a file first'), T('Drop a video, song or picture on this screen.'));
+                return;
+            }
+            if (sharperWaitsFor()) {
+                showToast(T('Sharper (AI) is not ready'), sharperWaitsFor());
+                return;
+            }
+            if (upscaleSizeEl.value !== 'off' && videoTime?.ask
+                && !confirm(T('This takes {time} on your PC, and the graphics card is busy during that time. You can stop it at any moment. Start?', { time: translateMessage(videoTime.words) }))) return;
+            const task = exportTask = { id: generateUUID(), stopped: false };
+            const total = severalFiles.length || 1;
+            formData.set('task_id', task.id);
+            if (total > 1) {
+                formData.delete('trimStart');
+                formData.delete('trimEnd');
+            } else if (savedFilePath) {
+                formData.delete('files');
+                formData.set('source_path', savedFilePath);
+            }
+            // The two pictures lie on each other only when one file keeps its shape.
+            const compareWhenDone = openedKind === 'image' && formData.get('upscale') !== 'off' && formData.get('resize') === 'none'
+                && total === 1;
+            hideCompare();
+            statusContainer.querySelectorAll('.task-actions, .conv-failed').forEach(node => node.remove());
+            progressBar.style.width = '0%';
+            setConvertState('running', T('Starting…'));
+
+            try {
+                if (total > 1) await addSeveralFiles(formData, task);
+                const response = await fetch('/api/convert', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!response.ok) {
+                    const errData = await response.json();
+                    throw new Error(errData.error || T('Conversion failed'));
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new MediaEventDecoder();
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const lines = decoder.decode(value);
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const data = JSON.parse(line.substring(6));
+
+                                if (data.error) {
+                                    setConvertState('failed', task.stopped ? T('Stopped') : data.error);
+                                    break;
+                                }
+
+                                if (data.status && !data.done && !task.stopped) {
+                                    setConvertState('running', data.status);
+                                    // For several files the bar shows how far all of them are together.
+                                    const percent = Number(data.status.match(/(\d+)%/)?.[1] ?? NaN);
+                                    const number = Number(data.status.match(/^\[(\d+)\//)?.[1] ?? 1);
+                                    if (!isNaN(percent) || total > 1) progressBar.style.width = `${(number - 1 + (percent || 0) / 100) / total * 100}%`;
+                                }
+
+                                if (data.done) {
+                                    progressBar.style.width = '100%';
+                                    setConvertState('done', showExported(data));
+                                    if (data.failed?.length) {
+                                        const failed = document.createElement('ul');
+                                        failed.className = 'conv-failed';
+                                        failed.append(...data.failed.map(({ name, error }) => Object.assign(document.createElement('li'), { textContent: `${name}: ${translateMessage(error)}` })));
+                                        statusContainer.append(failed);
+                                    }
+                                    showToast(T('Export finished'), selectedFileName.querySelector('span.truncate').textContent);
+                                    if (data.file_path) {
+                                        const actions = document.createElement('div');
+                                        actions.className = 'task-actions';
+                                        if (total > 1) actions.append(taskButton(T('Open folder'), () => openFolder(data.output_path)));
+                                        else actions.append(
+                                            taskButton(T('Play'), () => playCompletedFile(data.file_path)),
+                                            taskButton(T('Show in folder'), () => openFolder(data.file_path))
+                                        );
+                                        if (total === 1 && canHaveCaptions(data.file_path)) actions.append(
+                                            taskButton(T('Add captions'), () => { window.location.href = `/captions?import=${encodeURIComponent(data.file_path)}`; }));
+                                        statusContainer.append(actions);
+                                        if (compareWhenDone) showCompare(imagePreview.src, `/api/preview_file?path=${encodeURIComponent(data.file_path)}`);
+                                    }
+                                    window.loadGallery?.();
+                                    break;
+                                }
+                            } catch (err) {}
+                        }
+                    }
+                }
+            } catch (err) {
+                setConvertState('failed', err.message);
+            } finally {
+                if (statusContainer.dataset.state === 'running') setConvertState('failed', T('The connection to the app was lost.'));
+                exportTask = null;
+            }
+        });
+
+        // Cleaner Drop Zone Events
+        const cleanerFileInput = document.getElementById('cleanerFile');
+        const cleanerDropZone = document.getElementById('cleanerDropZone');
+        const cleanerSelectedFiles = document.getElementById('cleanerSelectedFiles');
+
+        cleanerFileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                const names = [...e.target.files].map(file => file.name);
+                cleanerSelectedFiles.textContent = names.length === 1 ? names[0] : T('{count} files chosen', { count: names.length });
+                document.getElementById('cleaner_dir').value = '';
+            } else if (!document.getElementById('cleaner_dir').value) {
+                cleanerSelectedFiles.textContent = T('Drop photos or videos here');
+            }
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            cleanerDropZone.addEventListener(eventName, preventDefaults, false);
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            cleanerDropZone.addEventListener(eventName, () => {
+                cleanerDropZone.classList.add('is-over');
+            }, false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            cleanerDropZone.addEventListener(eventName, () => {
+                cleanerDropZone.classList.remove('is-over');
+            }, false);
+        });
+
+        cleanerDropZone.addEventListener('drop', (e) => {
+            const files = e.dataTransfer.files;
+            if (files.length) {
+                cleanerFileInput.files = files;
+                cleanerFileInput.dispatchEvent(new Event('change'));
+            }
+        }, false);
+
+        // AI Cleaner Form JS
+        document.querySelectorAll('input[name="cleaner_mode"]').forEach(input => input.addEventListener('change', () => {
+            document.getElementById('cleanerFullOptions').classList.toggle('hidden', input.value !== 'full');
+        }));
+        document.getElementById('cleanerForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const dir = document.getElementById('cleaner_dir').value;
+            const files = document.getElementById('cleanerFile').files;
+            
+            if (!dir && files.length === 0) {
+                showToast(T('Choose files first'), T('Drop photos or videos on this screen, or choose a folder.'));
+                return;
+            }
+
+            const terminal = document.getElementById('cleanerTerminal');
+            const submitBtn = document.getElementById('cleanerSubmitBtn');
+            terminal.classList.remove('hidden');
+            terminal.textContent = `${T('Starting…')}\n`;
+            submitBtn.disabled = true;
+
+            try {
+                let response;
+                const privacyOnly = document.querySelector('input[name="cleaner_mode"]:checked').value === 'privacy';
+                const injectExif = !privacyOnly && document.getElementById('injectExif').checked;
+                
+                if (files.length > 0) {
+                    const formData = new FormData();
+                    for(let i=0; i<files.length; i++) {
+                        formData.append('files', files[i]);
+                    }
+                    formData.append('inject_exif', injectExif);
+                    formData.append('privacy_only', privacyOnly);
+                    response = await fetch('/api/batch_clean_upload', {
+                        method: 'POST',
+                        body: formData
+                    });
+                } else {
+                    response = await fetch('/api/batch_clean', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ target_dirs: [dir], inject_exif: injectExif, privacy_only: privacyOnly })
+                    });
+                }
+
+                if (!response.ok) {
+                    throw new Error(T('The cleaner could not start.'));
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new MediaEventDecoder();
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const lines = decoder.decode(value);
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const data = JSON.parse(line.substring(6));
+                                if (data.status) {
+                                    terminal.textContent += `${translateMessage(data.status)}\n`;
+                                    terminal.scrollTop = terminal.scrollHeight;
+                                }
+                            } catch (err) {}
+                        }
+                    }
+                }
+                window.loadGallery?.();
+            } catch (err) {
+                terminal.textContent += `${translateMessage(err.message)}\n`;
+            } finally {
+                submitBtn.disabled = false;
+            }
+        });
+        
+        let _toastTimer = null;
+        function showToast(title, message) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toastTitle').textContent = translateMessage(title);
+            document.getElementById('toastMessage').textContent = translateMessage(message);
+            toast.classList.add('is-visible');
+            clearTimeout(_toastTimer);
+            _toastTimer = setTimeout(() => toast.classList.remove('is-visible'), 4500);
+        }
+
+        // --- Keyboard Shortcuts & Settings Persistence ---
+        window.addEventListener('DOMContentLoaded', () => {
+            // Restore settings (v5.3 kept the download options under one key)
+            let legacyDownloadOptions = {};
+            try { legacyDownloadOptions = JSON.parse(localStorage.getItem('agy.pipelineDefaults.v1')) || {}; } catch { /* unreadable: use defaults */ }
+            const settingsIds = [
+                'convUpscaleMethod', 'injectExif',   // the other choices of Media Tools are kept as setups
+                'forceH264', 'extractFrame', 'aiBypass', 'identifySong'
+            ];
+            settingsIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    const saved = localStorage.getItem('setting_' + id) ?? legacyDownloadOptions[id]?.toString() ?? null;
+                    if (saved !== null) {
+                        if (el.type === 'checkbox') el.checked = saved === 'true';
+                        else {
+                            el.value = saved;
+                        }
+                    }
+                    el.addEventListener('change', () => {
+                        localStorage.setItem('setting_' + id, el.type === 'checkbox' ? el.checked : el.value);
+                    });
+                }
+            });
+
+            const extras = [...document.querySelectorAll('.extras [data-extra]')];
+            const updateExtras = () => {
+                document.getElementById('extrasSummary').textContent = extras.filter(el => el.checked).map(el => el.dataset.extra).join(', ') || T('None');
+            };
+            extras.forEach(el => el.addEventListener('change', updateExtras));
+            updateExtras();
+            syncAspectRatio();
+            updateToolSummaries();
+
+            // Dynamic Face Tracking Mode UI & Hints
+            const convAutoCropEl = document.getElementById('convAutoCrop');
+            const convTrackingOptionsEl = document.getElementById('convTrackingOptions');
+            const convTrackingModeEl = document.getElementById('convTrackingMode');
+            const convTrackingHintEl = document.getElementById('convTrackingHint');
+
+            const videoPreviewWrapper = document.getElementById('videoPreviewWrapper');
+            const clickTrackOverlay = document.getElementById('clickTrackOverlay');
+            const clickTrackReticle = document.getElementById('clickTrackReticle');
+            const clickTrackBadgeLabel = document.getElementById('clickTrackBadgeLabel');
+            const clickTrackInfoBar = document.getElementById('clickTrackInfoBar');
+            const clickTrackStatusText = document.getElementById('clickTrackStatusText');
+            const clickTrackBanner = document.getElementById('clickTrackBanner');
+            const convTargetX = document.getElementById('convTargetX');
+            const btnResetTrackPoint = document.getElementById('btnResetTrackPoint');
+            const btnToggleOverlay = document.getElementById('btnToggleOverlay');
+            const videoPreviewEl = document.getElementById('videoPreview');
+
+            const trackingHints = {
+                'largest': T('Follows whoever takes up most of the picture.'),
+                'custom_point': T('Pause on a clear moment and click the face in the video.'),
+                'left': T('Follows the person on the left.'),
+                'right': T('Follows the person on the right.'),
+                'center': T('Moves smoothly to keep both people in the picture.'),
+                'split_screen': T('Puts one person above the other, like a podcast clip.')
+            };
+
+            function updatePlayPauseBtnState() {
+                if (btnToggleOverlay && videoPreviewEl) btnToggleOverlay.textContent = videoPreviewEl.paused ? T('Play') : T('Pause');
+            }
+
+            /** Say who is being followed, everywhere it is shown. */
+            function describeTrackTarget() {
+                const x = convTargetX && convTargetX.value ? parseFloat(convTargetX.value) : null;
+                const side = x === null ? '' : x < 0.42 ? T('the person on the left') : x > 0.58 ? T('the person on the right') : T('the person in the middle');
+                if (clickTrackBadgeLabel) clickTrackBadgeLabel.textContent = side ? T('Following {who}', { who: side }) : '';
+                if (clickTrackStatusText) clickTrackStatusText.textContent = side ? T('Following {who}', { who: side }) : T('Nobody picked yet');
+                if (clickTrackBanner) clickTrackBanner.textContent = side ? T('Click someone else to change') : T('Click the face to follow');
+            }
+
+            syncTrackingUI = function renderTrackingUI() {
+                syncAspectRatio();
+                const isAutoCrop = convAutoCropEl && convAutoCropEl.checked;
+                if (convTrackingOptionsEl) {
+                    if (isAutoCrop) {
+                        convTrackingOptionsEl.classList.remove('hidden');
+                    } else {
+                        convTrackingOptionsEl.classList.add('hidden');
+                    }
+                }
+                const mode = convTrackingModeEl ? convTrackingModeEl.value : 'largest';
+                if (convTrackingHintEl) {
+                    convTrackingHintEl.textContent = trackingHints[mode] || trackingHints['largest'];
+                }
+
+                // Show/hide interactive overlay based on custom_point mode
+                const isCustomPoint = isAutoCrop && mode === 'custom_point';
+                if (clickTrackOverlay) {
+                    if (isCustomPoint && videoPreviewEl && (videoPreviewEl.src || videoPreviewEl.currentSrc)) {
+                        clickTrackOverlay.classList.remove('hidden', 'opacity-0', 'pointer-events-none');
+                    } else {
+                        clickTrackOverlay.classList.add('hidden');
+                    }
+                }
+                if (clickTrackReticle) {
+                    if (!isCustomPoint || !convTargetX || !convTargetX.value) {
+                        clickTrackReticle.classList.add('hidden');
+                    } else {
+                        clickTrackReticle.classList.remove('hidden');
+                    }
+                }
+                if (clickTrackInfoBar) {
+                    if (isCustomPoint) {
+                        clickTrackInfoBar.classList.remove('hidden');
+                        updatePlayPauseBtnState();
+                    } else {
+                        clickTrackInfoBar.classList.add('hidden');
+                    }
+                }
+            };
+
+            // HTML5 Video Play / Pause / Seek listeners to keep UI seamlessly in sync
+            if (videoPreviewEl) {
+                videoPreviewEl.addEventListener('play', () => {
+                    updatePlayPauseBtnState();
+                });
+
+                videoPreviewEl.addEventListener('pause', () => {
+                    updatePlayPauseBtnState();
+                    if (clickTrackOverlay) {
+                        clickTrackOverlay.classList.remove('opacity-0', 'pointer-events-none');
+                    }
+                    describeTrackTarget();
+                });
+
+                videoPreviewEl.addEventListener('seeked', () => {
+                    if (clickTrackOverlay && convAutoCropEl?.checked && convTrackingModeEl?.value === 'custom_point') {
+                        clickTrackOverlay.classList.remove('opacity-0', 'pointer-events-none');
+                    }
+                });
+
+                videoPreviewEl.addEventListener('loadedmetadata', () => {
+                    syncTrackingUI();
+                });
+            }
+
+            // Click-to-track click handler on overlay
+            if (clickTrackOverlay && videoPreviewEl) {
+                clickTrackOverlay.addEventListener('click', (e) => {
+                    // If video was playing, pause it so the user can inspect the exact frame
+                    if (!videoPreviewEl.paused) {
+                        videoPreviewEl.pause();
+                    }
+
+                    const vRect = videoPreviewEl.getBoundingClientRect();
+                    const wRect = videoPreviewWrapper ? videoPreviewWrapper.getBoundingClientRect() : vRect;
+                    
+                    // Account for object-contain letterboxing in video tag
+                    let renderWidth = vRect.width;
+                    let renderHeight = vRect.height;
+                    let offsetX = 0;
+                    let offsetY = 0;
+                    
+                    if (videoPreviewEl.videoWidth && videoPreviewEl.videoHeight) {
+                        const videoRatio = videoPreviewEl.videoWidth / videoPreviewEl.videoHeight;
+                        const boxRatio = vRect.width / vRect.height;
+                        if (boxRatio > videoRatio) {
+                            renderWidth = vRect.height * videoRatio;
+                            offsetX = (vRect.width - renderWidth) / 2;
+                        } else {
+                            renderHeight = vRect.width / videoRatio;
+                            offsetY = (vRect.height - renderHeight) / 2;
+                        }
+                    }
+                    
+                    const clickXInVideo = e.clientX - vRect.left;
+                    const clampedX = Math.max(0, Math.min(renderWidth, clickXInVideo - offsetX));
+                    const normX = clampedX / renderWidth;
+                    
+                    if (convTargetX) {
+                        convTargetX.value = normX.toFixed(3);
+                    }
+                    
+                    // Pin reticle relative to relative wrapper
+                    if (clickTrackReticle) {
+                        const reticleX = e.clientX - wRect.left;
+                        const reticleY = e.clientY - wRect.top;
+                        clickTrackReticle.style.left = `${reticleX}px`;
+                        clickTrackReticle.style.top = `${reticleY}px`;
+                        clickTrackReticle.classList.remove('hidden');
+                    }
+                    
+                    describeTrackTarget();
+                });
+            }
+
+            if (btnResetTrackPoint) {
+                btnResetTrackPoint.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    if (convTargetX) convTargetX.value = '';
+                    if (clickTrackReticle) clickTrackReticle.classList.add('hidden');
+                    describeTrackTarget();
+                });
+            }
+
+            if (btnToggleOverlay) {
+                btnToggleOverlay.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    if (videoPreviewEl) {
+                        if (videoPreviewEl.paused) {
+                            videoPreviewEl.play();
+                        } else {
+                            videoPreviewEl.pause();
+                        }
+                    }
+                });
+            }
+
+            if (convAutoCropEl) {
+                convAutoCropEl.addEventListener('change', syncTrackingUI);
+            }
+            if (convTrackingModeEl) {
+                convTrackingModeEl.addEventListener('change', syncTrackingUI);
+            }
+            syncTrackingUI();
+
+            // Keyboard Shortcuts
+            window.addEventListener('keydown', (e) => {
+                // Escape closes modal
+                if (e.key === 'Escape' && document.getElementById('browserModal').style.display !== 'none') {
+                    closeBrowserModal();
+                } else if (e.key === 'Escape') {
+                    closeProfilePostPicker();
+                    closeUpdateModal();
+                }
+                
+                // Ctrl+Enter or Cmd+Enter to submit current visible form
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    if (document.getElementById('section-downloader').classList.contains('hidden') === false) {
+                        document.getElementById('downloadForm').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                    } else if (document.getElementById('section-converter').classList.contains('hidden') === false) {
+                        document.getElementById('converterForm').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                    } else if (document.getElementById('section-cleaner').classList.contains('hidden') === false) {
+                        document.getElementById('cleanerForm').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                    }
+                }
+            });
+
+            // Start Live Server Console Stream
+            initLiveConsole();
+        });
+
+        // --- Live Console & Desktop App Functions ---
+        function clearConsoleLogs() {
+            const logsContainer = document.getElementById('liveConsoleLogs');
+            if (logsContainer) {
+                logsContainer.innerHTML = '';
+            }
+        }
+
+        async function exitApp() {
+            try {
+                const { work, waiting } = await (await fetch('/api/close_choice')).json();
+                const warning = [
+                    work.length ? Tn(work.length, 'Still running: {work}. Quitting stops it.', 'Still running: {work}. Quitting stops them.', { work: work.map(translateMessage).join(', ') }) : '',
+                    waiting ? Tn(waiting, '{count} link in your downloads is not finished. It goes on when you open the app again.', '{count} links in your downloads are not finished. They go on when you open the app again.') : ''
+                ].filter(Boolean).join('\n');
+                if (!confirm([T('Quit Media Grabber?'), warning].filter(Boolean).join('\n\n'))) return;
+                const response = await fetch('/api/shutdown', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ stop_work: work.length > 0 })
+                });
+                if (!response.ok) { const data = await response.json(); showToast(T("Can't quit yet"), data.error); return; }
+            } catch (e) { showToast(T('Could not quit'), e.message); return; }
+            // The app closes its own window. A normal browser tab stays, so say that it can go.
+            const check = setInterval(() => fetch('/api/health_check', { cache: 'no-store' }).catch(() => {
+                clearInterval(check);
+                showToast(T('Media Grabber has closed'), T('You can close this tab.'));
+            }), 1000);
+        }
+
+        async function loadCloseChoice() {
+            try {
+                const { available, choice, browser, window_failed: failed } = await (await fetch('/api/close_choice')).json();
+                document.getElementById('browserWindowRow').hidden = !browser;
+                if (failed) document.getElementById('browserWindowWhy').textContent = T('The app is using your browser this time, because its own window did not open. Restart the app to try again.');
+                document.getElementById('browserWindowGet').hidden = failed;
+                document.getElementById('closeChoiceRow').hidden = !available;
+                document.getElementById('closeChoice').value = choice;
+            } catch (e) { console.warn('Could not read the close setting', e); }
+        }
+
+        async function saveCloseChoice() {
+            try {
+                const response = await fetch('/api/close_choice', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ choice: document.getElementById('closeChoice').value })
+                });
+                if (!response.ok) throw new Error(T('The app could not save it.'));
+            } catch (e) { showToast(T('Not saved'), e.message); loadCloseChoice(); }
+        }
+
+        /** Loading this screen again would end the work that is shown on it. */
+        function isWorking() {
+            return Boolean(window.checkingCreators?.()
+                || document.getElementById('convSubmitBtn').disabled || document.getElementById('cleanerSubmitBtn').disabled);
+        }
+
+        let languageTimer = null;
+        async function saveLanguage() {
+            const select = document.getElementById('appLanguage');
+            clearInterval(languageTimer);
+            try {
+                const response = await fetch('/api/language', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ language: select.value })
+                });
+                if (!response.ok) throw new Error(T('The app could not save it.'));
+            } catch (e) {
+                select.value = document.documentElement.lang;
+                showToast(T('Not saved'), e.message);
+                return;
+            }
+            if (!isWorking()) { location.reload(); return; }
+            showToast(T('Language saved'), T('This screen changes when the work that is running here is done.'));
+            languageTimer = setInterval(() => { if (!isWorking()) location.reload(); }, 1000);
+        }
+
+        /** "Download copied link" found a profile or playlist: show it in the box, not started. */
+        window.showDownloadLink = link => {
+            switchTab('downloader');
+            const box = document.getElementById('url');
+            const links = box.value.split('\n').map(line => line.trim()).filter(Boolean);
+            if (!links.includes(link)) box.value = [...links, link].join('\n');
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+            box.focus();
+        };
+
+        function appendConsoleLog(entry) {
+            const logsContainer = document.getElementById('liveConsoleLogs');
+            if (!logsContainer) return;
+            
+            const line = document.createElement('div');
+            const timeSpan = document.createElement('time');
+            timeSpan.textContent = entry.time || new Date().toLocaleTimeString(APP_LOCALE);
+            const textSpan = document.createElement('span');
+            const t = entry.text || '';
+            if (/error|failed|exception/i.test(t)) textSpan.className = 'is-bad';
+            textSpan.textContent = t;
+
+            line.appendChild(timeSpan);
+            line.appendChild(textSpan);
+            logsContainer.appendChild(line);
+
+            while (logsContainer.children.length > 500) {
+                logsContainer.removeChild(logsContainer.firstChild);
+            }
+
+            const autoScroll = document.getElementById('autoScrollConsole');
+            if (autoScroll && autoScroll.checked) {
+                logsContainer.scrollTop = logsContainer.scrollHeight;
+            }
+        }
+
+        let _logSource = null;
+        function initLiveConsole() {
+            if (_logSource) {
+                try { _logSource.close(); } catch(e) {}
+            }
+            
+            try {
+                _logSource = new EventSource('/api/logs/stream');
+                _logSource.onmessage = (e) => {
+                    try {
+                        const data = JSON.parse(e.data);
+                        appendConsoleLog(data);
+                    } catch(err) {}
+                };
+            } catch(e) {
+                console.error("Failed to connect live console log stream", e);
+            }
+        }
+
+        // ─── AI Engine Pack Management ───
+        // Python AI packages (status only). Installs and the header profile badge live in
+        // static/ai_setup.js, which always shows the itemized notice before anything downloads.
+        let currentAiStatus = {all_installed: false, whisper: false, torch: false, is_installing: false};
+
+        async function fetchAiStatus() {
+            try {
+                const res = await fetch('/api/ai_status');
+                currentAiStatus = await res.json();
+            } catch(e) {
+                console.error("Failed to fetch AI status", e);
+            }
+        }
+
+        function openAiInstallModal() {
+            window.openAISetup();
+        }
+
+        function triggerAiInstall() {
+            window.openAISetup();
+        }
+
+        function safeWebUrl(value) {
+            try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
+            catch { return ''; }
+        }
+        function escapeHtml(str) {
+            return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        // Initialize AI Status & GPU Telemetry on startup
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchAiStatus();
+            initHwaccelTelemetry();
+
+            // Intercept AI checkboxes to guide user if AI is not yet installed
+            const aiWatchers = [
+                { id: 'convBurnSubtitles', name: 'Burn Subtitles (Whisper AI)' }
+            ];
+
+            aiWatchers.forEach(item => {
+                const el = document.getElementById(item.id);
+                if (el) {
+                    el.addEventListener('change', (e) => {
+                        if (e.isTrusted && e.target.checked && currentAiStatus && !currentAiStatus.all_installed && !currentAiStatus.whisper) {
+                            openAiInstallModal(item.name);
+                        }
+                    });
+                }
+            });
+
+            // Automatically check for GitHub updates 3.5s after launch
+            setTimeout(() => checkAppUpdates(true), 3500);
+            setTimeout(() => initDownloadEnginesWeeklyCheck(), 4200);
+        });
+
+        // ─── Over-The-Air (OTA) App Auto-Updater ───
+        const APP_CURRENT_VER = '{{ version }}';
+        let _currentUpdateInfo = null;
+        let _updatePollInterval = null;
+
+        async function checkAppUpdates(silent = true) {
+            if (!silent) showToast(T('Checking for updates'), T('This takes a few seconds.'));
+
+            try {
+                const res = await fetch('/api/check_update');
+                const data = await res.json();
+                _currentUpdateInfo = data;
+                renderUpdateBadge(data);
+
+                if (!silent) {
+                    openUpdateModal();
+                    if (!data.update_available && !data.error) {
+                        showToast(T('No updates'), T('You already have the newest version ({version}).', { version: data.current_version || APP_CURRENT_VER }));
+                    } else if (data.error) {
+                        showToast(T('Could not check for updates'), data.error);
+                    }
+                }
+            } catch (err) {
+                console.error("Failed to check for updates:", err);
+                if (!silent) {
+                    showToast(T('Could not check for updates'), err.message);
+                }
+            }
+        }
+
+        function renderUpdateBadge(data) {
+            const container = document.getElementById('appUpdateBadgeContainer');
+            if (!container) return;
+
+            container.innerHTML = '';
+            if (!data || !data.update_available) return;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'rail-item rail-update';
+            button.title = T('Version {version} is ready to install', { version: data.latest_version || '' });
+            button.innerHTML = `<i class="fa-solid fa-circle-up" aria-hidden="true"></i><span class="rail-label">${T('Update the app')}</span>`;
+            button.onclick = openUpdateModal;
+            container.append(button);
+        }
+
+        function openUpdateModal() {
+            const modal = document.getElementById('appUpdateModal');
+            if (!modal) return;
+
+            const curVerEl = document.getElementById('updateModalCurrentVer');
+            const latestVerEl = document.getElementById('updateModalLatestVer');
+            const releaseNotesEl = document.getElementById('updateModalNotes');
+            const releaseDateEl = document.getElementById('updateModalReleaseDate');
+            const ghLink = document.getElementById('updateViewOnGithub');
+            const actionBtn = document.getElementById('updateActionBtn');
+            const actionBtnText = document.getElementById('updateActionBtnText');
+            const restartBtn = document.getElementById('updateRestartBtn');
+            const successCard = document.getElementById('updateSuccessCard');
+            const progressBox = document.getElementById('updateProgressBox');
+
+            const info = _currentUpdateInfo || {};
+            curVerEl.textContent = `v${info.current_version || APP_CURRENT_VER}`;
+            latestVerEl.textContent = info.latest_version || T('Newest');
+            
+            if (info.published_at) {
+                try {
+                    const d = new Date(info.published_at);
+                    releaseDateEl.textContent = d.toLocaleDateString(APP_LOCALE);
+                } catch(e) {
+                    releaseDateEl.textContent = '';
+                }
+            } else {
+                releaseDateEl.textContent = '';
+            }
+
+            if (info.release_notes && info.release_notes.trim()) {
+                releaseNotesEl.textContent = info.release_notes;
+            } else if (info.update_available) {
+                releaseNotesEl.textContent = T('Version {version} is on GitHub.', { version: info.release_name || info.latest_version });
+            } else if (info.error) {
+                releaseNotesEl.textContent = T('Could not check for updates: {message}', { message: translateMessage(info.error) });
+            } else {
+                releaseNotesEl.textContent = T('You already have the newest version.');
+            }
+
+            if (info.html_url) {
+                ghLink.href = info.html_url;
+            }
+
+            // Button & Card states
+            if (info.update_available) {
+                actionBtn.classList.remove('hidden');
+                actionBtn.disabled = false;
+                actionBtnText.textContent = T('Update to {version}', { version: info.latest_version });
+            } else {
+                actionBtn.classList.add('hidden');
+            }
+
+            modal.classList.remove('hidden');
+            fetchDownloadEnginesStatus();
+        }
+
+        function closeUpdateModal() {
+            const modal = document.getElementById('appUpdateModal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        async function triggerAppUpdate() {
+            const actionBtn = document.getElementById('updateActionBtn');
+            const actionBtnText = document.getElementById('updateActionBtnText');
+            const progressBox = document.getElementById('updateProgressBox');
+            const statusText = document.getElementById('updateStatusText');
+            const percentText = document.getElementById('updatePercentText');
+            const progressBar = document.getElementById('updateProgressBar');
+            const logBox = document.getElementById('updateLogBox');
+
+            actionBtn.disabled = true;
+            actionBtnText.textContent = T('Updating…');
+
+            progressBox.classList.remove('hidden');
+            statusText.textContent = T('Downloading the update…');
+            percentText.textContent = '10%';
+            progressBar.style.width = '10%';
+            logBox.innerHTML = '';
+
+            try {
+                const res = await fetch('/api/apply_update', { method: 'POST' });
+                const data = await res.json();
+                if (data.error && !data.success) {
+                    throw new Error(data.error);
+                }
+                startUpdateStatusPolling();
+            } catch (err) {
+                actionBtn.disabled = false;
+                actionBtnText.textContent = T('Try again');
+                statusText.textContent = T('Update failed: {message}', { message: translateMessage(err.message) });
+                statusText.className = 'is-bad';
+                logBox.innerHTML += `<div class="is-bad">${escapeHtml(translateMessage(err.message))}</div>`;
+                showToast(T('Update failed'), err.message);
+            }
+        }
+
+        function startUpdateStatusPolling() {
+            if (_updatePollInterval) return;
+            _updatePollInterval = setInterval(async () => {
+                await fetchUpdateProgress();
+            }, 1200);
+        }
+
+        async function fetchUpdateProgress() {
+            try {
+                const res = await fetch('/api/update_status');
+                const st = await res.json();
+
+                const statusText = document.getElementById('updateStatusText');
+                const percentText = document.getElementById('updatePercentText');
+                const progressBar = document.getElementById('updateProgressBar');
+                const logBox = document.getElementById('updateLogBox');
+                const actionBtn = document.getElementById('updateActionBtn');
+                const restartBtn = document.getElementById('updateRestartBtn');
+                const successCard = document.getElementById('updateSuccessCard');
+                const badge = document.getElementById('appUpdateBadgeContainer');
+
+                if (st.status) statusText.textContent = translateMessage(st.status);
+                const p = st.progress || 0;
+                percentText.textContent = `${p}%`;
+                progressBar.style.width = `${p}%`;
+
+                if (st.log && st.log.length > 0) {
+                    logBox.innerHTML = st.log.map(l => `<div class="truncate">${escapeHtml(translateMessage(l))}</div>`).join('');
+                    logBox.scrollTop = logBox.scrollHeight;
+                }
+
+                if (st.completed) {
+                    if (_updatePollInterval) {
+                        clearInterval(_updatePollInterval);
+                        _updatePollInterval = null;
+                    }
+                    actionBtn.classList.add('hidden');
+                    restartBtn.classList.remove('hidden');
+                    successCard.classList.remove('hidden');
+                    statusText.textContent = T('Update installed');
+                    statusText.className = '';
+                    if (badge) badge.innerHTML = '';
+                    showToast(T('Update installed'), T('Restart the app to use it.'));
+                } else if (st.error) {
+                    if (_updatePollInterval) {
+                        clearInterval(_updatePollInterval);
+                        _updatePollInterval = null;
+                    }
+                    if (st.needs_installer) {
+                        document.getElementById('updateProgressBox').classList.add('hidden');
+                        document.getElementById('updateInstallerCard').classList.remove('hidden');
+                        document.getElementById('updateInstallerLink').href = safeWebUrl(_currentUpdateInfo?.installer_url || _currentUpdateInfo?.html_url);
+                        actionBtn.classList.add('hidden');
+                        return;
+                    }
+                    actionBtn.disabled = false;
+                    actionBtn.classList.remove('hidden');
+                    document.getElementById('updateActionBtnText').textContent = T('Try again');
+                    statusText.textContent = T('Update failed: {message}', { message: translateMessage(st.error) });
+                    statusText.className = 'is-bad';
+                    showToast(T('Update failed'), st.error);
+                }
+            } catch (e) {
+                console.error("Error polling update status:", e);
+            }
+        }
+
+        // --- Download Engines (yt-dlp & gallery-dl) Updater & Weekly Check ---
+        let _downloadEnginesState = null;
+
+        function openDownloadEnginesModal() {
+            openUpdateModal();
+            const card = document.getElementById('downloadEnginesCard');
+            if (card && typeof card.scrollIntoView === 'function') {
+                card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        }
+
+        function renderDownloadEnginesUI(state) {
+            if (!state) return;
+            _downloadEnginesState = state;
+            const cur = state.current_versions || {};
+            const pkgs = state.packages || {};
+            const ytdlpEl = document.getElementById('engineVerYtdlp');
+            const gdlEl = document.getElementById('engineVerGalleryDl');
+            const badgeEl = document.getElementById('downloadEnginesBadge');
+
+            if (ytdlpEl) {
+                const yInfo = pkgs['yt-dlp'] || {};
+                const yCur = cur['yt-dlp'] || yInfo.current_version || T('installed');
+                const yLat = yInfo.latest_version;
+                ytdlpEl.textContent = (yInfo.has_update && yLat) ? T('{version}, newest is {newest}', { version: yCur, newest: yLat }) : yCur;
+            }
+            if (gdlEl) {
+                const gInfo = pkgs['gallery-dl'] || {};
+                const gCur = cur['gallery-dl'] || gInfo.current_version || T('installed');
+                const gLat = gInfo.latest_version;
+                gdlEl.textContent = (gInfo.has_update && gLat) ? T('{version}, newest is {newest}', { version: gCur, newest: gLat }) : gCur;
+            }
+            if (badgeEl) badgeEl.textContent = state.has_update ? T('An update is available') : T('Checked once a week');
+            document.getElementById('downloadToolsNotice').classList.toggle('hidden', !state.has_update);
+            if (state.last_result && state.last_result.message) {
+                renderDownloadEnginesResult(state.last_result);
+            }
+        }
+
+        function renderDownloadEnginesResult(result) {
+            const box = document.getElementById('downloadEnginesResultBox');
+            if (!box || !result) return;
+            box.className = `notice ${result.ok ? 'is-good' : 'is-bad'}`;
+            box.textContent = translateMessage(result.message) || (result.ok ? T('The download tools are up to date.') : T('Update failed: {message}', { message: translateMessage(result.error || 'unknown error') }));
+        }
+
+        async function fetchDownloadEnginesStatus() {
+            try {
+                const res = await fetch('/api/download_engines/status');
+                const data = await res.json();
+                renderDownloadEnginesUI(data);
+                return data;
+            } catch (e) {
+                console.error('Failed to fetch download engine status:', e);
+                return null;
+            }
+        }
+
+        async function initDownloadEnginesWeeklyCheck() {
+            const st = await fetchDownloadEnginesStatus();
+            if (st && st.weekly_check_due) {
+                await checkDownloadEngines(false, true);
+            }
+        }
+
+        async function checkDownloadEngines(force = true, silent = false) {
+            try {
+                const res = await fetch('/api/download_engines/check', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ force: !!force })
+                });
+                const data = await res.json();
+                renderDownloadEnginesUI(data);
+                if (!silent) {
+                    if (data.has_update) {
+                        showToast(T('Update available'), T('Newer download tools are out.'));
+                    } else if (data.error) {
+                        showToast(T('Could not check'), data.error);
+                    } else {
+                        showToast(T('No updates'), T('Your download tools are the newest.'));
+                    }
+                }
+                return data;
+            } catch (err) {
+                if (!silent) showToast(T('Could not check'), err.message);
+                return null;
+            }
+        }
+
+        async function triggerDownloadEnginesUpdate() {
+            const btn = document.getElementById('triggerDownloadEnginesUpdateBtn');
+            const label = document.getElementById('triggerDownloadEnginesUpdateLabel');
+            const box = document.getElementById('downloadEnginesResultBox');
+
+            if (btn) {
+                btn.disabled = true;
+            }
+            if (label) label.textContent = T('Updating…');
+            if (box) {
+                box.className = 'notice';
+                box.textContent = T('Updating the download tools and testing them…');
+            }
+
+            try {
+                const res = await fetch('/api/download_engines/update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ packages: ['yt-dlp', 'gallery-dl'] })
+                });
+                const data = await res.json();
+                renderDownloadEnginesResult(data);
+                await fetchDownloadEnginesStatus();
+                if (data.ok) {
+                    showToast(T('Download tools updated'), data.message || T('They passed their test.'));
+                } else {
+                    showToast(T('Update undone'), data.message || data.error || T('The update failed, so the old version is back.'));
+                }
+            } catch (err) {
+                renderDownloadEnginesResult({ ok: false, error: err.message });
+                showToast(T('Update failed'), err.message);
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                }
+                if (label) label.textContent = T('Update tools');
+            }
+        }
+    </script>
+
+    <script src="/static/media_setups.js?v=1"></script>
+    <script src="/static/stories.js?v=1"></script>
+
+    <!-- App and download tool updates -->
+    <div id="appUpdateModal" class="mg-overlay hidden" onclick="if (event.target === this) closeUpdateModal()">
+        <div class="mg-dialog" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+            <div class="mg-dialog-head">
+                <h2 id="updateModalTitle">Updates</h2>
+                <button type="button" onclick="closeUpdateModal()" class="mg-btn is-quiet is-icon" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </div>
+            <div class="mg-dialog-body">
+                <section id="downloadEnginesCard" class="update-part">
+                    <div class="update-head">
+                        <div><h3>Download tools</h3><p id="downloadEnginesBadge" class="mg-hint">Checked once a week</p></div>
+                        <button type="button" onclick="checkDownloadEngines(true, false)" class="mg-btn">Check</button>
+                        <button type="button" id="triggerDownloadEnginesUpdateBtn" onclick="triggerDownloadEnginesUpdate()" class="mg-btn"><span id="triggerDownloadEnginesUpdateLabel">Update tools</span></button>
+                    </div>
+                    <dl class="versions">
+                        <div><dt>yt-dlp</dt><dd id="engineVerYtdlp">Checking…</dd></div>
+                        <div><dt>gallery-dl</dt><dd id="engineVerGalleryDl">Checking…</dd></div>
+                    </dl>
+                    <p class="mg-hint">If an update doesn't work, the app goes back to the version you had.</p>
+                    <p id="downloadEnginesResultBox" class="notice hidden" role="status"></p>
+                </section>
+                <section class="update-part">
+                    <h3>Media Grabber</h3>
+                    <dl class="versions">
+                        <div><dt>You have</dt><dd id="updateModalCurrentVer">v{{ version }}</dd></div>
+                        <div><dt>Newest</dt><dd><span id="updateModalLatestVer">Checking…</span> <span id="updateModalReleaseDate" class="mg-hint"></span></dd></div>
+                    </dl>
+                    <div id="updateModalNotes" class="log release-notes">Checking for updates…</div>
+                    <div id="updateProgressBox" class="update-progress hidden">
+                        <div class="conv-status"><span id="updateStatusText" role="status">Downloading the update…</span><span id="updatePercentText">0%</span></div>
+                        <div class="mg-bar"><div id="updateProgressBar"></div></div>
+                        <div id="updateLogBox" class="log"></div>
+                    </div>
+                    <div id="updateInstallerCard" class="notice hidden">
+                        <p><strong>This update needs the installer, once.</strong> It brings newer parts that the app can't replace by itself. Download it, close Media Grabber and run it. Your downloads, projects, settings and AI pack stay.</p>
+                        <a id="updateInstallerLink" class="mg-btn is-main" target="_blank" rel="noopener">Download the installer</a>
+                    </div>
+                    <p id="updateSuccessCard" class="notice is-good hidden">The update is installed. Restart the app to use it.</p>
+                </section>
+            </div>
+            <div class="mg-dialog-foot">
+                <a id="updateViewOnGithub" href="https://github.com/NextGenInfluencer/media-grabber/releases" target="_blank" rel="noopener" class="mg-link push">See all releases</a>
+                <button type="button" onclick="closeUpdateModal()" class="mg-btn is-quiet">Close</button>
+                <button type="button" id="updateActionBtn" onclick="triggerAppUpdate()" class="mg-btn is-main"><span id="updateActionBtnText">Update the app</span></button>
+                <button type="button" id="updateRestartBtn" onclick="restartUpdatedApp()" class="mg-btn is-main hidden">Restart now</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"><strong id="toastTitle"></strong><span id="toastMessage"></span></div>
+</body>
+</html>

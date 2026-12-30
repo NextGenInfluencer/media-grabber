@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="media-token" content="{{ api_token }}">
+<title>{{ captions_title }}</title>
+<meta name="saved-choices" content='{{ saved_choices|default({})|tojson }}'>
+<script>
+    // Choices made before the app had its own window: fill them in once, without replacing newer ones.
+    (function (saved) {
+        if (localStorage.getItem('mg.choicesTakenOver')) return;
+        for (const [name, value] of Object.entries(saved)) if (localStorage.getItem(name) === null) localStorage.setItem(name, value);
+        localStorage.setItem('mg.choicesTakenOver', '1');
+    })(JSON.parse(document.querySelector('meta[name="saved-choices"]').content));
+</script>
+<link rel="stylesheet" href="/static/vendor/css/fontawesome-6.7.2.min.css">
+<link rel="stylesheet" href="/static/app_shell.css?v=7.5">
+<link rel="stylesheet" href="/static/ai_setup.css?v=6.2">
+<link rel="stylesheet" href="/static/library.css?v=7">
+<link rel="stylesheet" href="/static/captions.css?v=7.5">
+<script src="/texts.js"></script>
+<script src="/static/i18n.js?v=1"></script>
+<script src="/static/ai_setup.js?v=6.2" defer></script>
+<script src="/static/app_shell.js?v=7.2" defer></script>
+<script src="/static/captions_layers.js?v=8.1" defer></script>
+<script src="/static/captions_colour.js?v=8.1" defer></script>
+<script src="/static/captions_sound.js?v=8.1" defer></script>
+<script src="/static/captions_person.js?v=8.1" defer></script>
+<script src="/static/captions_player.js?v=8.1" defer></script>
+<script src="/static/captions_better.js?v=8.1" defer></script>
+<script src="/static/captions_layer_key.js?v=8.1" defer></script>
+<script src="/static/captions_titles.js?v=8.1" defer></script>
+<script src="/static/captions_drawing.js?v=8.1" defer></script>
+<script src="/static/captions_follow.js?v=8.1" defer></script>
+<script src="/static/captions_layer_editor.js?v=8.1" defer></script>
+<script src="/static/library.js?v=8" defer></script>
+<script src="/static/captions_colour_panel.js?v=8.1" defer></script>
+<script src="/static/captions_layout.js?v=8.1" defer></script>
+<script src="/static/captions_toolbar.js?v=8.1" defer></script>
+<script src="/static/captions_undo.js?v=8.1" defer></script>
+<script src="/static/captions.js?v=8.1" defer></script>
+</head>
+<body class="studio no-project">
+<header class="topbar">
+  <a href="/#downloader" class="quiet">‹ Home</a>
+  <button id="showStart" type="button" class="quiet needsProject">Projects</button>
+  <select id="projects" class="needsProject" aria-label="Switch project"><option value="">Saved projects…</option></select>
+  <span class="needsProject topActions">
+    <button id="undo" type="button" class="quiet" title="Ctrl+Z">Undo</button>
+    <button id="redo" type="button" class="quiet" title="Ctrl+Shift+Z">Redo</button>
+    <details class="menu"><summary>More</summary><div class="menuPanel">
+      <button id="save" type="button">Save now</button>
+      <button id="duplicateProject" type="button">Make a copy of this project</button>
+      <button id="restoreComposition" type="button">Go back to how the video was when you opened it</button>
+      <button id="recoverEdits" type="button">Recover unsaved captions</button>
+      <button id="reload" type="button">Reload the saved project</button>
+      <button id="restoreNarrationBtn" type="button" hidden>Remove the AI voiceover</button>
+      <button id="shortcutsBtn" type="button">Keyboard shortcuts</button>
+    </div></details>
+    <span id="saveStatus" role="status"></span>
+  </span>
+  <span class="grow"></span>
+  <button id="stop" type="button" class="busyOnly">Stop</button>
+  <button id="openExport" type="button" class="primary needsProject">Export</button>
+</header>
+<p id="restartNotice" class="notice" role="status" hidden>An update is ready. Restart the app to use it. <button id="restartNow" type="button">Restart now</button></p>
+<p id="status" class="statusLine" role="status"></p>
+
+<main id="startScreen" aria-label="Start">
+  <h1>What do you want to caption?</h1>
+  <div class="starters">
+    <label class="starter main" id="dropTarget"><strong>Open a video</strong><span>Drop it here, or choose a file</span><input id="videoFile" type="file" accept="video/*"></label>
+    <button id="newSong" type="button" class="starter"><strong>Start from a song</strong><span>Make a lyric video from an MP3</span></button>
+  </div>
+  <section id="recentSection" hidden><h2>Keep working on</h2><div id="recentProjects" class="cards"></div></section>
+  <section id="downloadsSection" hidden><h2>From your downloads</h2><div id="recentDownloads" class="cards"></div>
+    <div class="row nowrap allDownloads"><button id="openLibrary" type="button">Choose from my Library</button></div></section>
+</main>
+
+<main id="editor" aria-label="Editor">
+  <button id="showPanel" type="button" class="quiet" title="Show the panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9.5 5v14M14 9.5l2.5 2.5-2.5 2.5"/></svg><span>Show the panel</span></button>
+  <section class="captionsPanel" aria-label="Captions">
+    <div class="panelTop">
+      <div class="paneHead"><h1>Captions</h1>
+        <button id="add" type="button" title="Puts a new line at the red line">Add a line</button><button id="openGetCaptions" type="button" class="hasLines">New captions</button>
+        <details class="menu hasLines"><summary>Tidy up</summary><div class="menuPanel right toolbar">
+          <button id="lyricsMenu" type="button">Paste the right lyrics</button>
+          <button id="toggleFindReplace" type="button">Find and replace</button>
+          <button id="nextReview" type="button">Next line to check</button>
+          <hr>
+          <button id="chunk5w" type="button">Shorter lines (up to 5 words)</button>
+          <button id="chunk3w" type="button">Short lines (up to 3 words)</button>
+          <button id="chunk1w" type="button">Very short lines (1 or 2 words)</button>
+          <button id="closeGapsBtn" type="button">Close small gaps</button>
+          <hr>
+          <button id="caseUpperBtn" type="button">ALL CAPITALS</button>
+          <button id="caseTitleBtn" type="button">Capital Each Word</button>
+          <button id="caseLowerBtn" type="button">all lowercase</button>
+          <button id="stripPunctBtn" type="button">Remove commas and full stops</button>
+          <hr>
+          <div class="row nowrap"><label class="field"><span>Move every line by (s)</span><input id="shift" type="number" value="0" step=".1"></label><button id="shiftAll" type="button">Move</button></div>
+        </div></details>
+        <button type="button" class="quiet hidePanel" title="Hide this panel" aria-label="Hide this panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9.5 5v14M16.5 9.5L14 12l2.5 2.5"/></svg></button>
+      </div>
+      <div id="translateBar" class="translateBar hasLines">
+        <label for="translation_language">Translate to</label>
+        <select id="translation_language">{% for code, label in languages.items() %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select>
+        <button id="openTranslatorBtn" type="button" class="quiet">Options</button>
+        <button id="translateAll" type="button" class="translate">Translate</button>
+        <button id="checkTranslation" type="button" class="quiet checkTranslation" title="Another model looks for mistakes. You choose what changes" hidden>Check the translation</button>
+      </div>
+      <div id="lyricsOffer" class="lyricsOffer" hidden><span>Have the right lyrics? The timing stays.</span><button id="fixWithLyrics" type="button">Paste lyrics</button></div>
+      <details id="captionView" class="captionView hasLines"><summary>Search, and what the video shows<span id="cueCountBadge"></span></summary>
+      <div class="searchRow"><input id="cueSearch" type="search" placeholder="Search your captions" aria-label="Search your captions"></div>
+      <div class="onVideo"><span>On video</span><div class="seg" role="group" aria-label="Captions shown on the video"><button type="button" data-track="both">Both</button><button type="button" data-track="original">Original</button><button type="button" data-track="translation">Translation</button></div>
+        <select id="track_mode" hidden aria-hidden="true"><option value="original">Original</option><option value="translation">Translation</option><option value="both">Both</option></select></div>
+      <label id="romanizeRow" class="check" hidden><input id="romanize" type="checkbox"><span>Sing-along spelling, like “saranghae” for 사랑해</span></label>
+      <button id="translatorChip" type="button" class="quiet modelChip" title="See the translators on this PC, what is different about each one, and choose">Translator</button>
+      </details>
+      <div id="findReplaceBar" hidden><input id="cueFindInput" type="text" placeholder="Find" aria-label="Find"><input id="cueReplaceInput" type="text" placeholder="Replace with" aria-label="Replace with"><button id="cueReplaceAllBtn" type="button">Replace all</button></div>
+    </div>
+    <div id="getCaptions">
+      <div class="two"><label class="field"><span>Language in the video</span><select id="language"><option value="">Detect the language</option>{% for code, label in languages.items() %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></label>
+        <label class="field"><span>Translate to</span><select id="translateAfter"><option value="">No translation</option>{% for code, label in languages.items() %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></label></div>
+      <div class="presets"><button type="button" data-preset="clean"><span class="presetSample">Aa</span><span class="presetName">Clean</span></button><button type="button" data-preset="hormozi_box"><span class="presetSample">Aa</span><span class="presetName">Yellow box</span></button><button type="button" data-preset="mrbeast_bold"><span class="presetSample">Aa</span><span class="presetName">Big yellow</span></button><button type="button" data-preset="karaoke"><span class="presetSample">Aa</span><span class="presetName">Sing along</span></button><button type="button" data-preset="frosted_vlog"><span class="presetSample">Aa</span><span class="presetName">Soft box</span></button><button type="button" data-preset="cyberpunk_neon"><span class="presetSample">Aa</span><span class="presetName">Neon</span></button></div>
+      <button id="transcribe" type="button" class="primary makeCaptions">Make captions</button>
+      <div id="ownSubtitles" class="helpBox" hidden><p id="ownSubtitlesText"></p><div class="row"><button id="useOwnSubtitles" type="button">Use them</button></div></div>
+      <p class="hint">The app listens to the video on this PC. It is free, and nothing is uploaded.</p>
+      <p class="hint modelLine">What listens <button type="button" class="ai-model-chip" data-ai-chip="speech" title="See the subtitle models, what is different about each one, and choose">Checking…</button></p>
+      <div class="two pickFrom"><button id="paste" type="button">I have the lyrics</button><label class="btn">I have a subtitle file<input id="subtitleFile" type="file" accept=".srt,.lrc"></label></div>
+      <button id="closeGetCaptions" type="button" class="quiet hasLines">Keep my captions</button>
+    </div>
+    <div id="needBar" class="needBar hasLines" role="status" hidden><strong id="needText"></strong><button id="needNext" type="button">Next</button><button id="needTranslate" type="button"></button></div>
+    <div id="cueList" aria-label="Caption lines"></div>
+    <div id="selection" class="lineEditor" data-line-tools>
+      <textarea id="text" rows="1" maxlength="1000" aria-label="Original line"></textarea>
+      <textarea id="romanText" rows="1" maxlength="1000" aria-label="Sing-along spelling" hidden></textarea>
+      <textarea id="sideTranslationText" rows="1" maxlength="2000" placeholder="Type a translation" aria-label="Translation"></textarea>
+      <div id="translationReviewBox" class="checkBox" role="status" hidden><p id="translationReviewText"></p><div class="row"><button id="keepTranslation" type="button">Keep it</button><button id="retranslateLine" type="button">Translate again</button></div></div>
+      <div id="timingReviewBox" class="checkBox" role="status" hidden><p id="timingReviewText"></p><div class="row"><button id="timingListen" type="button">Listen</button><button id="timingRight" type="button">Looks right</button></div></div>
+      <div id="versionBox" class="helpBox" hidden><span id="versionFrom" class="hint"></span><p id="versionText"></p><div class="row"><button id="useVersion" type="button">Use this one</button><button id="closeVersion" type="button" class="quiet">Close</button></div></div>
+      <div id="duplicateNote" class="checkBox" hidden><label class="check"><input id="showDuplicateTranslation" type="checkbox"><span>Same as the original, so it is hidden. Show it anyway</span></label></div>
+      <div class="row lineTools"><button id="split" type="button" title="S">Split</button><button id="merge" type="button">Join next</button><button id="translateSelected" type="button">Translate</button><button id="anotherVersion" type="button" title="See how the other translation model puts this line" hidden>Another version</button><button id="delete" type="button" title="Delete">Delete</button></div>
+    </div>
+  </section>
+
+  <section class="previewPanel" aria-label="Preview">
+    <div class="stageWrap">
+      <div id="stage" data-drop="Drop it here">
+        <video id="video" playsinline preload="metadata"></video><div id="stageClips" hidden></div>
+        <div id="stageVignette" hidden></div><div id="stageBehind"></div><div id="captionBehind" aria-hidden="true" hidden></div><div id="personCorners"><div id="stagePerson" hidden></div></div><div id="stageLayers"></div><canvas id="stageVisualizer" hidden></canvas>
+        <div id="guides" data-safe-mode="off" hidden><div class="safeZoneTop"></div><div class="safeZoneRight"></div><div class="safeZoneBottom"></div><div class="safeZoneLabel" id="safeZoneLabel"></div></div>
+        <div id="snapGuideX" class="snapGuideX" hidden></div><div id="snapGuideY" class="snapGuideY" hidden></div><div id="dragCoordHud" class="dragCoordHud" hidden></div>
+        <div id="followSpots" title="Click what should be followed" hidden></div>
+        <canvas id="drawBoard" aria-label="Draw here" hidden></canvas>
+        <div id="caption"></div><div id="captionHandle" title="Drag to change the text size" hidden></div>
+        <div id="layerFrame" hidden><span class="grip" data-corner="nw" title="Drag to resize"></span><span class="grip" data-corner="ne" title="Drag to resize"></span><span class="grip" data-corner="sw" title="Drag to resize"></span><span class="grip" data-corner="se" title="Drag to resize"></span><span class="grip" data-side="left" title="Drag to crop"></span><span class="grip" data-side="right" title="Drag to crop"></span><span class="grip" data-side="top" title="Drag to crop"></span><span class="grip" data-side="bottom" title="Drag to crop"></span><span class="grip turn" title="Drag to turn. Double-click to set it upright"></span></div>
+        <div id="empty">Getting your video ready…</div>
+      </div>
+    </div>
+    <p id="playingCaption" class="srOnly"></p>
+    <div class="transport">
+      <span id="time">0:00.00</span>
+      <button id="play" type="button" title="Space">Play</button>
+      <span class="transportEnd"><details class="menu up"><summary>View</summary><div class="menuPanel right">
+        <label class="field"><span>Speed</span><select id="speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option selected value="1">1×</option><option value="1.25">1.25×</option></select></label>
+        <label class="field"><span>Show what the app covers</span><select id="safePreset"><option value="off">Off</option><option value="tiktok">TikTok and Reels</option><option value="shorts">YouTube Shorts</option><option value="frame">10% margin</option></select></label>
+        <label class="check"><input id="loop" type="checkbox"><span>Repeat the selected line</span></label>
+        <input id="safe" type="checkbox" hidden>
+      </div></details>
+      <button id="fullScreen" type="button" class="quiet" title="F">Full screen</button></span>
+    </div>
+  </section>
+
+  <aside class="settingsPanel" aria-label="Settings">
+    <div class="toolHead"><h1 id="toolHead"></h1><button type="button" class="quiet hidePanel" title="Hide this panel" aria-label="Hide this panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9.5 5v14M16.5 9.5L14 12l2.5 2.5"/></svg></button></div>
+    <div class="panes">
+      <section class="dockPane style active" data-dock-pane="style" aria-label="Caption style">
+        <div class="group" data-part="style">
+        <div id="rowTabs" class="seg wide" role="group" aria-label="Which row of the captions changes" hidden><button type="button" data-row="original">Lyrics</button><button type="button" data-row="romanized">Sing-along</button><button type="button" data-row="translation">Translation</button></div>
+        <div class="scope"><div class="seg wide" role="group" aria-label="Which lines change"><button type="button" data-scope="all">All lines</button><button type="button" data-scope="selected">Only this line</button></div><select id="styleScope" hidden><option value="all"></option><option value="selected"></option></select>
+          <p id="scopeNote" class="hint"></p><button id="scopeSpread" type="button" hidden>Give every line the same look</button></div>
+        <div class="presets">
+            <button type="button" data-preset="clean"><span class="presetSample">Aa</span><span class="presetName">Clean</span></button>
+            <button type="button" data-preset="hormozi_box"><span class="presetSample">Aa</span><span class="presetName">Yellow box</span></button>
+            <button type="button" data-preset="mrbeast_bold"><span class="presetSample">Aa</span><span class="presetName">Big yellow</span></button>
+            <button type="button" data-preset="karaoke"><span class="presetSample">Aa</span><span class="presetName">Sing along</span></button>
+            <button type="button" data-preset="frosted_vlog"><span class="presetSample">Aa</span><span class="presetName">Soft box</span></button>
+            <button type="button" data-preset="cinematic_clean"><span class="presetSample">Aa</span><span class="presetName">Cinema</span></button>
+            <button type="button" data-preset="behind_me"><span class="presetSample">AA</span><span class="presetName">Behind me</span></button>
+          </div>
+        <details><summary>More looks</summary>
+          <div class="presets">
+            <button type="button" data-preset="opus_emerald"><span class="presetSample">Aa</span><span class="presetName">Green box</span></button>
+            <button type="button" data-preset="holo_glass"><span class="presetSample">Aa</span><span class="presetName">Glass</span></button>
+            <button type="button" data-preset="sunset_glow"><span class="presetSample">Aa</span><span class="presetName">Sunset</span></button>
+            <button type="button" data-preset="neon_karaoke"><span class="presetSample">Aa</span><span class="presetName">Mint glow</span></button>
+            <button type="button" data-preset="cyberpunk_neon"><span class="presetSample">Aa</span><span class="presetName">Neon</span></button>
+            <button type="button" data-preset="cyber_mirror"><span class="presetSample">Aa</span><span class="presetName">Violet</span></button>
+            <button type="button" data-preset="behind_me"><span class="presetSample">AA</span><span class="presetName">Behind me</span></button>
+            <button type="button" data-preset="bold_pop"><span class="presetSample">Aa</span><span class="presetName">Bold pop</span></button>
+            <button type="button" data-preset="minimalist_lyric"><span class="presetSample">Aa</span><span class="presetName">Quiet</span></button>
+            <button type="button" data-preset="bold"><span class="presetSample">Aa</span><span class="presetName">Impact</span></button>
+            <button type="button" data-preset="lyrics"><span class="presetSample">Aa</span><span class="presetName">Serif</span></button>
+          </div>
+          <div class="row" data-rows="original"><button id="saveStyle" type="button">Save my look</button><button id="loadStyle" type="button">Use my look</button></div>
+        </details>
+        <label class="check"><input id="behind" type="checkbox"><span>Behind the person</span></label>
+        <div id="personBox" class="helpBox" hidden><p id="personText"></p><div class="row"><button id="personStart" type="button">Cut out the person</button></div></div>
+        <label class="slide"><span>Size</span><input id="size" type="range" min="2" max="12" step="0.25" value="5"></label>
+        <label class="slide" data-rows="original romanized translation placed"><span>Height on video</span><input id="position" type="range" min="10" max="95" step="1" value="85"></label>
+        <label class="field"><span>Font</span><select id="font">
+          <optgroup label="Suggested for Greek"><option>TikTok Sans</option><option>Geom</option><option>Geologica</option><option>Commissioner</option><option>Moderustic</option><option>Sofia Sans Extra Condensed</option><option>Playpen Sans</option><option>Comic Relief</option></optgroup>
+          <optgroup label="Suggested for Korean"><option>Noto Sans KR</option><option>Do Hyeon</option><option>Jua</option><option>Bagel Fat One</option></optgroup>
+          <optgroup label="Suggested for Chinese">{% for font in font_downloads|default([]) if font.language == 'zh' %}<option value="{{ font.family }}" data-made-for="zh"{% if not font.installed %} data-download="{{ font.label }}"{% endif %} translate="no">{{ font.label }}{% if not font.installed %} ({{ font.size }}){% endif %}</option>{% endfor %}</optgroup>
+          <optgroup label="Suggested for Japanese">{% for font in font_downloads|default([]) if font.language == 'ja' %}<option value="{{ font.family }}" data-made-for="ja"{% if not font.installed %} data-download="{{ font.label }}"{% endif %} translate="no">{{ font.label }}{% if not font.installed %} ({{ font.size }}){% endif %}</option>{% endfor %}</optgroup>
+          <optgroup label="More fonts"><option>Montserrat</option><option>Roboto</option><option>Oswald</option><option>Impact</option><option>Lobster</option><option>Bangers</option></optgroup>
+          <optgroup label="Classic"><option>Arial</option><option>Verdana</option><option>Georgia</option><option>Trebuchet MS</option></optgroup>
+        </select></label>
+        <div id="fontMissing" class="helpBox" hidden><p id="fontMissingText"></p><div class="row"><button id="fontAgain" type="button">Download it again</button></div></div>
+        <div class="swatches"><label class="swatch"><input id="color" type="color" value="#ffffff"><span>Text</span></label><label class="swatch" data-rows="original romanized"><input id="highlight" type="color" value="#ffdc55"><span>Sung word</span></label></div>
+        <label class="check" data-rows="original romanized"><input id="karaoke" type="checkbox"><span>Light up each word as it is sung</span></label>
+        <div id="karaokeHelp" class="helpBox" hidden>
+          <p id="karaokeSummary" role="status"></p>
+          <button id="karaokeAll" type="button">Find the word timing</button>
+        </div>
+        <label class="field"><span>Animation</span><select id="animation"><option value="none">None</option><option value="fade">Fade</option><option value="pop">Pop</option><option value="bounce">Bounce</option><option value="blur_in">Blur in</option><option value="slide_up">Slide up</option><option value="zoom_in">Zoom in</option><option value="typewriter">Typewriter</option></select></label>
+        <details data-rows="translation"><summary>Gap and repeated lines</summary>
+          <label class="slide"><span>Gap between the two</span><input id="translation_gap" type="range" min="0" max="10" step="0.25" value="1.5"></label>
+          <label class="check"><input id="hide_duplicate_translation" type="checkbox" checked><span>Hide a translation that matches the original</span></label>
+        </details>
+        <details><summary>Outline, shadow and box</summary>
+          <label class="slide"><span>Outline</span><input id="outline" type="range" min="0" max="5" step="0.25" value="2"></label>
+          <label class="slide"><span>Shadow</span><input id="shadow" type="range" min="0" max="6" step="0.5" value="0"></label>
+          <label class="slide"><span>Glow</span><input id="glow" type="range" min="0" max="10" step="0.5" value="0"></label>
+          <label class="check"><input id="background" type="checkbox"><span>Box behind the text</span></label>
+          <label class="slide"><span>Box strength</span><input id="background_opacity" type="range" min="15" max="100" step="1" value="78"></label>
+          <label class="slide"><span>Box padding</span><input id="box_padding" type="range" min="0" max="4" step="0.1" value="1.2"></label>
+          <label class="slide"><span>Box roundness</span><input id="box_radius" type="range" min="0" max="2" step="0.1" value="0.3"></label>
+          <div class="swatches"><label class="swatch"><input id="outline_color" type="color" value="#000000"><span>Outline</span></label><label class="swatch"><input id="shadow_color" type="color" value="#000000"><span>Shadow</span></label><label class="swatch"><input id="background_color" type="color" value="#0a0c14"><span>Box</span></label></div>
+        </details>
+        <details data-rows="original romanized"><summary>Word effects</summary>
+          <label class="check"><input id="cumulative" type="checkbox"><span>Keep sung words lit</span></label>
+          <label class="check"><input id="word_pop" type="checkbox"><span>Make the sung word bigger</span></label>
+          <label class="check"><input id="word_box" type="checkbox"><span>Put a box on the sung word</span></label>
+        </details>
+        <details><summary>Position and spacing</summary>
+          <label class="check" data-rows="romanized translation"><input id="row_place" type="checkbox"><span>A place of its own on the video</span></label>
+          <p class="hint" data-rows="original romanized translation placed">You can also drag the caption on the video.</p>
+          <button id="placeCaption" type="button" data-rows="original romanized translation placed">Place text on preview</button>
+          <label class="slide" data-rows="original romanized translation placed"><span>Left to right</span><input id="horizontal" type="range" min="2" max="98" step="1" value="50"></label>
+          <label class="slide" data-rows="original"><span>Text width</span><input id="box_width" type="range" min="20" max="96" step="1" value="88"></label>
+          <label class="slide" data-rows="original"><span>Line spacing</span><input id="line_spacing" type="range" min="0.8" max="2.5" step="0.05" value="1.2"></label>
+          <label class="slide"><span>Letter spacing</span><input id="letter_spacing" type="range" min="0" max="1" step="0.02" value="0"></label>
+          <label class="field" data-rows="original romanized translation placed"><span>Align</span><select id="alignment"><option value="left">Left</option><option value="center" selected>Centre</option><option value="right">Right</option></select></label>
+          <div hidden><input id="layout_enabled" type="checkbox"></div>
+        </details>
+        <div class="row"><label class="btn">Add a font<input id="fontUploadInput" type="file" accept=".ttf,.otf"></label><button id="clearLineStyle" type="button" data-rows="original">Reset this line</button><button id="rowReset" type="button" data-rows="romanized translation">Look like the lyrics again</button></div>
+        </div>
+        <details id="timingTools" data-line-tools data-part="timing"><summary>Timing of the selected line</summary>
+          <div class="two"><label class="field"><span>Starts (s)</span><input id="start" type="number" min="0" step=".01"></label><label class="field"><span>Ends (s)</span><input id="end" type="number" min="0" step=".01"></label></div>
+          <div class="row"><button id="setStart" type="button" title="[">Start here</button><button id="setEnd" type="button" title="]">End here</button></div>
+          <p id="lineReview" class="hint"></p>
+          <div id="wordLane" aria-label="Word timing blocks"></div>
+          <details><summary>Type exact word times</summary><div id="words"></div></details>
+          <div class="row"><button id="karaokeLine" type="button">Find word timing</button><button id="estimateWords" type="button">Space evenly</button><button id="markReviewed" type="button">Looks right</button></div>
+        </details>
+        <details data-part="timing"><summary>Word timing for the whole song</summary>
+          <label class="field"><span>Sung in</span><select id="karaokeLanguage"><option value="auto">Detect per line</option><option value="en-el">Greek + English</option><option value="ko-el">Korean + Greek</option><option value="en-ko">Korean + English</option><option value="en-fr">French + English</option><option value="en-fr-ko">English + French + Korean</option>{% for code, label in languages.items() %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></label>
+          <div class="row"><button id="karaokeReview" type="button">Retry unsure lines</button><button id="karaokeResume" type="button">Continue where it stopped</button><button id="estimateMissing" type="button">Space the rest evenly</button><button id="restoreKaraoke" type="button">Go back to before</button></div>
+          <p id="timingNote" class="hint"></p>
+        </details>
+      </section>
+      <section class="dockPane " data-dock-pane="video" id="compositionDialog" aria-label="Video">
+        <div class="group" data-part="shape"><div id="stageRatioGroup" class="shapes" role="group" aria-label="Video shape"><button type="button" data-shape-pill="original"><i style="width:26px;height:34px"></i><span>Original</span></button><button type="button" data-shape-pill="portrait"><i style="width:27px;height:48px"></i><span>9:16</span></button><button type="button" data-shape-pill="tall"><i style="width:36px;height:48px"></i><span>3:4</span></button><button type="button" data-shape-pill="square"><i style="width:42px;height:42px"></i><span>1:1</span></button><button type="button" data-shape-pill="classic"><i style="width:50px;height:38px"></i><span>4:3</span></button><button type="button" data-shape-pill="landscape"><i style="width:58px;height:33px"></i><span>16:9</span></button></div></div>
+        <div class="group" data-part="cover"><p class="hint">Move the red line to the best moment. The picture is saved as you see it, with captions and everything on it.</p><button id="saveCover" type="button" class="primary big">Save this picture as the cover</button></div>
+        <div class="row" data-part="clipvolume"><button type="button" data-even>Make all sounds equally loud</button></div>
+        <div class="group style" data-part="filters"><div class="filters"><button type="button" data-filter-pill="none"><canvas width="88" height="88" aria-hidden="true"></canvas><span>None</span></button><button type="button" data-filter-pill="warm"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Golden hour</span></button><button type="button" data-filter-pill="cool"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Cool</span></button><button type="button" data-filter-pill="teal_orange"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Teal, orange</span></button><button type="button" data-filter-pill="vintage"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Vintage</span></button><button type="button" data-filter-pill="dramatic"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Dramatic</span></button><button type="button" data-filter-pill="beauty"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Soft skin</span></button><button type="button" data-filter-pill="dreamy"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Dreamy</span></button><button type="button" data-filter-pill="vhs"><canvas width="88" height="88" aria-hidden="true"></canvas><span>VHS</span></button><button type="button" data-filter-pill="cyberpunk"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Cyberpunk</span></button><button type="button" data-filter-pill="vaporwave"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Vaporwave</span></button><button type="button" data-filter-pill="bling"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Sparkle</span></button><button type="button" data-filter-pill="fisheye"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Fisheye</span></button><button type="button" data-filter-pill="noir"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Noir</span></button><button type="button" data-filter-pill="bw"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Black, white</span></button><button type="button" data-filter-pill="sepia"><canvas width="88" height="88" aria-hidden="true"></canvas><span>Sepia</span></button></div><div hidden><select id="video_filter"><option value="none">None</option><option value="warm">Golden hour</option><option value="cool">Cool</option><option value="teal_orange">Teal, orange</option><option value="vintage">Vintage</option><option value="dramatic">Dramatic</option><option value="beauty">Soft skin</option><option value="dreamy">Dreamy</option><option value="vhs">VHS</option><option value="cyberpunk">Cyberpunk</option><option value="vaporwave">Vaporwave</option><option value="bling">Sparkle</option><option value="fisheye">Fisheye</option><option value="noir">Noir</option><option value="bw">Black, white</option><option value="sepia">Sepia</option></select></div><p class="hint">The colours are the same as in your exported video. Blur, grain and glitch are only close.</p><div class="row"><button type="button" data-exact>See it as exported</button></div><div hidden><select id="comp_shape"><option value="portrait">9:16</option><option value="landscape">16:9</option><option value="square">1:1</option><option value="tall">3:4</option><option value="classic">4:3</option><option value="original">Original</option></select></div></div>
+        <div class="group" data-part="clipvolume speed between">
+          <div id="sequenceBar">
+            <div id="sequenceList" aria-label="Video clips in order"></div>
+            <button id="splitClip" type="button" hidden></button>
+            <details data-part="between"><summary>Clip timing and transitions</summary>
+              <div class="two"><label class="field"><span>Between clips</span><select id="comp_sequence_transition"><option value="none">Cut</option><option value="fade">Dissolve</option><option value="fadeblack">Fade to black</option><option value="fadewhite">Flash white</option><option value="slideleft">Slide left</option><option value="slideright">Slide right</option><option value="circlecrop">Circle</option><option value="wipeleft">Wipe left</option><option value="wiperight">Wipe right</option></select></label><label class="field"><span>Seconds</span><input id="comp_sequence_transition_duration" type="number" min="0.1" max="2" step="0.1" value="0.5"></label></div>
+              <div class="row"><button id="seqSyncBeats" type="button">Cut on the beat</button><button id="seqEvenSplit" type="button">Same length each</button></div>
+              <label class="check"><input id="comp_loop" type="checkbox"><span>Repeat the clips until the sound ends</span></label><input id="comp_rest" type="hidden" value="last">
+            </details>
+          </div>
+        </div>
+        <div class="group" data-part="shape"><label class="field"><span>Fit</span><select id="comp_fit"><option value="fill">Fill the frame</option><option value="fit">Whole picture, plain colour around it</option><option value="blur">Whole picture, blurred copy around it</option></select></label></div>
+        <div class="group" data-part="colour">
+          <input id="comp_grade" type="hidden" value="">
+          <div class="row"><button id="gradeAuto" type="button" class="primary">Automatic</button><button id="gradeReset" type="button">Reset</button></div>
+          <label class="slide"><span>Brightness</span><input id="comp_brightness" type="range" min="-0.5" max="0.5" step="0.05" value="0"></label><label class="slide"><span>Contrast</span><input id="comp_contrast" type="range" min="0.5" max="2" step="0.05" value="1"></label><label class="slide"><span>Colour strength</span><input id="comp_saturation" type="range" min="0" max="3" step="0.1" value="1"></label>
+          <label class="slide"><span>Bright parts</span><input id="grade_highlights" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label><label class="slide"><span>Dark parts</span><input id="grade_shadows" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label><label class="slide"><span>Warmth</span><input id="grade_temperature" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label>
+        </div>
+        <details data-part="colour more"><summary>More</summary>
+          <label class="slide"><span>Whites</span><input id="grade_whites" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label><label class="slide"><span>Blacks</span><input id="grade_blacks" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label><label class="slide"><span>Green to pink</span><input id="grade_tint" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label><label class="slide"><span>Fade</span><input id="grade_fade" type="range" min="0" max="100" step="1" value="0"><span class="rangeVal">0</span></label><label class="slide"><span>Clarity</span><input id="grade_clarity" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label>
+          <div class="style"><label class="slide"><span>Sharpen</span><input id="sharpen" type="range" min="0" max="2" step="0.1" value="0"></label><label class="check"><input id="vignette" type="checkbox"><span>Dark edges</span></label><label class="slide"><span>Film grain</span><input id="film_grain" type="range" min="0" max="30" step="1" value="0"></label><label class="slide"><span>Glitch</span><input id="chromatic" type="range" min="0" max="10" step="1" value="0"></label></div>
+          <label class="slide"><span>Blur</span><input id="comp_blur" type="range" min="0" max="30" step="1" value="0"></label><label class="slide"><span>Darken</span><input id="comp_dim" type="range" min="0" max="1" step="0.05" value="0"></label>
+          <div class="swatches"><label class="swatch"><input id="comp_overlay" type="color" value="#000000"><span>Tint</span></label></div><label class="slide"><span>Tint strength</span><input id="comp_opacity" type="range" min="0" max="1" step="0.05" value="0"></label>
+        </details>
+        <details data-part="colour more"><summary>One colour at a time</summary>
+          <div id="hslDots" class="hueDots" role="group" aria-label="Colour to change"></div>
+          <label class="slide"><span>Hue</span><input id="hsl_hue" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label><label class="slide"><span>Strength</span><input id="hsl_strength" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label><label class="slide"><span>Light</span><input id="hsl_light" type="range" min="-100" max="100" step="1" value="0"><span class="rangeVal">0</span></label>
+        </details>
+        <details data-part="colour more"><summary>Curves</summary>
+          <div class="seg" role="group" aria-label="Curve"><button type="button" data-curve="all">All</button><button type="button" data-curve="red">Red</button><button type="button" data-curve="green">Green</button><button type="button" data-curve="blue">Blue</button></div>
+          <canvas id="gradeCurve" class="gradeCurve" width="320" height="320" aria-label="Curve"></canvas>
+          <p class="hint">Click to add a point and drag it. Double-click a point to remove it.</p>
+          <div class="row"><button id="curveReset" type="button">Straight again</button></div>
+        </details>
+        <details data-part="colour more"><summary>Colour wheels</summary>
+          <div class="wheels"><div><div class="wheel" data-wheel="low"><i></i></div><span>Dark parts</span></div><div><div class="wheel" data-wheel="middle"><i></i></div><span>Middle</span></div><div><div class="wheel" data-wheel="high"><i></i></div><span>Bright parts</span></div></div>
+          <p class="hint">Double-click a wheel to set it back.</p>
+        </details>
+        <div class="group" id="gradeMatch" data-part="colour" hidden><h3>Make this clip look like</h3>
+          <select id="matchClip" aria-label="Another clip"></select>
+          <div class="two pickFrom"><button id="matchFromLibrary" type="button">From my Library</button><label class="btn">From this PC<input id="matchFile" type="file" accept="image/*,video/*"></label></div>
+          <div class="row"><button id="matchOff" type="button" hidden>Undo the match</button></div>
+        </div>
+        <div class="group" data-part="colour"><h3>My colours</h3>
+          <div id="gradeSaved" class="savedColours" translate="no"></div>
+          <div class="row nowrap"><input id="gradeName" type="text" maxlength="40" placeholder="Name" aria-label="Name for these colours"><button id="gradeSave" type="button">Save these</button></div>
+        </div>
+        <div class="group" data-part="better">
+          <p class="hint">The app makes a better copy of this clip on this PC. Your own file stays as it is.</p>
+          <label class="field"><span>Shaky picture</span><select id="better_steady"><option value="">Leave as it is</option><option value="normal">Steadier</option><option value="strong">Very steady (cuts off more at the edges)</option></select></label>
+          <label class="field"><span>Grainy picture, as in the dark</span><select id="better_noise"><option value="">Leave as it is</option><option value="light">A little cleaner</option><option value="strong">Much cleaner (softer)</option></select></label>
+          <label class="check"><input id="better_flicker" type="checkbox"><span>Calm a flickering light</span></label>
+          <label class="check"><input id="better_smooth" type="checkbox"><span>Smooth slow motion</span></label>
+          <p id="betterSlowHint" class="hint">For smooth slow motion, make the clip slower under Speed first.</p>
+          <p id="betterNote" class="hint" role="status"></p>
+          <div class="row"><button id="betterMake" type="button" class="primary">Make it better</button><button id="betterOff" type="button" hidden>Back to the original</button></div>
+        </div>
+        <details data-part="movement"><summary>Movement and speed</summary>
+          <label class="slide"><span>Speed</span><input id="comp_background_speed" type="range" min="0.25" max="2" step="0.05" value="1"></label><label class="slide"><span>Slow zoom</span><input id="comp_zoom" type="range" min="0" max="0.2" step="0.01" value="0"></label>
+          <label class="slide"><span>Centre, left to right</span><input id="comp_x" type="range" min="0" max="100" step="1" value="50"></label><label class="slide"><span>Centre, up and down</span><input id="comp_y" type="range" min="0" max="100" step="1" value="50"></label><label class="slide"><span>Move to, left to right</span><input id="comp_keyframe_end_x" type="range" min="0" max="100" step="1" value="50"></label><label class="slide"><span>Move to, up and down</span><input id="comp_keyframe_end_y" type="range" min="0" max="100" step="1" value="50"></label>
+          <div class="two"><label class="field"><span>Fade in (s)</span><input id="comp_transition_in" type="number" min="0" max="10" step="0.1"></label><label class="field"><span>Fade out (s)</span><input id="comp_transition_out" type="number" min="0" max="10" step="0.1"></label><label class="field"><span>Skip first (s)</span><input id="comp_background_start" type="number" min="0" step=".01"></label><label class="field"><span>Use only (s)</span><input id="comp_background_duration" type="number" min="0" step=".01"></label></div>
+        </details>
+        <div class="swatches" data-part="shape replace behind"><label class="swatch"><input id="comp_color" type="color" value="#141526"><span>Background colour</span></label></div>
+        <details data-part="replace behind"><summary>Replace the video</summary>
+          <div class="two pickFrom"><button id="compFromLibrary" type="button" class="primary">From my Library</button><label class="btn">From this PC<input id="compBackground" type="file" accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.mkv,.webm"></label></div><select id="compLibrary" hidden><option value=""></option></select>
+          <label class="check"><input id="compClear" type="checkbox"><span>Use a plain colour instead</span></label>
+          <p id="compStockNotice" class="hint" hidden></p>
+        </details>
+        <div class="group" data-part="replace"><p id="compositionSummary" class="hint"></p><p id="compositionAssets" class="hint"></p></div>
+        <div hidden><select id="comp_video_filter"><option value="none">None</option><option value="warm">Golden hour</option><option value="cool">Cool</option><option value="teal_orange">Teal, orange</option><option value="vintage">Vintage</option><option value="dramatic">Dramatic</option><option value="beauty">Soft skin</option><option value="dreamy">Dreamy</option><option value="vhs">VHS</option><option value="cyberpunk">Cyberpunk</option><option value="vaporwave">Vaporwave</option><option value="bling">Sparkle</option><option value="fisheye">Fisheye</option><option value="noir">Noir</option><option value="bw">Black, white</option><option value="sepia">Sepia</option></select><input id="comp_vignette" type="checkbox"><input id="comp_film_grain" type="number" value="0"><input id="comp_sharpen" type="number" value="0"><input id="comp_chromatic" type="number" value="0"><input id="comp_noise_cancel" type="checkbox"><input id="comp_voice_isolation" type="checkbox"><select id="comp_audio_effect"><option value="none">None</option><option value="slowed_reverb">Slowed and reverb</option><option value="nightcore">Nightcore</option><option value="vocal_remover">Remove vocals</option><option value="echo">Echo</option><option value="concert_hall">Concert hall</option><option value="studio_vocal">Studio vocal</option><option value="lofi_radio">Old radio</option><option value="bass_boost">Bass boost</option><option value="chorus">Chorus</option></select></div>
+      </section>
+      <section class="dockPane " data-dock-pane="audio" aria-label="Sound">
+        <h2 id="soundHead" hidden></h2>
+        <div class="group" id="musicPick" data-part="music newsong"><p class="hint">Pick an extra song. It plays together with the sound that is already in your project.</p>
+          <div class="two pickFrom"><button id="musicFromLibrary" type="button" class="primary">From my Library</button><label class="btn">From this PC<input id="musicFile" type="file" accept=".mp3,.wav,.m4a,.flac,.ogg,.mp4,.mov,.mkv,.webm"></label></div><select id="musicLibrary" hidden><option value=""></option></select>
+          <div class="recordBox"><h3>Your own voice</h3><p class="hint">Recording starts at the red line, and the video plays along. Use headphones, or the video is recorded too.</p><button id="recordVoice" type="button">Record my voice</button></div>
+          <h3>My sounds</h3><p id="ownSoundsNote" class="hint">Add a sound once, and it is here in every video. It stays on this PC.</p>
+          <div id="ownSoundList" class="effectList"></div>
+          <div class="row"><button id="ownSoundFromLibrary" type="button">From my Library</button><label class="btn">From this PC<input id="ownSoundFile" type="file" multiple accept=".mp3,.wav,.m4a,.flac,.ogg,.opus,.aac,.mp4,.mov,.mkv,.webm"></label><button id="ownSoundEdit" type="button" aria-pressed="false" hidden>Edit</button></div>
+          <h3>Sound effects</h3><p class="hint">Press a name to listen, and + to put it at the red line.</p><div id="effectList" class="effectList"></div>
+          <h3>Meme sounds</h3><div id="memeList" class="effectList"></div>
+          <p id="musicReplaces" class="hint" hidden>It takes the place of the song you added before.</p>
+        </div>
+        <div class="group" id="multiAudioCard" hidden>
+          <p id="activeMusicBadge" class="hint"></p>
+          <div class="group" data-part="songvolume"><label class="slide"><span>Volume</span><input id="mixerMusicVolRange" type="range" min="0" max="2" step="0.05" value="0.35"><span id="mixerMusicVolVal" class="rangeVal">35%</span></label>
+          <label class="check"><input id="comp_music_ducking" type="checkbox" checked><span>Quieter while someone sings or talks</span></label>
+          </div><div class="group" data-part="songeffects"><label class="field"><span>Effect</span><select id="comp_music_audio_effect"><option value="none">None</option><option value="slowed_reverb">Slowed and reverb</option><option value="nightcore">Nightcore</option><option value="vocal_remover">Remove vocals</option><option value="echo">Echo</option><option value="concert_hall">Concert hall</option><option value="studio_vocal">Studio vocal</option><option value="lofi_radio">Old radio</option><option value="bass_boost">Bass boost</option><option value="chorus">Chorus</option></select></label><label class="check"><input id="comp_music_noise_cancel" type="checkbox"><span>Reduce noise</span></label><label class="check"><input id="comp_music_voice_isolation" type="checkbox"><span>Bring out the voice</span></label>
+          <p id="musicEffectNote" class="hint" role="status" hidden></p>
+          <div class="row"><button type="button" data-exact>Hear it as exported</button></div>
+          </div><details data-part="songtime"><summary>Start, length and fades</summary>
+            <div class="two"><label class="field"><span>Appears at (s)</span><input id="comp_music_offset" type="number" min="0" max="600" step="0.1" value="0"></label><label class="field"><span>Skip first (s)</span><input id="comp_music_start" type="number" min="0" step=".1" value="0"></label><label class="field"><span>Play for (s), 0 = all</span><input id="comp_music_duration" type="number" min="0" step=".1" value="0"></label><span></span><label class="field"><span>Fade in (s)</span><input id="comp_music_fade_in" type="number" min="0" max="60" step="0.1" value="0"></label><label class="field"><span>Fade out (s)</span><input id="comp_music_fade_out" type="number" min="0" max="60" step="0.1" value="0"></label></div>
+            <label class="check"><input id="comp_music_loop" type="checkbox" checked><span>Repeat if it is shorter than the video</span></label>
+          </details>
+          <div class="row" data-part="none"><button type="button" data-dock="audio">Choose another song</button><button id="clearMusicBtn" type="button" hidden>Remove</button></div>
+          <audio id="liveMusicAudio" preload="auto" hidden></audio>
+          <div hidden><input id="comp_music_volume" type="number" value="0.35" step="0.05"><input id="comp_volume" type="number" value="1" step="0.05"><input id="comp_background_volume" type="number" value="0" step="0.05"><span id="liveMusicPreviewBadge"></span></div>
+        </div>
+        <div class="group" id="mainSound" hidden><input id="comp_volume_line" type="hidden" value="">
+          <div class="group" data-part="points"><p class="hint">Click on the sound below to add a point. Drag it up to make that moment louder, or down to make it softer. Double-click a point to remove it.</p><div class="row"><button id="volumeLineClear" type="button">Remove the line</button></div></div><div class="row evenRow" data-part="volume mainvolume"><button type="button" data-even>Make all sounds equally loud</button></div><div class="group" data-part="volume mainvolume">
+          <label class="slide"><span>Volume</span><input id="mixerMainVolRange" type="range" min="0" max="2" step="0.05" value="1"><span id="mixerMainVolVal" class="rangeVal">100%</span></label>
+          <label class="slide"><span>Sound of added clips</span><input id="mixerClipVolRange" type="range" min="0" max="2" step="0.05" value="0"><span id="mixerClipVolVal" class="rangeVal">0%</span></label>
+          </div><div class="group" data-part="effects"><div class="style"><label class="field"><span>Effect</span><select id="audio_effect"><option value="none">None</option><option value="slowed_reverb">Slowed and reverb</option><option value="nightcore">Nightcore</option><option value="vocal_remover">Remove vocals</option><option value="echo">Echo</option><option value="concert_hall">Concert hall</option><option value="studio_vocal">Studio vocal</option><option value="lofi_radio">Old radio</option><option value="bass_boost">Bass boost</option><option value="chorus">Chorus</option></select></label><label class="check"><input id="noise_cancel" type="checkbox"><span>Reduce noise</span></label><label class="check"><input id="voice_isolation" type="checkbox"><span>Bring out the voice</span></label></div>
+          <p id="soundEffectNote" class="hint" role="status" hidden></p>
+          <p class="hint">You hear these in the preview. To be sure, play 5 seconds from the red line exactly as in your exported video.</p>
+          <div class="row style"><button type="button" data-exact>Hear it as exported</button></div>
+          </div><details data-part="trim"><summary>Trim, fade or replace</summary>
+            <div class="two"><label class="field"><span>Start (s)</span><input id="comp_start" type="number" min="0" step=".01"></label><label class="field"><span>End (s)</span><input id="comp_end" type="number" min="0.1" step=".01"></label><label class="field"><span>Fade in (s)</span><input id="comp_fade_in" type="number" min="0" max="60" step="0.1"></label><label class="field"><span>Fade out (s)</span><input id="comp_fade_out" type="number" min="0" max="60" step="0.1"></label><label class="field"><span>Delay (s)</span><input id="comp_offset" type="number" min="0" max="120" step="0.01"></label></div>
+            <label class="check"><input id="comp_ducking" type="checkbox"><span>Lower the clips under the main sound</span></label>
+            <label class="field"><span>Replace with a file</span><input id="compAudio" type="file" accept=".mp3,.wav,.m4a,.flac,.ogg,.mp4,.mov,.mkv,.webm"></label>
+          </details>
+        </div>
+        <details class="style" id="soundBars" data-part="bars" hidden><summary>Sound bars on the video</summary>
+          <label class="check"><input id="visualizer" type="checkbox"><span>Show sound bars</span></label>
+          <div class="two"><label class="field"><span>Look</span><select id="visualizer_style"><option value="spectrum">Animated bars</option><option value="waveform">Line</option><option value="mirror">Mirror</option><option value="pulse">Pulse</option></select></label><label class="field"><span>Place</span><select id="visualizer_position"><option value="bottom">Bottom</option><option value="center">Middle</option><option value="top">Top</option></select></label></div>
+          <label class="slide"><span>Height</span><input id="visualizer_height" type="range" min="10" max="40" step="1" value="18"></label><label class="slide"><span>Sensitivity</span><input id="visualizer_sensitivity" type="range" min="0.5" max="3" step="0.1" value="1"></label>
+          <div class="swatches"><label class="swatch"><input id="visualizer_color" type="color" value="#bba6ff"><span>Colour</span></label></div>
+        </details>
+      </section>
+      <section class="dockPane " data-dock-pane="stock" id="stockDialog" aria-label="Add a clip">
+        <p id="stockStatus" class="hint" role="status"></p>
+        <div class="group"><div class="two pickFrom"><button id="clipFromLibrary" type="button" class="primary">From my Library</button><label class="btn">From this PC<input id="seqUploadInput" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.mkv,.webm"></label></div>
+          <label class="field"><span>From a TikTok, Instagram or YouTube link</span><span class="row nowrap"><input id="grabClipUrl" type="url" maxlength="500" placeholder="Paste the link"><button id="grabClipBtn" type="button">Get it</button></span></label></div>
+        <div class="group"><h3>Free videos</h3>
+          <div class="row nowrap"><input id="stockQuery" type="search" maxlength="100" placeholder="Search, for example rain" aria-label="Search free videos"><button id="stockSearch" type="button">Search</button></div>
+          <details><summary>Where to search</summary>
+            <div class="two"><label class="field"><span>Site</span><select id="stockProvider"><option value="mixkit">Mixkit</option><option value="youtube">YouTube Shorts</option><option value="pixabay">Pixabay (free key)</option><option value="pexels">Pexels (free key)</option></select></label><label class="field"><span>Type</span><select id="stockKind"><option value="video">Videos</option><option value="image">Photos</option></select></label><label class="field"><span>Shape</span><select id="stockOrientation"><option value="portrait">9:16</option><option value="landscape">16:9</option><option value="square">1:1</option><option value="all">Any</option></select></label><label class="field"><span>Longest (s)</span><input id="stockMaxDuration" type="number" min="0" max="600" step="5" value="60"></label></div>
+            <details id="stockKeyDetails"><summary id="stockKeySummary">API key</summary><p class="hint">Get a free key at <a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener noreferrer">pixabay.com/api/docs</a>.</p><div class="row nowrap"><input id="stockApiKey" type="password" maxlength="200" aria-label="API key"><button id="saveStockKey" type="button">Save key</button></div></details>
+          </details>
+          <div id="stockResults" class="stockGrid" aria-label="Free videos"></div></div>
+      </section>
+      <section class="dockPane " data-dock-pane="layer" aria-label="Layers">
+        <div class="group" data-part="overlay"><div id="layerEmpty" class="emptyCard">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="5" y="13" width="30" height="24" rx="4"/><rect x="15" y="7" width="28" height="22" rx="4"/><path d="M26.5 14.5v7l6-3.5z"/></svg>
+          <strong>Put a picture, a video or a sound on top</strong>
+          <p>Drop a file on the preview, paste a copied picture with Ctrl + V, or pick one here. Each gets its own row on the timeline.</p>
+        </div>
+        <div class="two pickFrom"><button id="layerFromLibrary" type="button" class="primary">From my Library</button><label class="btn">From this PC<input id="layerFile" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.mkv,.webm,.avi,.m4v,.mp3,.wav,.m4a,.flac,.ogg"></label></div>
+        <div class="row"><button id="layerBlurAdd" type="button" title="Blurs what lies under it, such as a name or a face">Add a blur box</button><button id="layerHideFace" type="button" title="A blur that follows a face through the video">Hide a face</button></div>
+        </div>
+        <div class="row" data-part="stickers"><button id="layerHideFaceToo" type="button">Hide a face with a blur</button></div>
+        <p class="hint" data-part="stickers">Any sticker can stay on a face too: add it, then press Follow.</p>
+        <details id="layerStickers" data-part="stickers"><summary>Stickers</summary>
+          <div class="emojis"><button type="button" class="emojiBtn" data-emoji="🕶️">🕶️</button><button type="button" class="emojiBtn" data-emoji="👑">👑</button><button type="button" class="emojiBtn" data-emoji="😇">😇</button><button type="button" class="emojiBtn" data-emoji="🐶">🐶</button><button type="button" class="emojiBtn" data-emoji="🐱">🐱</button><button type="button" class="emojiBtn" data-emoji="💖">💖</button><button type="button" class="emojiBtn" data-emoji="🎭">🎭</button><button type="button" class="emojiBtn" data-emoji="🐰">🐰</button><button type="button" class="emojiBtn" data-emoji="🔥">🔥</button><button type="button" class="emojiBtn" data-emoji="✨">✨</button><button type="button" class="emojiBtn" data-emoji="💃">💃</button><button type="button" class="emojiBtn" data-emoji="💯">💯</button><button type="button" class="emojiBtn" data-emoji="⚡">⚡</button><button type="button" class="emojiBtn" data-emoji="🎧">🎧</button><button type="button" class="emojiBtn" data-emoji="🚀">🚀</button><button type="button" class="emojiBtn" data-emoji="🪩">🪩</button><button type="button" class="emojiBtn" data-emoji="⭐">⭐</button><button type="button" class="emojiBtn" data-emoji="🎉">🎉</button></div>
+        </details>
+        <div class="group" data-part="draw">
+          <p class="hint">Draw on the picture with your mouse or a pen. Press Done to put the drawing on your video.</p>
+          <div class="seg wide" role="group" aria-label="What to draw with"><button type="button" data-pen="pen">Pen</button><button type="button" data-pen="marker">Marker</button><button type="button" data-pen="arrow">Arrow</button><button type="button" data-pen="eraser">Eraser</button></div>
+          <div class="inks"><button type="button" data-ink="#ffffff" style="--ink-colour:#ffffff" aria-label="White"></button><button type="button" data-ink="#111111" style="--ink-colour:#111111" aria-label="Black"></button><button type="button" data-ink="#ff3b30" style="--ink-colour:#ff3b30" aria-label="Red"></button><button type="button" data-ink="#ffe100" style="--ink-colour:#ffe100" aria-label="Yellow"></button><button type="button" data-ink="#34c759" style="--ink-colour:#34c759" aria-label="Green"></button><button type="button" data-ink="#25b7ff" style="--ink-colour:#25b7ff" aria-label="Blue"></button><button type="button" data-ink="#ff2fa0" style="--ink-colour:#ff2fa0" aria-label="Pink"></button><label class="swatch"><input id="drawColour" type="color" value="#ff3b30"><span>Any colour</span></label></div>
+          <label class="slide"><span>Thickness</span><input id="drawSize" type="range" min="2" max="60" step="1" value="14"></label>
+          <div class="row"><button id="drawUndo" type="button" title="Ctrl + Z">Undo</button><button id="drawClear" type="button">Clear</button><button id="drawDone" type="button" class="primary">Done</button></div>
+        </div>
+        <p id="layerPick" class="hint" data-part="none" hidden>Click a layer on the preview or on the timeline to change it. Hold Ctrl to pick several.</p>
+        <p id="layerMany" class="hint" hidden></p>
+        <div id="layerSettings" class="group" hidden>
+          <div class="group" data-part="layertime"><label class="field"><span>Name</span><input id="layerName" type="text" maxlength="120"></label>
+          <p id="layerFacts" class="hint"></p></div>
+          <p id="layerLockedNote" class="hint" hidden>This layer is locked. Unlock it to change it.</p>
+          <div id="layerTextLook" class="group" data-part="words" hidden>
+            <label class="field"><span>Text</span><textarea id="layer_text" rows="2" maxlength="500"></textarea></label>
+            <div class="two"><label class="field"><span>Font</span><select id="layer_font"></select></label><label class="field"><span>Lines</span><select id="layer_align"><option value="left">Left</option><option value="center">Middle</option><option value="right">Right</option></select></label></div>
+            <div class="swatches"><label class="swatch"><input id="layer_text_color" type="color" value="#ffffff"><span>Text</span></label><label class="swatch"><input id="layer_outline_color" type="color" value="#000000"><span>Outline</span></label><label class="swatch"><input id="layer_plate_color" type="color" value="#0a0c14"><span>Box</span></label></div>
+            <label class="slide"><span>Outline</span><input id="layer_outline" type="range" min="0" max="20" step="0.5" value="6"></label><label class="slide"><span>Box behind it</span><input id="layer_plate" type="range" min="0" max="100" step="1" value="0"></label>
+            <label class="slide"><span>Light around it</span><input id="layer_glow" type="range" min="0" max="100" step="1" value="0"></label><label id="layerGlowColour" class="swatch"><input id="layer_glow_color" type="color" value="#ff2fa0"><span>Colour of the light</span></label>
+            <label id="layerRestRow" class="slide"><span>Size of the other lines</span><input id="layer_rest" type="range" min="30" max="100" step="1" value="100"></label>
+            <div class="row"><button id="layerTextLikeCaptions" type="button">Look like my captions</button></div>
+          </div>
+          <div id="layerLook" class="group">
+          <div id="layerBehindRow" class="group" data-part="words place"><label class="check"><input id="layer_behind" type="checkbox"><span>Behind the person</span></label>
+            <div id="layerPersonBox" class="helpBox" hidden><p id="layerPersonText"></p><div class="row"><button id="layerPersonStart" type="button">Cut out the person</button></div></div></div>
+          <div class="group" data-part="place"><div id="layerCropRow" class="row"><button id="layerCrop" type="button" title="Or double-click the layer on the preview">Crop</button><button id="layerCropReset" type="button" hidden>Undo the crop</button><button id="layerMirror" type="button" aria-pressed="false">Mirror</button></div>
+          <div class="field"><span>Place</span><div class="row"><button id="layerFill" type="button">Fill the screen</button><button id="layerTop" type="button">Top half</button><button id="layerBottom" type="button">Bottom half</button><button id="layerCorner" type="button" title="Press again for the next corner">Corner</button></div></div>
+          <div class="row"><select id="layerFaceSpot" aria-label="Where on the face"><option value="head">On the head</option><option value="eyes">On the eyes</option><option value="center">On the face</option></select><button id="layerFace" type="button" title="Finds a face at the red line">Put on the face</button></div>
+          <label class="slide"><span>Size</span><input id="layer_width" type="range" min="1" max="200" step="1" value="40"></label><label class="slide"><span>Opacity</span><input id="layer_opacity" type="range" min="0" max="100" step="1" value="100"></label><label class="slide"><span>Left to right</span><input id="layer_x" type="range" min="-50" max="150" step="1" value="50"></label><label class="slide"><span>Up and down</span><input id="layer_y" type="range" min="-50" max="150" step="1" value="50"></label>
+          <div class="two"><label class="field"><span>Turn (degrees)</span><input id="layer_rotation" type="number" min="-180" max="180" step="1"></label></div>
+          <div id="layerBlurRow" hidden><label class="slide"><span>Blur</span><input id="layer_blur" type="range" min="1" max="100" step="1" value="40"></label></div>
+          <label class="slide"><span>Round corners</span><input id="layer_radius" type="range" min="0" max="100" step="1" value="0"></label>
+          </div>
+          <div class="group" data-part="follow">
+            <p id="followNote" class="hint" role="status"></p>
+            <label class="field"><span>On a face it should</span><select id="followHow"><option value="cover">Cover the face</option><option value="beside">Stay beside it, as it is now</option></select></label>
+            <button id="followPick" type="button" class="primary">Pick a face or a point</button>
+            <div id="followMore" class="group" hidden>
+              <div class="row"><button id="followNext" type="button">Next moment to check</button><button id="followHere" type="button" class="primary">Show where it is</button><button id="followRight" type="button">It is right here</button></div>
+              <label class="check"><input id="followTurns" type="checkbox"><span>Turn with the face</span></label>
+              <div class="row"><button id="followStop" type="button">Stop following</button></div>
+            </div>
+          </div>
+          <details id="layerMotion" data-part="motion"><summary>Motion</summary>
+            <div class="row"><button id="layerMark" type="button" title="K">Mark this place</button><button id="layerMarksClear" type="button" hidden>Remove all marks</button></div>
+            <p id="layerMarksNote" class="hint"></p>
+            <label class="field"><span>Enters</span><select id="layer_enter"><option value="none">None</option><option value="left">Slide from the left</option><option value="right">Slide from the right</option><option value="top">Slide from the top</option><option value="bottom">Slide from the bottom</option><option value="pop">Pop</option><option value="zoom">Zoom</option></select></label>
+            <div id="layerEnterRow" hidden><label class="field"><span>For (s)</span><input id="layer_enter_time" type="number" min="0.1" max="5" step="0.1"></label></div>
+            <label class="field"><span>Leaves</span><select id="layer_leave"><option value="none">None</option><option value="left">Slide to the left</option><option value="right">Slide to the right</option><option value="top">Slide to the top</option><option value="bottom">Slide to the bottom</option><option value="pop">Pop</option><option value="zoom">Zoom</option></select></label>
+            <div id="layerLeaveRow" hidden><label class="field"><span>For (s)</span><input id="layer_leave_time" type="number" min="0.1" max="5" step="0.1"></label></div>
+          </details>
+          <details id="layerPictureLook" data-part="look"><summary>Look</summary>
+            <div id="layerCutOutRow" class="group"><div class="row"><button id="layerCutOut" type="button">Remove the background</button></div><p id="layerCutOutNote" class="hint"></p></div>
+            <label class="check"><input id="layer_key" type="checkbox"><span>Green screen: remove a colour</span></label>
+            <div id="layerKeyRow" class="group" hidden>
+              <div class="row"><label class="swatch"><input id="layer_key_color" type="color" value="#00ff00"><span>Colour to remove</span></label><button id="layerKeyPick" type="button">Pick it on the layer</button></div>
+              <label class="slide"><span>How much</span><input id="layer_key_strength" type="range" min="1" max="100" step="1" value="40"></label><label class="slide"><span>Soft edge</span><input id="layer_key_soft" type="range" min="0" max="100" step="1" value="20"></label>
+            </div>
+            <label class="field"><span>Filter</span><select id="layer_filter"><option value="none">None</option><option value="warm">Golden hour</option><option value="cool">Cool</option><option value="teal_orange">Teal, orange</option><option value="vintage">Vintage</option><option value="dramatic">Dramatic</option><option value="beauty">Soft skin</option><option value="dreamy">Dreamy</option><option value="vhs">VHS</option><option value="cyberpunk">Cyberpunk</option><option value="vaporwave">Vaporwave</option><option value="bling">Sparkle</option><option value="fisheye">Fisheye</option><option value="noir">Noir</option><option value="bw">Black, white</option><option value="sepia">Sepia</option></select></label>
+            <label class="slide"><span>Brightness</span><input id="layer_brightness" type="range" min="0" max="200" step="1" value="100"></label><label class="slide"><span>Contrast</span><input id="layer_contrast" type="range" min="0" max="200" step="1" value="100"></label><label class="slide"><span>Colour strength</span><input id="layer_saturation" type="range" min="0" max="200" step="1" value="100"></label>
+            <div class="row"><button id="layerColourReset" type="button" hidden>Reset colours</button></div>
+            <label class="slide"><span>Border</span><input id="layer_border" type="range" min="0" max="10" step="0.1" value="0"></label>
+            <div class="swatches"><label class="swatch"><input id="layer_border_color" type="color" value="#ffffff"><span>Border colour</span></label></div>
+            <label class="slide"><span>Shadow</span><input id="layer_shadow" type="range" min="0" max="100" step="1" value="0"></label>
+            <label class="field"><span>Blend</span><select id="layer_blend"><option value="normal">Normal</option><option value="screen">Screen: light and smoke on black</option><option value="multiply">Multiply: dark on white</option><option value="overlay">Overlay: texture</option></select></label>
+          </details>
+          </div>
+          <div class="row" data-part="layersound"><button type="button" data-even>Make all sounds equally loud</button></div>
+          <div id="layerSound" class="group" data-part="layersound" hidden>
+            <label class="slide"><span>Volume</span><input id="layer_volume" type="range" min="0" max="100" step="1" value="100"></label>
+            <div class="row"><button id="layerMute" type="button">Mute</button><button id="layerSeparate" type="button" title="Gives its sound a block of its own on the timeline">Separate sound</button></div>
+            <p id="layerSoundHint" class="hint">For sound effects, press Separate sound first.</p>
+            <div id="layerSoundEffects" class="group" hidden><label class="field"><span>Effect</span><select id="layer_audio_effect"><option value="none">None</option><option value="slowed_reverb">Slowed and reverb</option><option value="nightcore">Nightcore</option><option value="vocal_remover">Remove vocals</option><option value="echo">Echo</option><option value="concert_hall">Concert hall</option><option value="studio_vocal">Studio vocal</option><option value="lofi_radio">Old radio</option><option value="bass_boost">Bass boost</option><option value="chorus">Chorus</option></select></label><label class="check"><input id="layer_noise_cancel" type="checkbox"><span>Reduce noise</span></label><label class="check"><input id="layer_voice_isolation" type="checkbox"><span>Bring out the voice</span></label><div class="row"><button type="button" data-exact>Hear it as exported</button></div></div>
+          </div>
+          <div class="group" data-part="layertime"><div class="two"><label class="field"><span>Appears at (s)</span><input id="layer_start" type="number" min="0" step="0.1"></label><label class="field"><span>Stays for (s)</span><input id="layer_duration" type="number" min="0.1" step="0.1"></label><label class="field"><span>Fade in (s)</span><input id="layer_fade_in" type="number" min="0" max="60" step="0.1"></label><label class="field"><span>Fade out (s)</span><input id="layer_fade_out" type="number" min="0" max="60" step="0.1"></label></div>
+          <div id="layerSpeedRow"><label class="slide"><span>Speed</span><input id="layer_speed" type="range" min="25" max="400" step="5" value="100"></label></div>
+          <label id="layerLoopRow" class="check"><input id="layer_loop" type="checkbox"><span>Play the clip again when it ends</span></label>
+          </div>
+          <div id="layerOrder" class="row" data-part="place"><button id="layerForward" type="button" title="One place towards the front">Bring forward</button><button id="layerBack" type="button" title="One place towards the back">Send back</button></div>
+        </div>
+        <div class="group" data-part="text words">
+          <button id="layerTextAdd" type="button" class="primary" data-part="text">Add plain text</button>
+          <h3 data-part="text">Ready titles</h3><h3 data-part="words">Change its look</h3>
+          <div id="titles" class="presets"></div>
+        </div>
+        <div id="layerActions" class="group" hidden>
+          <div class="row" data-part="none"><button id="layerSplit" type="button" title="Cut it in two at the red line (Ctrl + B)">Split</button><button id="layerDuplicate" type="button" title="Ctrl + D">Duplicate</button></div>
+          <div class="row"><button id="layerHide" type="button">Hide</button><button id="layerLock" type="button">Lock</button><button id="layerDelete" type="button" title="Delete" hidden>Delete</button></div>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <section class="timelinePanel" aria-label="Timeline">
+    <div id="applyBar" hidden><p>A change is not in your video yet.</p><div class="row nowrap"><button id="applyComposition" type="button" class="primary">Put it in</button><button id="resetCompositionDraft" type="button">Leave it out</button></div></div>
+    <div class="timelineBar">
+      <div id="toolbar" role="toolbar" aria-label="Tools"></div>
+      <div hidden><button id="splitHere" type="button"></button><button id="deleteHere" type="button"></button><button id="keepSound" type="button"></button></div>
+      <span class="grow"></span>
+      <label class="check" title="Snap to beat"><input id="snapTimeline" type="checkbox" checked><span>Snap to beat</span></label>
+      <button id="zoomFitBtn" type="button" class="quiet">Show all</button>
+      <button id="zoomOutBtn" type="button" class="quiet" aria-label="Zoom out">−</button><input id="zoom" type="range" min="1" max="20" step=".5" value="1" aria-label="Zoom"><button id="zoomInBtn" type="button" class="quiet" aria-label="Zoom in">+</button>
+      <button id="foldTimeline" type="button" class="quiet" aria-expanded="true"><span id="foldWord">Fold</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></button>
+    </div>
+    <div class="tracks">
+      <div class="trackLabels"><span class="ruler" aria-hidden="true"></span><span id="captionsLabel" aria-hidden="true">Captions</span><span id="romanLabel" aria-hidden="true">Sing-along</span><span id="translationLabel" aria-hidden="true">Translation</span><div id="layerLabels" role="group" aria-label="Layers"></div><span id="videoLabel" aria-hidden="true">Video</span><span aria-hidden="true">Sound</span><span id="musicLabel" aria-hidden="true">Music</span><div id="soundLabels" role="group" aria-label="Sounds"></div></div>
+      <div id="timelineScroll"><div id="timeline">
+        <canvas id="timelineRuler" height="22" aria-label="Time ruler"></canvas>
+        <div id="blocks" class="lane"></div><div id="romBlocks" class="lane"></div><div id="trBlocks" class="lane"></div>
+        <div id="layerLanes"></div>
+        <div id="videoTrackLane" class="lane"></div>
+        <div id="soundLane" class="lane" role="button" tabindex="0" aria-pressed="false" aria-label="Main sound: volume and effects" title="Click for volume and effects"><canvas id="waveform" height="36"></canvas></div>
+        <div id="audioTrackLane" class="lane"></div>
+        <div id="soundLanes"></div>
+        <div class="addLines"><button id="addCaptionsLine" type="button" class="quiet" data-open-tool="captions">+ Add captions</button><button id="addTextLine" type="button" class="quiet" data-open-tool="text">+ Add text</button><button id="addSoundLine" type="button" class="quiet" data-open-tool="music">+ Add sound</button></div>
+        <div id="playhead"><span id="playheadBadge"></span></div>
+      </div></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="songDialog"><h2>Start from a song</h2><p class="dialogStatus" role="status"></p>
+  <div class="dialogBody">
+  <div class="field"><span>Song</span><div class="two pickFrom"><button id="songFromLibrary" type="button" class="primary">From my Library</button><label class="btn">From this PC<input id="songFile" type="file" accept=".mp3,.wav,.m4a,.flac,.ogg"></label></div><p id="songChosen" class="chosenFile" role="status" translate="no" hidden></p></div>
+  <label class="field"><span>Shape</span><select id="songShape"><option value="portrait">9:16, for TikTok and Reels</option><option value="square">1:1, square</option><option value="landscape">16:9, for YouTube</option><option value="tall">3:4, for Instagram posts</option><option value="classic">4:3</option></select></label>
+  <div class="field"><span>Picture or video behind the lyrics (you can add it later)</span><div class="two pickFrom"><button id="songBackgroundFromLibrary" type="button">From my Library</button><label class="btn">From this PC<input id="songBackground" type="file" accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.mkv,.webm"></label></div><div id="songBackgroundRow" class="row nowrap" hidden><p id="songBackgroundChosen" class="chosenFile grow" role="status" translate="no"></p><button id="songBackgroundClear" type="button" class="quiet">Remove</button></div></div>
+  <div class="swatches"><label class="swatch"><input id="songColor" type="color" value="#141526"><span>Background colour</span></label></div><label class="check"><input id="songVisualizer" type="checkbox"><span>Show sound bars</span></label>
+  </div>
+  <div class="row end dialogFoot"><button id="cancelSong" type="button">Cancel</button><button id="createSong" type="button" class="primary">Create</button></div></dialog>
+
+<dialog id="lyricsDialog"><h2 id="lyricsTitle">Paste your lyrics</h2><p class="dialogStatus" role="status"></p>
+  <div class="dialogBody">
+  <textarea id="lyrics" rows="11" maxlength="50000" placeholder="One caption per line" aria-label="Lyrics"></textarea>
+  <p id="lyricsHint" class="hint" hidden>Your words replace the ones the app heard and keep their time. Then the app listens to the song to make the timing better. Undo brings the old captions back.</p>
+  <label class="field"><span>Sung in</span><select id="alignLanguage"><option value="auto">Detect the language</option><option value="en-el">Greek + English</option><option value="ko-el">Korean + Greek</option><option value="en-ko">Korean + English</option><option value="en-fr">French + English</option><option value="en-fr-ko">English + French + Korean</option>{% for code, label in languages.items() %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></label>
+  <details><summary>More options</summary>
+    <div class="two"><label class="field"><span>Only from (s)</span><input id="alignStart" type="number" min="0" step=".01"></label><label class="field"><span>To (s)</span><input id="alignEnd" type="number" min="0" step=".01"></label></div>
+    <div class="row"><button id="useCurrentLyrics" type="button">Load my captions here</button><button id="clearLyricsDraft" type="button">Clear</button><button id="resumeLyrics" type="button">Continue a stopped match</button><button id="reviewLyrics" type="button" hidden>See the last result</button><button id="applyLyrics" type="button">Space lines evenly, no listening</button></div>
+    <div id="lyricsOtherWay" class="row"></div>
+  </details>
+  </div>
+  <div id="lyricsActions" class="row end dialogFoot"><button id="cancelLyrics" type="button">Cancel</button><button id="alignLyrics" type="button" class="primary">Match to the singing</button><button id="correctLyrics" type="button" class="hasLines">Use my words, keep the timing</button></div></dialog>
+
+<dialog id="translationPanel"><h2>Translation options</h2><p class="dialogStatus" role="status"></p>
+  <div class="dialogBody">
+  <h3>Translator on this PC</h3>
+  <div id="translatorChoices"></div><p id="translatorNote" class="hint"></p><select id="translationModel" hidden><option value=""></option></select>
+  <label class="field"><span>What is it about? (optional)</span><textarea id="translationNotes" rows="3" maxlength="4000" placeholder="A breakup song, sung to a friend"></textarea></label>
+  <label class="field"><span>Names and words to translate a certain way (optional)</span><textarea id="translationGlossary" rows="3" maxlength="4000"></textarea></label>
+  <label id="autoCheckRow" class="check" hidden><input id="autoCheck" type="checkbox"><span>Check every new translation with a second model. You choose what changes</span></label>
+  <p id="translationSetupHint" class="hint">Your lyrics stay on this computer.</p>
+  <div class="row"><button id="setupTranslationModel" type="button">Set up a translator</button><button id="findTranslationModels" type="button">Look again</button><button id="resumeTranslation" type="button">Continue a stopped translation</button></div>
+  </div>
+  <div class="row end dialogFoot"><button id="closeTranslationPanel" type="button" class="primary">Done</button></div></dialog>
+
+<dialog id="exportDialog"><h2>Export</h2><p class="dialogStatus" role="status"></p>
+  <div class="dialogBody">
+  <div id="exportDone" hidden><strong id="exportDoneText">Your video is ready</strong><button id="openExported" type="button" class="primary">Open folder</button><a id="exportedLink" class="btn" download>Save video</a></div>
+  <label class="field"><span>Quality</span><select id="renderQuality"><option value="standard">Standard</option><option value="high">High</option><option value="60fps">60 fps</option><option value="4k">4K (enlarges smaller videos)</option><option value="draft">Quick draft, 720p</option></select></label>
+  <p class="hint">Works everywhere (H.264): phones, editors and AI video sites such as Kling.</p>
+  <label class="check"><input id="renderCpu" type="checkbox"><span>Use the processor instead of the graphics card (slower)</span></label>
+  <div id="exportFaces" class="helpBox" hidden><p id="exportFacesText"></p><button id="exportCheckFaces" type="button">Show me these moments</button></div>
+  <h3>Subtitle files</h3>
+  <div class="row"><button id="srt" type="button">Original</button><button id="translationSrt" type="button">Translation</button><button id="bilingualSrt" type="button">Both</button><button id="styledAss" type="button">With the style (ASS)</button></div>
+  <div id="pastExports" hidden><h3>Exported videos</h3><div id="exportFolder" class="row nowrap" hidden><p id="exportPath" class="hint grow"></p><button id="openExportFolder" type="button">Open folder</button></div><div id="downloads"></div></div>
+  </div>
+  <div class="row end dialogFoot"><button id="closeExport" type="button">Close</button><button id="renderCheck" type="button">Try 5 seconds first</button><button id="export" type="button" class="primary">Export video</button></div></dialog>
+
+<dialog id="renderDialog">
+  <h2>5 seconds, exactly as exported</h2>
+  <div class="dialogBody">
+  <video id="renderVideo" controls></video>
+  </div>
+  <div class="row end dialogFoot"><button id="closeRender" type="button">Close preview</button></div>
+</dialog>
+<dialog id="shortcutsDialog"><h2>Keyboard shortcuts</h2>
+  <div class="dialogBody"><dl class="keys"><dt>Space</dt><dd>Play or pause</dd><dt>S</dt><dd>Split the selected caption at the red line</dd><dt>F</dt><dd>Preview alone, full screen</dd><dt>[ and ]</dt><dd>Start or end the line, or the layer, at the red line</dd><dt>Alt + ↑ ↓</dt><dd>Previous or next line</dd><dt>← →</dt><dd>Move 0.1 seconds (with Shift, 1 second)</dd><dt>Ctrl + B</dt><dd>Split the video clip, or the selected layers</dd><dt>Ctrl + wheel</dt><dd>Zoom the timeline</dd><dt>Tab, then Enter</dt><dd>On the sound wave: open its volume and effects</dd><dt>Enter</dt><dd>While typing: go to the next line</dd><dt translate="no">Delete</dt><dd>Delete the selected line, clip or layer</dd><dt>Ctrl + V</dt><dd>Put a copied picture, file or layer on the video</dd><dt>Ctrl + C, Ctrl + D</dt><dd>Copy or duplicate the selected layers</dd><dt>Ctrl + click</dt><dd>Select several layers (Ctrl + A for all)</dd><dt>← → ↑ ↓</dt><dd>Move a layer after a click on it in the preview (with Shift, farther)</dd><dt>K</dt><dd>Mark where a layer is. It glides from one mark to the next</dd><dt>Double-click</dt><dd>Crop a layer on the preview (Esc when done)</dd><dt>Alt + drag</dt><dd>Place or turn a layer freely, without the guide lines</dd><dt>L</dt><dd>Repeat the selected line</dd><dt>G</dt><dd>Show what TikTok, Reels or Shorts cover</dd><dt>Ctrl + Z</dt><dd>Undo (with Shift, redo)</dd></dl></div>
+  <div class="row end dialogFoot"><button type="button" id="closeShortcuts" class="primary">Close</button></div></dialog>
+<dialog id="lyricReviewDialog" aria-labelledby="lyricReviewTitle" class="lyricReviewDialog">
+  <h2 id="lyricReviewTitle">Review your lyrics</h2>
+  <p id="lyricReviewSummary"></p>
+  <div class="dialogBody">
+  <div id="lyricReviewRows"></div>
+  </div>
+  <p class="dialogStatus" role="status"></p>
+  <div class="row end dialogFoot">
+    <button id="closeLyricReview" type="button">Review later</button>
+    <button id="discardLyricReview" type="button">Keep current captions</button>
+    <button id="applyLyricReview" type="button" class="primary">Apply proposed lyrics</button>
+  </div>
+</dialog>
+<dialog id="checkDialog" aria-labelledby="checkTitle" class="checkDialog">
+  <h2 id="checkTitle">Second check of the translation</h2>
+  <p id="checkSummary"></p>
+  <div class="dialogBody">
+  <div id="checkRows"></div>
+  </div>
+  <p class="dialogStatus" role="status"></p>
+  <div class="row checkActions dialogFoot"><button id="checkAll" type="button" class="quiet">Take all</button><button id="checkNone" type="button" class="quiet">Take none</button><span class="grow"></span><button id="checkLater" type="button">Decide later</button><button id="checkDone" type="button" class="primary">Done</button></div>
+</dialog>
+<dialog id="exportGuardDialog" class="apple-modal exportGuard" aria-labelledby="exportGuardTitle">
+  
+  <h2 id="exportGuardTitle">Lines need review</h2>
+  <p id="exportGuardSummary" class="exportGuardSummary"></p>
+  <div class="dialogBody">
+  <ul id="exportGuardRows" class="exportGuardRows"></ul>
+  </div>
+  <div class="row end dialogFoot">
+    <button id="exportGuardCancel" type="button">Cancel</button>
+    <button id="exportGuardReview" type="button">Review</button>
+    <button id="exportGuardSkip" type="button">Export without them</button>
+    <button id="exportGuardKeep" type="button" class="primary">Keep all</button>
+  </div>
+</dialog>
+</body>
+</html>

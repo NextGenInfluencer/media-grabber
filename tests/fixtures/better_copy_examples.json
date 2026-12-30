@@ -1,0 +1,9 @@
+[
+ {"why": "the copy holds what the clip shows", "clip": {"source_start": 2, "duration": 3, "speed": 1}, "asset": {"kind": "video", "length": 20}, "better": {"begin": 1, "length": 5}, "shown": true},
+ {"why": "a slowed clip needs less of its file", "clip": {"source_start": 2, "duration": 8, "speed": 0.5}, "asset": {"kind": "video", "length": 20}, "better": {"begin": 1, "length": 5}, "shown": true},
+ {"why": "the clip was made longer at its end", "clip": {"source_start": 2, "duration": 6, "speed": 1}, "asset": {"kind": "video", "length": 20}, "better": {"begin": 1, "length": 5}, "shown": false},
+ {"why": "the clip was made longer at its start", "clip": {"source_start": 0.5, "duration": 3, "speed": 1}, "asset": {"kind": "video", "length": 20}, "better": {"begin": 1, "length": 5}, "shown": false},
+ {"why": "the clip stands still after the end of its file", "clip": {"source_start": 2, "duration": 9, "speed": 1}, "asset": {"kind": "video", "length": 6}, "better": {"begin": 1, "length": 5}, "shown": true},
+ {"why": "a clip that starts again needs the whole file", "clip": {"source_start": 2, "duration": 9, "speed": 1}, "asset": {"kind": "video", "length": 6}, "better": {"begin": 1, "length": 5}, "again": true, "shown": false},
+ {"why": "and it is there", "clip": {"source_start": 2, "duration": 9, "speed": 1}, "asset": {"kind": "video", "length": 6}, "better": {"begin": 0, "length": 6}, "again": true, "shown": true}
+]
