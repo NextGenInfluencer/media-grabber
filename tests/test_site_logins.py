@@ -271,19 +271,33 @@ class WindowTests(LoginCase):
             window._permission(None, 'details')
         self.assertEqual(put.call_args.args[1:3], (7, login_window.DENY))
 
+    def test_a_lost_answer_is_asked_for_again(self):
+        import login_window
+        import own_window as own
+        window = self.window()
+        window._view = 'view'
+        with patch.object(own, 'get_text', return_value=HOME), patch.object(own, 'call', side_effect=[OSError('page is loading'), None]) as call:
+            with self.assertRaises(OSError):
+                window._look()
+            window._look()
+            self.assertEqual(call.call_count, 1)   # not yet
+            window._asked -= login_window.ANSWER_LIMIT
+            window._look()
+            self.assertEqual(call.call_count, 2)
+
     def test_cookies_end_it_only_when_signed_in(self):
         import ctypes
         import own_window as own
         answer = ctypes.create_unicode_buffer('{"cookies": [{"name": "a"}]}')
         for signed_in in (False, True):
             window = self.window(lambda address, cookies: signed_in)
-            window._view, window._asking = 'view', True
+            window._view, window._asked = 'view', time.monotonic()
             with patch.object(own, 'get_text', return_value=HOME), patch.object(window, '_later') as later:
                 window._cookies(-1, None)
                 later.assert_not_called()
                 window._cookies(0, ctypes.addressof(answer))
             self.assertEqual(later.called, signed_in)
-            self.assertFalse(window._asking)
+            self.assertFalse(window._asked)
 
 
 if __name__ == '__main__':

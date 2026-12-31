@@ -24,6 +24,7 @@
   const STACK_GAP = 6 * 3600; // Seconds without a new post after which a creator's next posts are another stack.
 
   // What the app has saved. Every browser on the page shows the same data.
+  let most = 0; // How many files the app shows when there are more, else 0.
   let files = [], removed = [], people = new Map(), projects = [], entries = [], posters = new Map(), carousels = new Map();
   let newest = null, ready = false;
 
@@ -45,9 +46,10 @@
     el('button', { type: 'button', class: `mg-btn ${extra}`, onclick }, iconName ? icon(iconName) : null, label);
   const toast = (title, message) => window.showToast?.(title, message);
 
-  async function api(url, method = 'GET', body = undefined) {
+  async function api(url, method = 'GET', body = undefined, look = null) {
     const response = await fetch(url, { method, cache: 'no-store',
       ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    look?.(response);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(translateMessage(data.error) || T('The app did not answer. Try again.'));
     return data;
@@ -227,18 +229,20 @@
   function fetchSaved() {
     const request = (async () => {
       // With many creators and a long history their list takes long, so the files don't wait for it.
+      let full = 0;
       const creators = api('/api/creators').then(list => {
         if (newest !== request) return false;
         people = new Map(list.map(creator => [creator.id, creator]));
         return true;
       }).catch(() => false);
-      const [gallery, captions, history] = await Promise.allSettled([api('/api/gallery?removed=1'), api('/api/captions'), api('/api/history')]);
+      const [gallery, captions, history] = await Promise.allSettled([api('/api/gallery?removed=1', 'GET', undefined, answer => { full = Number(answer.headers.get('X-Library-Full')); }), api('/api/captions'), api('/api/history')]);
       const inTime = await Promise.race([creators, new Promise(done => setTimeout(done, CREATORS_WAIT, null))]);
       if (newest !== request) return newest;
       if (gallery.status === 'rejected') throw gallery.reason;
       const everything = gallery.value.sort((a, b) => b.added - a.added); // Newest in the library first.
       files = everything.filter(item => !item.removed);
       removed = everything.filter(item => item.removed);
+      most = full;
       projects = captions.status === 'fulfilled' ? captions.value : [];
       entries = history.status === 'fulfilled' ? history.value : [];
       posters = new Map();
@@ -581,6 +585,7 @@
       }
       const folder = commonFolder(items.map(item => item.full_path));
       if (!items.length) return;
+      if (most) where.append(el('span', { class: 'is-bad' }, T('The Library shows {count} files and leaves out the rest. Move some to another folder to see the others.', { count: most.toLocaleString(APP_LOCALE) })));
       where.append(el('span', { title: folder }, state.view === 'removed' ? T('Not in the Library any more. The files are still in their folders.') : folder ? trail(folder, 3) : ''),
         button(T('Select'), () => startPicking(), 'is-small lib-select', 'fa-check'),
         button(T('Open folder'), () => showInFolder(folder), 'is-small', 'fa-folder-open'));

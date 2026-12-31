@@ -59,9 +59,12 @@ body.mg [hidden] { display: none !important; }  /* also for rows with a display 
 .cookie-row .is-good { color: var(--mg-good); }
 #cookieHelpNote { margin-top: 10px; }
 .login-panel, .login-help { display: grid; gap: 10px; }
-.login-panel { margin-top: 12px; padding: 12px 14px; border-radius: var(--mg-radius); background: var(--mg-panel); }
-.login-site { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: 13px; }
-.login-site span { flex: 1; color: var(--mg-muted); }
+.login-panel { margin-top: 14px; }
+.login-row, .login-sites, .login-site { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.login-row { gap: 10px 14px; }
+.login-sites { gap: 8px 10px; }
+.login-site { font-size: 13px; }
+.login-site span { color: var(--mg-muted); }
 .login-site .is-good { color: var(--mg-good); }
 
 .extras { margin-top: 20px; }

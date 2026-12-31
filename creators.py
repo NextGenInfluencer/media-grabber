@@ -487,18 +487,26 @@ def _folder_names(creator: dict) -> set[str]:
     return {name.casefold() for name in names}
 
 
-def creator_files(creator: dict, save_dir: str | os.PathLike, history: list[dict]) -> list[Path]:
-    """Files downloaded from a creator that are still on disk, newest first."""
-    names, site_folder = _folder_names(creator), SITES[creator['site']]
-    folders = set()
-    base = Path(save_dir) / site_folder
-    if base.is_dir():
-        folders.update(folder for folder in base.iterdir() if folder.is_dir() and folder.name.casefold() in names)
-    for entry in history:  # Downloads saved to another folder.
-        path = Path(str(entry.get('file_path') or ''))
-        for parent in path.parents:
-            if parent.name.casefold() in names and parent.parent.name == site_folder:
-                folders.add(parent)
+def _creator_folders(save_dir: str | os.PathLike, history: list[dict]) -> dict[tuple[str, str], set[Path]]:
+    """``{(site folder, name of a creator's folder): folders}``. Looked up once for all creators: a long history takes time."""
+    found: dict[tuple[str, str], set[Path]] = {}
+    for site_folder in SITES.values():
+        base = Path(save_dir) / site_folder
+        for folder in base.iterdir() if base.is_dir() else ():
+            if folder.is_dir():
+                found.setdefault((site_folder, folder.name.casefold()), set()).add(folder)
+    for place in {os.path.dirname(str(entry.get('file_path') or '')) for entry in history}:  # Downloads saved to another folder.
+        for folder in (Path(place), *Path(place).parents) if place else ():
+            if folder.parent.name in SITES.values():
+                found.setdefault((folder.parent.name, folder.name.casefold()), set()).add(folder)
+    return found
+
+
+def creator_files(creator: dict, save_dir: str | os.PathLike, history: list[dict], places: dict | None = None) -> list[Path]:
+    """Files downloaded from a creator that are still on disk, newest first. ``places``: ``_creator_folders``, when it is known."""
+    if places is None:
+        places = _creator_folders(save_dir, history)
+    folders = {folder for name in _folder_names(creator) for folder in places.get((SITES[creator['site']], name), ())}
     dated = []
     for file in {file for folder in folders for file in _media_files(folder)}:
         try:
@@ -520,6 +528,13 @@ def _handle_of(entry: dict, site: str) -> str:
     return title[1].lower() if title else ''
 
 
+def _home_among(place: str, folders: dict, known: dict[str, str | None]) -> str | None:
+    """The creator's folder that ``place`` is in. ``known`` keeps the answers, because many files share a folder."""
+    if place not in known:
+        known[place] = next((parent for parent in (place, *map(str, Path(place).parents)) if parent in folders), None)
+    return known[place]
+
+
 def people_of(homes: Iterable[tuple[str, str]], history: list[dict]) -> dict[str, dict]:
     """``{folder: {'name', 'id'}}`` for ``(site name, folder of a creator)``: what the Library calls the person.
 
@@ -530,20 +545,22 @@ def people_of(homes: Iterable[tuple[str, str]], history: list[dict]) -> dict[str
     folders = {os.path.normcase(home): (sites.get(place), home) for place, home in homes}
     seen: dict[str, list[str]] = {}
     newest: dict[str, float] = {}
+    homes_of: dict[str, str | None] = {}
     for entry in history:
         file = '' if entry.get('moved') else str(entry.get('file_path') or '')  # A moved file belongs where the person put it.
-        home = next((parent for parent in (os.path.normcase(str(parent)) for parent in Path(file).parents) if parent in folders), None) if file else None
+        home = _home_among(os.path.normcase(os.path.dirname(file)), folders, homes_of) if file else None
         if home:
             seen.setdefault(home, []).append(_handle_of(entry, folders[home][0] or ''))
             newest[home] = max(newest.get(home, 0), float(entry.get('timestamp') or 0))
     rows, groups = _load(), {}
+    names_of = {row['id']: _folder_names(row) for row in rows}
     for key, (site, home) in folders.items():
         handles = seen.get(key, [])
         # A profile's folder also has posts made with others, so the handle has to be that of most files.
         handle = next((name for name in set(handles) if name and handles.count(name) * 2 > len(handles)), '')
         name = os.path.basename(home)
         row = next((row for row in rows if row['site'] == site and handle and row['handle'] == handle), None) or next(
-            (row for row in rows if row['site'] == site and not handle and name.casefold() in _folder_names(row)), None)
+            (row for row in rows if row['site'] == site and not handle and name.casefold() in names_of[row['id']]), None)
         account = f"{site} {row['handle'] if row else handle}" if row or handle else key
         groups.setdefault(account, []).append((newest.get(key, 0), name, key, row))
     people = {}
@@ -594,8 +611,9 @@ def cards(save_dir: str | os.PathLike, history: list[dict], in_list: Iterable[st
         if site in known:
             known[site] |= post_ids(site, url)
     off_the_list = library_files.removed(str(save_dir))
+    places = _creator_folders(save_dir, history)
     for creator in _load():
-        files = [file for file in creator_files(creator, save_dir, history) if not off_the_list(str(file))]
+        files = [file for file in creator_files(creator, save_dir, history, places) if not off_the_list(str(file))]
         picture = picture_path(creator['id'])
         new = _still_new(creator, known)
         for internal in ('waiting', 'found', 'tried', 'seen'):

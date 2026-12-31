@@ -34,7 +34,7 @@
     </script>
     <link href="/static/vendor/css/fontawesome-6.7.2.min.css" rel="stylesheet">
     <link rel="stylesheet" href="/static/app_shell.css?v=7.5">
-    <link rel="stylesheet" href="/static/app.css?v=6.9">
+    <link rel="stylesheet" href="/static/app.css?v=7.0">
     <link rel="stylesheet" href="/static/library.css?v=8">
     <link rel="stylesheet" href="/static/creators.css?v=6">
     <link rel="stylesheet" href="/static/ai_setup.css?v=8">
@@ -144,7 +144,7 @@
                         </div>
                         <p id="cookieHelpNote" class="mg-hint hidden"></p>
                         <div id="loginPanel" class="login-panel hidden">
-                            <div id="loginSites" role="status"></div>
+                            <div class="login-row"><div id="loginSites" class="login-sites" role="status"></div><span id="loginShort" class="mg-hint">For private posts and stories. The app never sees your password.</span></div>
                             <p id="loginMissing" class="mg-hint hidden">This needs Microsoft Edge WebView2, a free part of Windows that this PC doesn't have. <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/" target="_blank" rel="noopener">Get it from Microsoft</a></p>
                             <div id="loginHelp" class="login-help">
                                 <p class="mg-hint">You sign in on the site's own page. The app never sees your password, and the login stays on this PC. Instagram may limit an account that downloads a lot, so a second account is safer.</p>
@@ -721,7 +721,7 @@
     </div>
 
     <script src="{{ url_for('static', filename='media_stream.js') }}"></script>
-    <script src="/static/library.js?v=11"></script>
+    <script src="/static/library.js?v=12"></script>
     <script src="/static/creators.js?v=9"></script>
     <script src="/static/download_list.js?v=2"></script>
     <!-- Scripts -->

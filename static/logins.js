@@ -50,18 +50,31 @@
   function show(state) {
     connected = Object.fromEntries(Object.entries(state.sites).map(([site, row]) => [site, row.connected]));
     if (state.waiting) looking ??= setInterval(look, LOOK_EVERY);   // also after the page was loaded again
-    $('loginMissing').classList.toggle('hidden', state.available);
-    $('loginHelp').classList.toggle('hidden', Object.values(state.sites).some(({ connected }) => connected));   // read once is enough
-    $('loginSites').replaceChildren(...Object.entries(state.sites).map(([site, { name, connected }]) => {
-      const row = el('div', 'login-site'), waiting = state.waiting === site;
-      const icon = el('i', `fa-brands fa-${site}`);
-      icon.setAttribute('aria-hidden', 'true');
-      const text = waiting ? T('Sign in, in the window that opened. It closes by itself.') : connected ? T('Connected') : T('Not connected');
-      const button = Object.assign(el('button', 'mg-btn is-small', connected ? T('Disconnect') : T('Connect {site}', { site: name })),
-        { type: 'button', disabled: !connected && !state.available, onclick: () => (connected ? disconnect(site) : connect(site)) });
-      row.append(icon, el('strong', '', name), el('span', connected ? 'is-good' : '', text), button);
-      return row;
-    }));
+    const chosen = $('browser').value === 'connected', any = Object.values(connected).some(Boolean);
+    $('loginMissing').classList.toggle('hidden', state.available || !chosen);
+    $('loginShort').classList.toggle('hidden', any || chosen || Boolean(state.waiting));
+    $('loginHelp').classList.toggle('hidden', any || !(chosen || state.waiting));   // read once is enough
+    $('loginSites').replaceChildren(...Object.entries(state.sites).map(([site, row]) => siteRow(site, row, state, chosen)));
+  }
+
+  /** One button while a site is not connected; its name, state and a way out once it is. */
+  function siteRow(site, { name, connected }, state, chosen) {
+    const row = el('div', 'login-site');
+    const icon = el('i', `fa-brands fa-${site}`);
+    icon.setAttribute('aria-hidden', 'true');
+    const button = (text, onclick, extra = '') => Object.assign(el('button', `mg-btn is-small ${extra}`, text), { type: 'button', onclick });
+    if (state.waiting === site) row.append(icon, el('strong', '', name), el('span', '', T('Sign in, in the window that opened. It closes by itself.')));
+    else if (connected) {
+      row.append(icon, el('strong', '', name), el('span', chosen ? 'is-good' : '', chosen ? T('Connected') : T('Connected, not in use')));
+      if (!chosen) row.append(button(T('Use'), () => choose('connected')));
+      row.append(button(T('Disconnect'), () => disconnect(site), 'is-quiet'));
+    } else {
+      const start = button(T('Connect {site}', { site: name }), () => connect(site));
+      start.disabled = !state.available;
+      start.prepend(icon, ' ');
+      row.append(start);
+    }
+    return row;
   }
 
   async function connect(site) {
@@ -98,9 +111,9 @@
 
   /** Called whenever another login was chosen. */
   function showLogins() {
-    const chosen = $('browser').value === 'connected';
-    $('loginPanel').classList.toggle('hidden', !chosen);
-    ask().catch(error => { $('loginSites').textContent = error.message; });
+    const offered = [...$('browser').options].some(option => option.value === 'connected');
+    $('loginPanel').classList.toggle('hidden', !offered);
+    if (offered) ask().catch(error => { $('loginSites').textContent = error.message; });
   }
 
   Object.assign(root, { connectLogin: connect, loginActionsHtml, showLogins });

@@ -9,9 +9,11 @@
 - **Move files to a creator or to any folder.** Their likes, history, link, first frame and subtitles go with them, and the slides of a carousel stay together. The app tells you before you move something to a folder that the Library doesn't show.
 - **A Creators tab** with one card for each person, with everything you downloaded from them, whatever day it was. Search by name, username or note, and sort by newest, name or number of posts. The pictures and notes of your saved creators show there too.
 - Someone who changed their display name is one card, not two. Their folders stay as they are.
+- **Deleting a video takes its link and first frame along,** also to the Recycle Bin, unless another file of the same name still needs them.
+- The Library opens faster with many files and saved creators. It shows up to 100,000 files instead of 20,000, no longer counts the first frames of videos, and says so if there are more.
 
 ### Logins for private posts
-- **Connect Instagram and Connect TikTok.** Choose **Instagram or TikTok account** under **Login for private posts**. A small window opens the site's own login page, you sign in once, and the app uses that login for your downloads. It works on any PC with Windows 10 or 11, without another browser. The app never sees your password.
+- **Connect Instagram and Connect TikTok.** The buttons are on the Download screen, under **Login for private posts**. A small window opens the site's own login page, you sign in once, and the app uses that login for your downloads. It works on any PC with Windows 10 or 11, without another browser. The app never sees your password.
 - A message that says a login is needed now has the button right there.
 - **Disconnect** removes the login from your PC. The login stays outside `Documents`, and updates never touch it.
 - Firefox and `cookies.txt` still work as before, for anyone who doesn't want to sign in there.

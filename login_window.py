@@ -17,6 +17,7 @@ import own_window as own
 import win_desktop as win
 
 LOOK_EVERY = 1  # seconds
+ANSWER_LIMIT = 5  # seconds; an answer that takes longer got lost, for example while another page loaded
 COOKIES_ANSWER = '5c4889f0-5ef6-4c5a-952c-d8f1b92d0574'
 DENY = 2
 GRACE = 3000  # milliseconds that WebView2 gets to end by itself
@@ -43,7 +44,7 @@ class LoginWindow(own.OwnWindow):
         self.window_class = f'MediaGrabberLogin{uuid.uuid4().hex}'  # a window class belongs to one Python object
         self._start = start[len(self.home):] or '/'
         self._signed_in, self._on_done = signed_in, on_done
-        self._result, self._ended, self._asking = None, False, False
+        self._result, self._ended, self._asked = None, False, 0.0
         self._browser = None  # the WebView2 process of this window; no other window shares it
         self._answer = own.Handler(COOKIES_ANSWER, self._cookies, answer=True)
 
@@ -140,17 +141,17 @@ class LoginWindow(own.OwnWindow):
             self._end(OSError('WebView2 ended'))
 
     def _look(self):
-        if self._ended or not self._view or self._asking:
+        if self._ended or not self._view or self._asked and time.monotonic() - self._asked < ANSWER_LIMIT:
             return
         # There is no address bar, so the title says whose page this is.
         host = urllib.parse.urlsplit(own.get_text(self._view, 4)).hostname or ''
         SetWindowText(self.hwnd, f'{self.title} - {host}' if host else self.title)
-        self._asking = True
+        self._asked = time.monotonic()
         own.call(self._view, 36, 'Network.getCookies', json.dumps({'urls': [self.home + '/']}), self._answer.pointer,
                  types=(ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p))
 
     def _cookies(self, code, result):
-        self._asking = False
+        self._asked = 0.0
         if code < 0 or not result or self._ended:
             return
         cookies = json.loads(ctypes.wstring_at(result)).get('cookies', [])

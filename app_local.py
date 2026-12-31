@@ -320,10 +320,45 @@ def _lookup_history_index(file_path, index):
     return None
 
 
-def resolve_source_url(file_path, history_index=None):
+_shortcuts = {}  # link file -> (when it was written, its address)
+
+
+def _folder_times():
+    """``when(path)``: when a file was written, or None when it isn't there. Reads each folder once, for many questions."""
+    folders = {}
+
+    def when(path):
+        folder, name = os.path.split(path)
+        if folder not in folders:
+            try:
+                with os.scandir(folder) as entries:
+                    folders[folder] = {entry.name.lower(): entry.stat().st_mtime_ns for entry in entries}
+            except OSError:
+                folders[folder] = {}
+        return folders[folder].get(name.lower())
+    return when
+
+
+def _shortcut_address(path, when):
+    """The address in a link file, or None. An unchanged file is read only once."""
+    written = when(path)
+    if written is None:
+        return None
+    if _shortcuts.get(path, (None,))[0] != written:
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                address = next((line[4:].strip() for line in f if line.startswith("URL=")), None)
+        except OSError:
+            return None
+        _shortcuts[path] = (written, address)
+    return _shortcuts[path][1]
+
+
+def resolve_source_url(file_path, history_index=None, when=None):
     """Attempt to find or infer the source post URL and influencer info for a media file.
 
     ``history_index`` comes from ``build_history_index``; a raw history list is also accepted.
+    ``when`` comes from ``_folder_times`` and is shared by questions about many files.
     """
     if not file_path:
         return None, None
@@ -334,16 +369,11 @@ def resolve_source_url(file_path, history_index=None):
         if base.endswith(suffix):
             url_candidates.extend(saved_work.helper_candidates(base[:-len(suffix)] + ".mp4", ".url"))
 
+    when = when or _folder_times()
     for candidate in url_candidates:
-        if os.path.exists(candidate):
-            try:
-                with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
-                    for line in f:
-                        if line.startswith("URL="):
-                            url = line[4:].strip()
-                            return url, None
-            except Exception:
-                pass
+        address = _shortcut_address(candidate, when)
+        if address is not None:
+            return address, None
 
     file_name = os.path.basename(file_path)
     if isinstance(history_index, list):
@@ -397,7 +427,7 @@ from routes_ai import register_ai_routes
 register_ai_routes(app)
 MEDIA_ROOTS_FILE = os.path.join(DEFAULT_SAVE_DIR, 'media_roots.json')
 GALLERY_MAX_DEPTH = 4
-GALLERY_MAX_FILES = 20000
+GALLERY_MAX_FILES = 100000  # without the first frames of videos
 
 
 def _is_filesystem_root(path):
@@ -2322,7 +2352,7 @@ def iter_gallery_files(folder_path, budget, max_depth=GALLERY_MAX_DEPTH):
             if budget[0] <= 0:
                 return
             if os.path.splitext(file)[1].lower() in GALLERY_EXTENSIONS:
-                budget[0] -= 1
+                budget[0] -= not saved_work.is_first_frame(file)
                 yield root, file
 
 
@@ -2346,10 +2376,13 @@ def list_gallery():
     """Every saved file. Those a person took off the list are only in it with ``?removed=1``, marked ``removed``."""
     global _gallery_cache
 
-    def answer(items):
-        return jsonify(items if request.args.get('removed') else [item for item in items if not item['removed']])
+    def answer(items, full):
+        response = jsonify(items if request.args.get('removed') else [item for item in items if not item['removed']])
+        if full:
+            response.headers['X-Library-Full'] = str(GALLERY_MAX_FILES)
+        return response
     if time.time() - _gallery_cache["time"] < GALLERY_CACHE_TTL:
-        return answer(_gallery_cache["data"])
+        return answer(_gallery_cache["data"], _gallery_cache.get("full"))
 
     base_dir = DEFAULT_SAVE_DIR
     known_order = ['YouTube', playlist_music.MUSIC, 'Instagram', 'TikTok', 'Twitter', saved_work.EXPORTS, 'Conversions', 'AI Cleaned', 'Other']
@@ -2374,6 +2407,7 @@ def list_gallery():
     fav_set = load_favorites()
     is_removed = library_files.removed(DEFAULT_SAVE_DIR)
     budget = [GALLERY_MAX_FILES]
+    when = _folder_times()
     quote = urllib.parse.quote
 
     locations = [(folder, os.path.join(base_dir, folder)) for folder in folders]
@@ -2405,7 +2439,7 @@ def list_gallery():
                 if file in placed_too:
                     continue  # shown once, as the file in Exports, and not again when that one is deleted
                 title = name or title
-            source_url, uploader = resolve_source_url(file_path, history_index)
+            source_url, uploader = resolve_source_url(file_path, history_index, when)
             home = saved_work.creator_home(folder, item_path) if category in ('download', 'frame') else None
             home = os.path.join(folder_path, *home.split('/')) if home else None
             norm_fp = os.path.normpath(file_path).lower()
@@ -2445,8 +2479,8 @@ def list_gallery():
     media = saved_work.without_copies(media)
     media.sort(key=lambda x: x['timestamp'], reverse=True)
     _gallery_cache["time"] = time.time()
-    _gallery_cache["data"] = media
-    return answer(media)
+    _gallery_cache["data"], _gallery_cache["full"] = media, budget[0] <= 0
+    return answer(media, budget[0] <= 0)
 
 @app.route('/api/media/<path:filename>')
 def serve_media(filename):
@@ -2700,12 +2734,13 @@ def delete_gallery_items():
     except Exception as e:
         print(f"Could not record the deleted posts: {e}")
     try:
-        stayed = library_files.recycle(paths)
+        liked = load_favorites()
+        stayed = library_files.recycle(paths, keep=lambda path: os.path.normpath(path).lower() in liked)
     except Exception as e:
         return jsonify({'error': f'Could not move file to the recycle bin. File preserved: {e}'}), 500
 
     gone = [path for path in paths if path not in stayed]
-    library_files.put_back(DEFAULT_SAVE_DIR, [file for path in gone for file in with_first_frame(path)])
+    library_files.put_back(DEFAULT_SAVE_DIR, [file for path in gone for file in (path, *saved_work.helper_candidates(path, library_files.FIRST_FRAME))])
     fav_set = load_favorites()
     left = fav_set - {os.path.normpath(path).lower() for path in gone}
     if left != fav_set:
@@ -2792,7 +2827,7 @@ def move_gallery_items():
     except Exception as e:
         print(f"Could not record the moved posts: {e}")
     to_creator = home_of(os.path.join(folder, 'x.jpg')) == folder
-    moved, stayed = library_files.move([(path, moving_to(path, folder, to_creator)) for path in paths])
+    moved, stayed = library_files.move([(path, moving_to(path, folder, to_creator)) for path in paths], DEFAULT_SAVE_DIR)
     if moved:
         library_files.remember_moves(DEFAULT_SAVE_DIR, moved)
         library_files.forget_places(DEFAULT_SAVE_DIR, moved.values())
@@ -3537,6 +3572,7 @@ if __name__ == '__main__':
                         ('Open downloads folder', lambda: os.startfile(DEFAULT_SAVE_DIR))], tray_tip)
     shutil.rmtree(_uploads_dir(), ignore_errors=True)  # chosen before the app closed, and never exported
     site_logins.clear_leftovers()
+    library_files.clear_half_copies(DEFAULT_SAVE_DIR)
     downloads.start()  # links that were not finished when the app closed
     watch.start()
     exit_control.own = own_window()

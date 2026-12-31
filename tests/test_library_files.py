@@ -121,6 +121,27 @@ class DeleteTests(LibraryFilesTestCase):
                 problem = library_files._bin_problem(os.path.join(folder, name), {})
             self.assertEqual(problem, library_files.TOO_LONG if stays else None, len(folder) + 1 + len(name))
 
+    def test_link_and_first_frame_go_with_their_video(self):
+        video, twin, liked = (self.picture('YouTube', 'anna', name) for name in ('clip.mp4', 'Song.mp4', 'liked.mp4'))
+        song = self.picture('YouTube', 'anna', 'Song.mp3')
+        for name in ('clip.url', 'clip_first_frame.png', 'clip_caption.txt', 'clip two.url', 'Song.url', 'Song_first_frame.png', 'liked_first_frame.png'):
+            self.picture('YouTube', 'anna', 'Details', name)
+        details = Path(video).parent / 'Details'
+        self.post('/api/gallery/like', path=str(details / 'liked_first_frame.png'), liked=True)
+        answer = self.post('/api/gallery/delete', paths=[video, twin, liked]).json
+        self.assertEqual(answer, {'gone': [video, twin, liked], 'stayed': []})
+        # What another file still needs, what someone likes and texts stay.
+        self.assertEqual(sorted(os.listdir(details)), ['Song.url', 'Song_first_frame.png', 'clip two.url', 'clip_caption.txt', 'liked_first_frame.png'])
+        self.assertEqual(sorted(os.listdir(self.bin)), ['Song.mp4', 'clip.mp4', 'clip.url', 'clip_first_frame.png', 'liked.mp4'])
+        self.post('/api/gallery/delete', paths=[song])
+        self.assertFalse((details / 'Song.url').exists())
+
+    def test_a_deleted_carousel_leaves_no_empty_folder(self):
+        slides = [self.picture('Instagram', 'anna', 'Carousels', 'post', f'0{n}.jpg') for n in (1, 2)]
+        self.picture('Instagram', 'anna', 'Carousels', 'post', 'Details', '01.url')
+        self.post('/api/gallery/delete', paths=slides)
+        self.assertFalse(Path(slides[0]).parent.exists())
+
     def test_only_files_of_the_library(self):
         mine = self.picture('Instagram', 'anna', '1.jpg')
         other = self.outside / 'private.jpg'
@@ -303,6 +324,69 @@ class MoveTests(LibraryFilesTestCase):
         self.assertEqual((list(moved), stayed), ([str(song)], {}))
         self.assertTrue(video.exists() and link.exists() and frame.exists())
         self.assertEqual([file.name for file in (self.outside / 'Details').iterdir()], ['Song.url'])
+
+    def test_same_names_that_move_together_leave_nothing(self):
+        for order in (('Song.mp3', 'Song.mp4'), ('Song.mp4', 'Song.mp3')):
+            with self.subTest(order=order):
+                files = [self.picture('YouTube', name) for name in order]
+                for name in ('Song.url', 'Song_first_frame.png'):
+                    self.picture('YouTube', 'Details', name)
+                target = self.outside / order[0]
+                target.mkdir()
+                moved, stayed = library_files.move([(file, str(target)) for file in files])
+                self.assertEqual(stayed, {})
+                self.assertEqual(sorted(os.listdir(target)), ['Details', 'Song.mp3', 'Song.mp4'])
+                self.assertEqual(sorted(os.listdir(target / 'Details')), ['Song.url', 'Song_first_frame.png'])
+                self.assertEqual(os.listdir(self.root / 'YouTube' / 'Details'), [])
+
+    def test_a_file_does_not_take_over_the_link_of_another(self):
+        clip = self.picture('TikTok', 'anna', 'pic.mp4')
+        self.picture('TikTok', 'anna', 'Details', 'pic.url', content=b'mine')
+        plain = self.picture('TikTok', 'anna', 'plain', 'pic.mov')
+        there = Path(self.picture('TikTok', 'ben', 'pic.jpg')).parent
+        self.picture('TikTok', 'ben', 'Details', 'pic.url', content=b'theirs')
+        moved, _ = library_files.move([(clip, str(there)), (plain, str(there))])
+        self.assertEqual(moved[clip], str(there / 'pic (2).mp4'))
+        self.assertEqual((there / 'Details' / 'pic (2).url').read_bytes(), b'mine')
+        self.assertEqual((there / 'Details' / 'pic.url').read_bytes(), b'theirs')
+        self.assertEqual(moved[plain], str(there / 'pic (3).mov'))
+
+    def test_a_move_reads_each_folder_once(self):
+        files = [self.picture('Instagram', 'anna', 'Photos', f'{n}.jpg') for n in range(20)]
+        real, read = os.listdir, []
+        with patch.object(library_files.os, 'listdir', side_effect=lambda folder: (read.append(folder), real(folder))[1]):
+            library_files.move([(file, str(self.outside)) for file in files])
+        self.assertLessEqual(len(read), 4)
+
+    def test_half_a_copy_goes_when_the_app_starts_again(self):
+        source, copy = Path(self.picture('My picks', 'a.jpg')), self.outside / 'a.jpg.moving'
+
+        def killed(old, new):
+            Path(new).write_bytes(b'half')
+            raise KeyboardInterrupt
+
+        with patch('os.rename', side_effect=OSError(errno.EXDEV, 'another drive')), patch('shutil.copy2', killed), \
+                patch.object(library_files, '_delete'), self.assertRaises(KeyboardInterrupt):
+            library_files._carry(str(source), str(self.outside / 'a.jpg'), str(self.root))
+        self.assertTrue(copy.exists())
+        library_files.clear_half_copies(str(self.root))
+        self.assertFalse(copy.exists() or (self.root / library_files.COPIES_FILE).exists())
+        self.assertTrue(source.exists())
+        copy.write_bytes(b'x')   # not one of the app's own
+        library_files.clear_half_copies(str(self.root))
+        self.assertTrue(copy.exists())
+
+    def test_first_frames_do_not_fill_the_library(self):
+        for n in range(3):
+            self.picture('YouTube', f'{n}.mp4')
+            self.picture('YouTube', 'Details', f'{n}_first_frame.png')
+        with patch.object(app_local, 'GALLERY_MAX_FILES', 4):
+            answer = self.client.get('/api/gallery')
+        self.assertEqual((len(answer.json), answer.headers.get('X-Library-Full')), (6, None))
+        app_local.invalidate_gallery_cache()
+        with patch.object(app_local, 'GALLERY_MAX_FILES', 2):
+            for _ in range(2):   # the second answer is the kept one
+                self.assertEqual(self.client.get('/api/gallery').headers.get('X-Library-Full'), '2')
 
     def test_folders_that_are_not_for_files(self):
         path = self.picture('TikTok', 'anna', 'clip.mp4')

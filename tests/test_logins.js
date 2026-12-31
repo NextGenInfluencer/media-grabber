@@ -15,11 +15,33 @@ assert.deepEqual(buttons('https://www.tiktok.com/@a'), ['Connect TikTok', 'Use m
 assert.deepEqual(buttons('https://youtu.be/y'), ['Use my Firefox login', 'Import cookies.txt']);
 options = ['none', 'safari', 'cookies.txt'];
 assert.deepEqual(buttons('https://www.tiktok.com/@a'), ['Import cookies.txt'], 'a computer without the login window');
-// A refused login that is connected: say so, and offer to connect again.
+// What the row on the Download screen shows, and what a refused login says.
 options = ['none', 'connected', 'firefox', 'cookies.txt'];
-const node = { classList: { toggle() {} }, replaceChildren() {}, append() {}, setAttribute() {} };
-globalThis.document = { getElementById: () => ({ ...node, value: 'connected', options: options.map(value => ({ value })) }), createElement: () => ({ ...node }) };
-show({ available: true, waiting: null, last: null, sites: { instagram: { name: 'Instagram', connected: true }, tiktok: { name: 'TikTok', connected: false } } });
+const make = () => ({ kids: [], textContent: '', hidden: false, setAttribute() {}, append(...kids) { this.kids.push(...kids); }, prepend(...kids) { this.kids.unshift(...kids); },
+  replaceChildren(...kids) { this.kids = kids; }, classList: { toggle(name, on) { this.on = on; } } });
+const parts = {};
+let choice = 'firefox';
+globalThis.document = { createElement: make, getElementById: id => (id === 'browser' ? { value: choice, options: options.map(value => ({ value })) } : parts[id] ??= make()) };
+const words = node => (typeof node === 'string' ? node : [node.textContent, ...node.kids.map(words)].join(' ')).replace(/\s+/g, ' ').trim();
+const state = (instagram, more = {}) => ({ available: true, waiting: null, last: null, ...more, sites: { instagram: { name: 'Instagram', connected: instagram }, tiktok: { name: 'TikTok', connected: false } } });
+const rows = () => parts.loginSites.kids.map(words);
+
+show(state(false));
+assert.deepEqual(rows(), ['Connect Instagram', 'Connect TikTok'], 'there without opening the list');
+assert.deepEqual([parts.loginShort.classList.on, parts.loginHelp.classList.on], [false, true]);
+show(state(true));
+assert.deepEqual(rows(), ['Instagram Connected, not in use Use Disconnect', 'Connect TikTok'], 'Firefox stays chosen');
+assert.doesNotMatch(loginActionsHtml('https://www.instagram.com/p/abc/'), /didn't accept/);
+choice = 'connected';
+show(state(true));
+assert.deepEqual(rows(), ['Instagram Connected Disconnect', 'Connect TikTok']);
 assert.match(loginActionsHtml('https://www.instagram.com/p/abc/'), /didn't accept the connected login/);
 assert.doesNotMatch(loginActionsHtml('https://www.tiktok.com/@a'), /didn't accept/);
+show(state(false));
+assert.equal(parts.loginHelp.classList.on, false, 'the long text only when it is chosen');
+show(state(false, { available: false }));
+assert.equal(parts.loginMissing.classList.on, false);
+globalThis.setInterval = () => 1;
+show(state(false, { waiting: 'instagram' }));
+assert.match(rows()[0], /^Instagram Sign in/);
 console.log('Login button checks passed.');
