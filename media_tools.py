@@ -245,7 +245,7 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     info = export_size.inspect(path)
     if not {'width', 'audio_kbps'} & info.keys():
         raise RuntimeError(media_export.BROKEN)
-    choices = choices.for_kind(info)
+    path, choices = export_size.one_picture(path, info, work_dir), choices.for_kind(info)
     if choices.format == COPY:
         return _copied(path, info, choices, folder, stem, work_dir, say)
     if choices.larger and choices.format in upscale_video.FORMATS:

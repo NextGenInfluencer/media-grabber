@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import uuid
 
 import imageio_ffmpeg
 from PIL import Image
@@ -59,6 +60,8 @@ def inspect(path, size=None, whole=True):
     if found := re.search(r'Duration: (\d+):(\d+):([\d.]+)', text):
         info['seconds'] = int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3])
     for line in text.splitlines():
+        if ': Tile Grid: ' in line and 'width' not in info:  # how phones store a HEIC photo
+            line, info['tiles'] = line.replace(': Tile Grid: ', ': Video: '), True
         if ' Video: ' in line and 'width' not in info and 'attached pic' not in line:
             if dims := re.search(r'[ ,](\d{2,5})x(\d{2,5})', line):
                 info['codec'] = line.split(' Video: ')[1].split()[0].strip(',')
@@ -82,6 +85,15 @@ def inspect(path, size=None, whole=True):
     return info
 
 
+def one_picture(path, info, folder):
+    """A photo that is stored in tiles as one picture in ``folder``, because FFmpeg allows no filters where it puts tiles together. Any other file stays."""
+    if not info.get('tiles'):
+        return path
+    whole = Path(folder) / f'{uuid.uuid4().hex}.png'
+    _ffmpeg('-i', str(path), '-frames:v', '1', str(whole))
+    return str(whole) if whole.is_file() else path
+
+
 def _on_its_side(path):
     """Whether a photo is stored sideways, as phones do. FFmpeg turns it when it reads it, but does not say so beforehand."""
     try:
@@ -96,7 +108,7 @@ def sample(path, info, kind):
     if 'width' not in info:
         return None
     with tempfile.TemporaryDirectory(prefix='mg-size-') as folder:
-        out = Path(folder) / f'sample.{kind}'
+        out, path = Path(folder) / f'sample.{kind}', one_picture(path, info, folder)
         if kind in STILLS:
             _ffmpeg('-i', str(path), '-frames:v', '1', *STILLS[kind], str(out))
             return out.stat().st_size if out.is_file() else None

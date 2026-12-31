@@ -45,6 +45,7 @@ def join(files: list[tuple[str, str]], choices: Choices, folder, stem: str, work
             raise ChoiceError(f'"{name}" has no picture. Take it out, or choose a sound format.')
         if info['picture'] or not info.get('seconds'):
             info['still'], info['seconds'] = True, PICTURE_SECONDS
+    parts = [(name, export_size.one_picture(path, info, work_dir), info) for name, path, info in parts]
 
     encoder = media_export.Encoder(work_dir, say)
     silent = not sound_only and (choices.mute or not any('audio_kbps' in info for _, _, info in parts))

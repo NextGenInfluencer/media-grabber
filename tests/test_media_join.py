@@ -123,6 +123,19 @@ class JoinTests(Files):
                 self.assertAlmostEqual(info['seconds'], 5, delta=.1)
                 self.assertEqual([self.colour_at(saved, second) for second in (.1, 2.8, 3.2)], [1, 1, 2])
 
+    def test_a_photo_of_a_phone_is_one_picture(self):
+        """It lies in the file as tiles, and on its side: red is at the bottom left when it stands, and green at the top right."""
+        photo = Path(__file__).resolve().parent / 'fixtures' / 'tiles.heic'
+        info = export_size.inspect(photo)
+        self.assertEqual((info['width'], info['height'], info['picture']), (640, 1024, True))
+        self.assertGreater(export_size.sample(photo, info, 'jpg'), 1000)
+        for form, size in (({'format': 'jpg'}, (640, 1024)), ({'format': 'png', 'turn': '90'}, (1024, 640))):
+            with self.subTest(form), Image.open(media_tools.export_file(str(photo), media_tools.read_choices(form), str(self.folder), 'photo', str(self.work))) as made:
+                self.assertEqual(made.size, size)
+        saved, info, _ = self.join(photo, self.blue, format='mp4')
+        self.assertEqual((info['width'], info['height']), (640, 1024))
+        self.assertEqual([self.colour_at(saved, 1, spot) for spot in ((.05, .95), (.95, .05))], [0, 1], 'all of it, and not one tile')
+
     def test_the_sound_stays_with_its_file(self):
         saved, info, _ = self.join(self.blue, self.red, format='mp4')
         self.assertEqual((info['width'], info['height']), (200, 300))
