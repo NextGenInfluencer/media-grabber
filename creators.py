@@ -39,6 +39,7 @@ THUMBNAILS = 4
 LISTING_LIMITS = {'instagram': 120, 'tiktok': 300, 'youtube': 300}
 KNOWN_RUN = 5    # This many downloaded posts in a row: everything older was handled before.
 PINNED = 3       # Pinned posts come first, whatever their age.
+IDS_BY_TIME = ('instagram', 'tiktok')  # A later post has a larger number there.
 FIRST_LOOK = 48  # The first check looks at least this far, for posts an interrupted download left out.
 MAX_OFFERS = 3
 MAX_SEEN = 1000   # ids of a creator's posts that a check has seen
@@ -691,14 +692,16 @@ def posts_since(creator_id: str, known: set[str], browser=None) -> int:
     more = False
     for feed in _feeds(creator, browser):
         newer: dict[str, str] = {}
-        read = run = 0
+        read = run = newest = 0
 
         def enough(url: str) -> bool:
-            nonlocal read, run
+            nonlocal read, run, newest
             ids = post_ids(site, url)
             listed.extend(ids)
             read += 1
             if ids & settled:
+                if site in IDS_BY_TIME:
+                    newest = max(newest, *map(int, ids & settled))
                 run += first_time or read > PINNED  # later on, what is pinned was seen before
             elif ids and not run:
                 newer[min(ids)] = url
@@ -707,6 +710,8 @@ def posts_since(creator_id: str, known: set[str], browser=None) -> int:
             return run >= KNOWN_RUN or first_time and read >= FIRST_LOOK
         feed(limit, enough)
         if run or not first_time:  # Else nothing says where "new" begins: from now on this look does.
+            # An old post that is pinned comes before newer ones, also before those that are known.
+            newer = {post: url for post, url in newer.items() if not newest or int(post) > newest}
             fresh.update((post, url) for post, url in newer.items() if post not in fresh)
             more = more or bool(newer) and not run and read >= limit
     before = creator.get('found') or {}

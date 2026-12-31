@@ -417,6 +417,14 @@ class FoundTests(CreatorTestCase):
         self.assertEqual(self.check(by_itself=True), 0)
         self.assertEqual(len(self.new()), 7, 'they wait until someone decides')
 
+    def test_by_itself_an_old_pinned_post_is_not_new(self):
+        self.media('TikTok', 'anna', 'clip_7300000000000000020.mp4')
+        self.list_posts(5, 3, *range(22, 0, -1))
+        self.assertEqual(self.check(by_itself=True), 2)
+        self.assertEqual(self.new(), ['22', '21'], 'two old ones are pinned')
+        self.posts.insert(0, tiktok(7200000000000000000))
+        self.assertEqual(self.check(by_itself=True), 0, 'pinned later, and older than what was seen')
+
     def test_by_itself_nothing_is_new_when_the_newest_post_is_there(self):
         self.media('TikTok', 'anna', 'clip_7300000000000000040.mp4')
         self.media('TikTok', 'anna', 'clip_7300000000000000033.mp4')
