@@ -42,6 +42,8 @@ import saved_work
 
 LOOKING = 'Looking for faces...'
 FINDING = 'Cutting out the person…'
+# The colours of a composed picture are stored in one way, and its file says so.
+ONE_MARK = 'scale=out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709'
 
 
 def register_video_routes(bp, studio):
@@ -52,29 +54,10 @@ def register_video_routes(bp, studio):
     loudness_known: dict[tuple, float | None] = {}
 
     def composition_colours(studio, f):
-        """The colour matrix to name for a composed picture whose clips do not all say theirs, and those clips, as the export wants them."""
+        """How a composed picture stores its colours, which is how players read an HD video, and the clips whose file does not say that it does so too."""
         used = {segment['asset'] for segment in studio['settings'].get('sequence') or []} or {'background'}
         clips = {key: composition_model.local_asset(f, asset) for key, asset in studio['assets'].items() if key in used and asset.get('kind') == 'video'}
-        height = composition_model.frame_size(studio['settings'])[1]
-        return dict(matrix=layer_media.unmarked_matrix(list(clips.values()), height), labels=layer_media.unmarked(clips, height))
-
-    def one_colour_mark(studio, f, sound, look):
-        """The steps after which every part of an export stores and names its colours the way the whole one would."""
-        if look['matrix']:
-            return f"setparams=colorspace={look['matrix']},scale=out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709"
-        # Some clips are stored in another way, such as HDR from a phone. FFmpeg goes by the first clip then, so its first picture is asked.
-        first = f / f'.working_{uuid.uuid4().hex[:12]}.mp4'
-        try:
-            seen, drawing, _ = composition_render.check_args(studio, f, sound, (0, 2 / look['fps']), **look)
-            ffmpeg([*seen.args, '-filter_complex', drawing, '-map', '[out]', '-frames:v', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', first.name], f)
-            named = re.search(r'yuvj?420p\w*\([^)]*?\b(\w+)/(\w+)/([\w-]+)', layer_media.video_line(first)[1]) or re.search(r'yuvj?420p\w*\([^)]*?\b((bt\w+|smpte\w+|fcc))\b', layer_media.video_line(first)[1])
-        finally:
-            first.unlink(missing_ok=True)
-        if not named or named[1] == 'unknown':
-            return 'scale=out_range=tv,format=yuv420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown'
-        matrix, primaries, curve = named.groups() if len(named.groups()) == 3 else (named[1],) * 3
-        into = {'bt2020nc': 'bt2020', 'bt2020c': 'bt2020', 'bt470bg': 'bt470'}.get(matrix, matrix)
-        return f'scale=out_color_matrix={into}:out_range=tv,format=yuv420p,setparams=colorspace={matrix}:color_primaries={primaries}:color_trc={curve}'
+        return dict(matrix='bt709', labels=layer_media.stored_otherwise(clips))
 
     def own_size(assets, settings, f):
         """The frame for the 'original' shape: that of the first clip, or of the one picture behind everything."""
@@ -563,7 +546,7 @@ def register_video_routes(bp, studio):
         files = [output.with_name(f'{output.stem}_{number}.mp4') for number in range(len(windows))]
         try:
             ffmpeg(composition_render.sound_args(studio, f, heard.name, has_audio, look['layers'], look['layer_media'], (0, windows[-1][1])), f)
-            after += f',{one_colour_mark(studio, f, heard.name, look)},setpts=PTS-STARTPTS'
+            after += f',{ONE_MARK},setpts=PTS-STARTPTS'
             done, wanted, together = [0.0] * len(windows), process.cancellation_check(), composition_render.at_once(look['output_size'])
 
             def draw(number, force_cpu):
@@ -736,7 +719,7 @@ def register_video_routes(bp, studio):
                             # The whole sound is quick to work out; of the picture only these seconds are drawn, at their own time.
                             ffmpeg(composition_render.sound_args(studio,f,heard,has_audio,d['layers'],d['layer_media'],window), f)
                             seen, drawing, number = composition_render.check_args(studio, f, heard, window, **look)
-                            args = [*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{subtitles},setpts=PTS-STARTPTS,{scale_vf}[out]',
+                            args = [*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{subtitles},setpts=PTS-STARTPTS,{scale_vf},{ONE_MARK}[out]',
                                     '-map', '[out]', '-map', f'{number}:a:0', '-t', f'{clip:.3f}', '-r', str(fps)]
                         else:
                             windows = composition_render.parts(studio, f, size, fps, bool(person), composition_render.at_once(size))
@@ -744,7 +727,7 @@ def register_video_routes(bp, studio):
                             # Keep inputs, graph and maps; apply the chosen encoder below.
                             args = whole[:hwaccel.encoder_position(whole)]
                             gi = args.index('-filter_complex')+1
-                            args[gi] = args[gi].replace('[out]', '[composed]') + f';[composed]{subtitles},{scale_vf}[out]'
+                            args[gi] = args[gi].replace('[out]', '[composed]') + f';[composed]{subtitles},{scale_vf},{ONE_MARK}[out]'
 
                     def encoder(force_cpu=False):
                         try:

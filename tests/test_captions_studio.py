@@ -410,11 +410,11 @@ class RenderingTests(unittest.TestCase):
         ff = imageio_ffmpeg.get_ffmpeg_exe()
         for name, matrix, marks in (('named', 'bt709', 'colorspace=bt709:color_primaries=bt709:color_trc=bt709'), ('plain', 'bt709', 'colorspace=unknown:color_primaries=unknown:color_trc=unknown'),
                                     ('older', 'smpte170m', 'colorspace=smpte170m:color_primaries=smpte170m:color_trc=smpte170m')):
-            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=0x%02x%02x%02x:s=180x320:r=30:d=2,format=gbrp' % self.GREEN, '-vf', f'scale=out_color_matrix={matrix}:out_range=tv,format=yuv420p,setparams=range=tv:{marks}',
+            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=0x%02x%02x%02x:s=406x720:r=30:d=2,format=gbrp' % self.GREEN, '-vf', f'scale=out_color_matrix={matrix}:out_range=tv,format=yuv420p,setparams=range=tv:{marks}',
                             '-c:v', 'libx264', '-preset', 'ultrafast', str(self.root / f'{name}.mp4')], check=True)
         subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '6', str(self.root / 'song.wav')], check=True)
         Image.new('RGB', (64, 64), 'black').save(self.root / 'black.jpg')
-        for used in (('named', 'plain'), ('plain', 'plain'), ('plain', 'older')):
+        for used in (('named', 'plain'), ('plain', 'older'), ('older', 'named')):
             with self.subTest(used):
                 pid = self.j(self.client.post('/api/captions', data={'audio': (io.BytesIO((self.root / 'song.wav').read_bytes()), 'song.wav'), 'shape': 'portrait', 'color': '#102040'}))['id']
                 project = self.wait(pid)
@@ -434,11 +434,11 @@ class RenderingTests(unittest.TestCase):
                     self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
                     done = self.wait(pid)
                 self.assertEqual(len([name for name in made if re.search(r'captioned_[0-9a-f]+_\d+\.mp4$', name)]), 2, made)
-                self.assertLessEqual(len(made), 5, 'Each part once, the sound, one look at the colours and the join')
+                self.assertEqual(len(made), 4, 'Each part once, the sound and the join')
                 video = self.root / 'library' / 'Caption Projects' / pid / done['last_render']
                 line = captions_layer_media.video_line(video)[1]
-                stored = captions_layer_media.colour_mark(line, 1920)[1]
-                raw = subprocess.run([ff, '-v', 'error', '-i', str(video), '-vf', f"scale=16:16:in_color_matrix={'bt709' if stored == 'bt709' else 'bt601'}:in_range=tv,format=rgb24", '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+                self.assertIn('(tv, bt709, progressive)', line)
+                raw = subprocess.run([ff, '-v', 'error', '-i', str(video), '-vf', f"scale=16:16:in_color_matrix=bt709:in_range=tv,format=rgb24", '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
                 colours = np.frombuffer(raw, np.uint8).reshape(-1, 256, 3).mean(axis=1)
                 self.assertGreater(len(colours), 170)
                 self.assertLess(np.abs(colours - self.GREEN).max(), 10, (line, colours[::15].round().tolist()))

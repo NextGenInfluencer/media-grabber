@@ -429,6 +429,25 @@ class LongLineTests(unittest.TestCase):
         for wrong in ({**ask, 'font': 'No such font'}, {**ask, 'text': None}, {}):
             self.assertEqual(client.post('/api/captions/fonts/lines', json=wrong, headers=headers).status_code, 400)
 
+    def test_the_preview_is_told_where_the_export_breaks(self):
+        client = app_local.app.test_client()
+        client.get('/')
+        with client.session_transaction() as session:
+            headers = {'X-Media-Token': session['api_token']}
+        texts = ['I will always love you until the very end of time and beyond', 'NAME NOBODY US UNBELIEVABLE ABOUT THROUGH', 'Night\ntonight know extraordinary remember calling were summer', 'Two words']
+        ask = dict(texts=texts, font='Montserrat', size=5, greek_match=True, width=1080, height=1920)
+        for by_word in (False, True):
+            told = client.post('/api/captions/fonts/breaks', json={**ask, 'by_word': by_word}, headers=headers).get_json()['texts']
+            project = self.project(*texts, font='Montserrat', size=5, greek_match=True, karaoke=by_word)
+            for cue in project['cues']:
+                words = cue['text'].split()
+                step = (cue['end'] - cue['start']) / len(words)
+                cue['words'] = [dict(start=cue['start'] + number * step, end=cue['start'] + (number + 1) * step, text=word) for number, word in enumerate(words)] if by_word else []
+            shown = list(dict.fromkeys(re.sub(r'\{[^}]*\}', '', event) for event in re.findall(r'^Dialogue: 0,.*?,,0,0,0,,(.*)$', ass_text(project), re.M)))
+            self.assertEqual(shown, [text.replace('\n', r'\N') for text in told])
+        for wrong in ({**ask, 'font': 'No such font'}, {**ask, 'texts': 'one'}, {**ask, 'size': 0}):
+            self.assertEqual(client.post('/api/captions/fonts/breaks', json=wrong, headers=headers).status_code, 400)
+
     def test_behind_and_in_front_get_their_own_lines(self):
         project = self.project('Hello', self.CHINESE, behind=True)
         front, behind = (ass_text(project, part=part) for part in ('front', 'behind'))

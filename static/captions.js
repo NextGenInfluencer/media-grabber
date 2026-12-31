@@ -539,6 +539,8 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
     document.fonts?.addEventListener?.('loadingdone',()=>{brokenLines.clear();drawCaption();});
     function inLines(text,style,byWord) {
         if(!ruler||!text.includes(' ')) return text;
+        const exported=breaksOf(text,style,byWord);
+        if(exported!==undefined) return exported;  // until the answer is there, the same sums are done here, with a window's own measures
         const known=linesOf(text,style),font=`1000px ${fontStack(style)}`,widest=(project.width-2*Math.round(project.width*.06))*100000/project.height/style.size,key=[font,widest,byWord,known?.answers||0,text].join('|');
         if(!brokenLines.has(key)) {
             if(brokenLines.size>2000) brokenLines.clear();
@@ -560,6 +562,23 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             brokenLines.set(key,CaptionTiming.balanced(text,widest,reach,air));
         }
         return brokenLines.get(key);
+    }
+    /** Where the export breaks each caption with this look. Asked once for all captions, when the look has stopped changing. */
+    let breaks={key:'',texts:new Map()},breaksTimer=0;
+    function breaksOf(text,style,byWord) {
+        const key=[project.id,project.width,project.height,style.font,!!style.greek_match,style.size,byWord,ownFonts.has(style.font)].join('|');
+        if(breaks.key!==key) breaks={key,texts:new Map()};
+        if(!breaks.texts.has(text)) {
+            const asking=breaks,ask=()=>{
+                if(breaks!==asking) return;
+                const texts=[...new Set([text,...project.cues.map(c=>c.text)])].filter(one=>one.includes(' ')&&asking.texts.get(one)===undefined).slice(0,5000);
+                api('/api/captions/fonts/breaks','POST',{texts,font:style.font,size:style.size,greek_match:!!style.greek_match,by_word:!!byWord,width:project.width,height:project.height,
+                    kana:project.cues.some(c=>KANA.test(c.text))}).then(found=>{texts.forEach((one,at)=>asking.texts.set(one,found.texts[at]));if(breaks===asking) drawCaption();}).catch(()=>{});
+            };
+            breaks.texts.set(text,undefined);
+            clearTimeout(breaksTimer);breaksTimer=setTimeout(ask,150);
+        }
+        return breaks.texts.get(text);
     }
     /** How the export spaces lines: which font draws each letter and how high each font is. Asked once for all letters of the captions. */
     const fontLines=new Map();

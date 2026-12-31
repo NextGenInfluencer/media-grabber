@@ -79,7 +79,7 @@ class Plan:
     transition_seconds: float  # how long the change from one clip to the next is asked to take
     cut: float = 0  # seconds taken off the end, so that the last clip does not stand still (creator_composition.frozen_end)
     matrix: str | None = None  # how colours are stored, when a picture or a plain colour has to be stored the way its neighbours are read
-    labels: dict | None = None  # for clips whose file does not say how its colours are stored, how players read them: {asset: colour matrix}
+    labels: dict | None = None  # for clips whose file does not say how its colours are stored, how players read them, and how those are stored that are not like the video: {asset: colour matrix}
     reads: str = 'bt601'  # the colour matrix that players read the clips with, for steps that change colours
     window: tuple | None = None  # only the picture from one second to another is wanted (``see_only``)
     lead: float = 0  # the second of the video at which ``segments`` begin; more than 0 only with a window
@@ -441,8 +441,11 @@ def _stored(plan):
 
 
 def _labelled(plan, asset=None):
-    """Say how a clip's colours are stored, and change nothing in it. Clips that all say the same are joined as they are."""
-    matrix = (plan.labels or {}).get(asset) or plan.matrix
+    """Say how a clip's colours are stored, and change nothing in it, or store them as the finished video does when the clip has them in another way."""
+    matrix = (plan.labels or {}).get(plan.assets.get(asset, {}).get('copy_of', asset)) or plan.matrix
+    if plan.reads == 'bt709' and matrix not in (None, 'bt709'):
+        read_as = {'bt2020nc': 'bt2020', 'bt2020c': 'bt2020', 'bt470bg': 'bt470'}.get(matrix, matrix)
+        return f'scale=in_color_matrix={read_as}:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709,'
     return f'setparams=colorspace={matrix},' if matrix else ''
 
 
@@ -1154,7 +1157,7 @@ def _take_better_copies(plan):
         asset = plan.assets[segment['asset']]
         better = model.better_copy(segment, asset, plan.repeats)
         if better and (plan.folder / better['file']).is_file():
-            assets['better:' + better['file']] = {**asset, 'file': better['file'], 'length': better['length'], 'film': (asset['file'], better['begin'])}
+            assets['better:' + better['file']] = {**asset, 'file': better['file'], 'length': better['length'], 'film': (asset['file'], better['begin']), 'copy_of': segment['asset']}
             segment = {**segment, 'asset': 'better:' + better['file'], 'source_start': round(max(0, segment.get('source_start', 0) - better['begin']), 4)}
         segments.append(segment)
     if len(assets) > len(plan.assets):
@@ -1293,9 +1296,8 @@ def render_args(studio, folder, output, background_has_audio=False, bake_fx=True
     """The FFmpeg arguments that render ``studio`` to ``output`` inside ``folder``.
 
     ``layers`` lie over the picture and its look. The draft that "Update video" makes
-    leaves them out, because the editor shows them live. ``matrix`` is how players will read a video of this
-    size when none of its clips says otherwise (``captions_layer_media.unmarked_matrix``), or None, and
-    ``labels`` how players read each clip that does not say it (``captions_layer_media.unmarked``). ``person`` (person_mask.for_export) puts
+    leaves them out, because the editor shows them live. ``matrix`` is how the video stores its colours, or None, and
+    ``labels`` how those clips store theirs that do it otherwise or do not say it (``captions_layer_media.stored_otherwise``). ``person`` (person_mask.for_export) puts
     the person of the main video over the layers and captions that lie behind them.
     """
     plan, inputs = _plan(studio, folder, output_size, fps, bake_fx), Inputs()

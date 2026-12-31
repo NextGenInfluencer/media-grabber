@@ -878,6 +878,25 @@ def ass_text(project, skip_unapproved=False, window=None, part=None):
     return base.replace('[Events]','\n'.join(definitions)+'\n[Events]')+'\n'.join(events)+'\n'
 
 
+def line_breaker(style, width, height, locate):
+    """A function that puts line breaks into a caption: (text, font, whether each word is written by itself) to the text as the export shows it.
+
+    The preview asks for the same (``/api/captions/fonts/breaks``), so that a line never breaks at another word there.
+    """
+    sizes,room={},width-2*round(width*(1-style['box_width']/100)/2)
+    def broken(text, font, by_word):
+        def measure(word):
+            if (word,font) not in sizes:
+                sizes[word,font]=_word_size(lyric_fonts.runs(word,font,locate,style.get('greek_match')),locate,height*style['size']/100,height*style['letter_spacing']/100)
+            return sizes[word,font]
+        def reach(end):
+            if not by_word:  # written in one go, where a space has the font of the letters before it
+                return measure(text[:end].replace('\n',' '))[0] if end else 0
+            return sum(measure(part)[0] for part in re.findall(r'[^ \n]+|[ \n]',text[:end]))
+        return lyric_layout.balanced(text,room,reach,lambda word:measure(word)[1:])
+    return broken
+
+
 def _legacy_ass_text(project):
     style = {**DEFAULT_STYLE, **project.get('style', {})}
     width, height = project['width'], project['height']
@@ -958,19 +977,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
                           f"{{{halo_tags}\\1a&HFF&\\blur{glow_blur:g}}}{halo_body}")
         output.append(f"Dialogue: 0,{timestamp(start, True)},{timestamp(end, True)},Default,,0,0,0,,{{{''.join(tags)}}}{body}")
     typewriter = ANIM['typewriter']
-    sizes={}
-    def _in_lines(text, line_in, by_word):
-        if project.get('own_lines') or 'line_height' in project:
-            return text
-        def measure(word):
-            if (word,line_in) not in sizes:
-                sizes[word,line_in]=_word_size(lyric_fonts.runs(word,line_in,locate,style.get('greek_match')),locate,height*style['size']/100,letter_spacing)
-            return sizes[word,line_in]
-        def reach(end):
-            if not by_word:  # written in one go, where a space has the font of the letters before it
-                return measure(text[:end].replace('\n',' '))[0] if end else 0
-            return sum(measure(part)[0] for part in re.findall(r'[^ \n]+|[ \n]',text[:end]))
-        return lyric_layout.balanced(text,width-2*margin,reach,lambda word:measure(word)[1:])
+    broken=line_breaker(style,width,height,locate)
     for cue in project['cues']:
         line_in = line_font(cue['text'], style['font'], project.get('kana', False))
         # A caption without rows is one box in the preview, with lines of 1.15 (static/captions.css).
@@ -983,8 +990,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
         # and it measures words a hair differently, so that now and then a word stood on another line than in the preview.
         chosen_here = not (project.get('own_lines') or 'line_height' in project) and re.search(r'[ \n]', cue['text'])
         fixed = chosen_here or anim in ('pop', 'zoom_in', 'bounce', 'typewriter') or use_words and bool(style.get('word_pop'))
-        if fixed:
-            cue = {**cue, 'text': _in_lines(cue['text'], line_in, use_words)}
+        if fixed and not (project.get('own_lines') or 'line_height' in project):
+            cue = {**cue, 'text': broken(cue['text'], line_in, use_words)}
         own_breaks = [r'\q2'] if fixed else []
         if not use_words and anim == 'typewriter' and len(cue['text']) > 1:
             raw_text = cue['text']
@@ -3263,6 +3270,19 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
         if not isinstance(text, str) or len(text) > 5000 or font not in FONTS:
             raise ValueError('Choose a supported font.')
         return jsonify(line_spacing(text, font, asked.get('greek_match') is True))
+
+    @bp.post('/api/captions/fonts/breaks')
+    def font_breaks():
+        """Where the export breaks these captions, for the preview."""
+        asked = request.get_json() or {}
+        texts, font, size = asked.get('texts'), asked.get('font'), number(asked.get('size', 0), 1, 100)
+        width, height = (int(number(asked.get(side, 0), 2, 8192)) for side in ('width', 'height'))
+        if not isinstance(texts, list) or len(texts) > 5000 or any(not isinstance(text, str) or len(text) > 1000 for text in texts) or font not in FONTS:
+            raise ValueError('Choose a supported font.')
+        def locate(name):return lyric_layout.font_file(name,FONT_FILES,CUSTOM_FONT_DIR,CUSTOM_FONTS)
+        broken = line_breaker({**DEFAULT_STYLE, 'size': size, 'greek_match': asked.get('greek_match') is True}, width, height, locate)
+        kana = asked.get('kana') is True
+        return jsonify(texts=[broken(text, line_font(text, font, kana), asked.get('by_word') is True) for text in texts])
 
     @bp.post('/api/captions/fonts/download')
     def download_font():

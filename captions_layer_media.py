@@ -147,10 +147,14 @@ def unmarked_matrix(paths, height):
     return 'bt709' if all(matrix == 'bt709' for _, matrix in marks) else None
 
 
-def unmarked(paths, height):
-    """Of these clips, {name: path}, the ones that do not say how their colours are stored, with the matrix by which players read them."""
-    marks = {name: colour_mark(video_line(path)[1], height) for name, path in paths.items()}
-    return {name: matrix for name, (marked, matrix) in marks.items() if not marked}
+def stored_otherwise(paths):
+    """Of these clips, {name: path}, the ones that do not say that their colours are stored as in an HD video, with the matrix by which players read them."""
+    marks = {}
+    for name, path in paths.items():
+        line = video_line(path)[1]
+        size = re.search(r'[ ,]\d{2,5}x(\d{2,5})', line)
+        marks[name] = colour_mark(line, int(size[1]) if size else 1080)
+    return {name: matrix for name, mark in marks.items() if mark != (True, 'bt709') for matrix in mark[1:]}
 
 
 def picture_facts(path, height):
