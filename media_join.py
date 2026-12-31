@@ -99,7 +99,7 @@ def _part(number, total, path, info, choices: Choices, look, encoder, work_dir, 
     tell = lambda text: say(prefix + text)
     still, has_sound = info.get('still'), 'audio_kbps' in info
     seconds = info['seconds']
-    read = ['-loop', '1', '-i', path] if info['picture'] else ['-i', path]
+    read = ['-i', path]  # a picture is one frame, which tpad below holds: FFmpeg can loop a PNG or JPG by itself, but no AVIF or HEIC
     out: list[str] = []
     made = os.path.join(work_dir, f'part{uuid.uuid4().hex}.' + ('wav' if look is None else 'mkv' if choices.format == 'webm' else 'mov'))
     if look:

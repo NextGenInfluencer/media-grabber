@@ -113,6 +113,16 @@ class JoinTests(Files):
                 self.assertEqual(self.colour_at(saved, 5, (.1, .5)), 'black', 'bars, and not stretched')
                 self.assertTrue(said[-1].startswith('[3/3] '))
 
+    def test_every_kind_of_picture(self):
+        for name in ('photo.jpg', 'photo.webp', 'photo.avif'):
+            picture = self.folder / name
+            with Image.open(self.photo) as photo:
+                photo.save(picture)
+            with self.subTest(name):
+                saved, info, _ = self.join(picture, self.blue, format='mp4')
+                self.assertAlmostEqual(info['seconds'], 5, delta=.1)
+                self.assertEqual([self.colour_at(saved, second) for second in (.1, 2.8, 3.2)], [1, 1, 2])
+
     def test_the_sound_stays_with_its_file(self):
         saved, info, _ = self.join(self.blue, self.red, format='mp4')
         self.assertEqual((info['width'], info['height']), (200, 300))
