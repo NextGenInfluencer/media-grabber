@@ -29,8 +29,8 @@
 - In the exported video, the word in a **Yellow box** or **Green box** no longer has a dark outline that made it hard to read. It looks as in the preview now.
 - **HDR videos from a phone get normal colours.** They used to come out grey and flat. The app converts them when you add them, as a video, a clip, a background or a layer. In a project from an earlier version, add the clip again.
 - **Longer videos with several clips export faster.** On a PC with eight or more processor threads and enough free memory, two or three stretches are drawn at once and then joined.
-- Color filters such as **Warm**, **Cool** and **Teal & orange** take less work in the export.
-- Edited videos made of clips from different cameras keep the colors of every clip, and the finished file always says how its colors are stored.
+- Colour filters such as **Golden hour**, **Cool** and **Teal, orange** take less work in the export.
+- The file of an edited video always says how its colours are stored, also when its clips come from different cameras, so every player shows the same.
 - The preview no longer goes blank for a moment at the first change to a video, such as choosing a sound effect.
 - A line of captions breaks at the same word in the exported video as in the preview.
 - A subtitle file that is longer than the video can be opened. Lines that start after the end of the video are left out, and the app says how many.
