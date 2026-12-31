@@ -11,11 +11,16 @@
 - **Join several files into one.** Open several files, tick **Join them into one file** and put them in order with the arrows. Pictures are shown for 3 seconds.
 - **Choose what a crop keeps.** Drag the box on the preview, for every shape that cuts the edges off. **Free crop** has no fixed shape.
 - **Rotate and mirror** videos and pictures. The preview shows the result.
+- **Captions, made for clips.** What was called Subtitles has six ready styles now, with big letters, a few words at a time and the spoken word lit up. Choose top, middle or bottom, and see them on the preview.
+- **Check the words first** shows what the app heard, so you can correct a wrong word before you export.
 - **An exact resolution:** 4K, 1080p, 720p, 480p, or your own width and height.
 - **More formats:** WebP for pictures, WebM and MOV (H.264) for videos, M4A and FLAC for sound.
 - **Remove the sound, or change its volume.**
 - Click the trim bar to jump to that moment.
 - The Library also shows WAV, M4A and FLAC files.
+
+### Captions Studio
+- In the exported video, the word in a **Yellow box** or **Green box** no longer has a dark outline that made it hard to read. It looks as in the preview now.
 
 ## [v1.3.1] - 2026-12-31
 

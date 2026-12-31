@@ -76,6 +76,8 @@ jobs:
         run: node tests/test_media_setups.js
       - name: Crop box tests (JS)
         run: node tests/test_media_frame.js
+      - name: Media Tools caption tests (JS)
+        run: node tests/test_media_captions.js
       - name: Library stack tests (JS)
         run: node tests/test_library.js
       - name: Texts of every language (JS)

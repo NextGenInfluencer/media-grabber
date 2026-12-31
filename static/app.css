@@ -110,6 +110,9 @@ body.mg [hidden] { display: none !important; }  /* also for rows with a display 
 .notice.is-bad, .is-bad { color: var(--mg-bad); }
 
 /* ─── Media Tools ─── */
+/* The letters of the caption styles, as in captions.css */
+@font-face{font-family:"TikTok Sans";src:url("fonts/TikTokSans-ExtraBold.ttf") format("truetype")}
+@font-face{font-family:Roboto;src:url("fonts/Roboto%5Bwdth,wght%5D.ttf") format("truetype")}
 .screen-tools { overflow: hidden; }
 .tools { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; }
 .tools.has-file { grid-template-columns: minmax(0, 1fr) 340px; }
@@ -223,6 +226,16 @@ body.mg [hidden] { display: none !important; }  /* also for rows with a display 
 .setup-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .setup-state .setup-changed { margin-right: auto; color: var(--mg-warn); font-size: 13px; }
 .conv-failed { margin: 8px 0 0; padding-left: 18px; color: var(--mg-bad); font-size: 13px; overflow-wrap: anywhere; }
+.look-choices { display: grid; grid-template-columns: repeat(3, 1fr); }
+.look-choices .mg-choice { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; font-size: 12px; }
+.look-sample { display: flex; align-items: center; justify-content: center; gap: .3em; width: 100%; min-height: 34px; border-radius: 4px; background: #3b4a5c; line-height: 1.5; white-space: nowrap; overflow: hidden; paint-order: stroke fill; }
+.caption-sample { position: absolute; z-index: 1; text-align: center; line-height: 1.2; pointer-events: none; transform: translateY(-100%); }
+.caption-sample > span { display: inline-block; max-width: 88%; padding: 0 .3em; border-radius: .2em; paint-order: stroke fill; }
+.caption-sample span span, .look-sample span { display: inline-block; }
+.caption-lines { display: flex; flex-direction: column; gap: 4px; max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.caption-lines li { display: flex; align-items: flex-start; gap: 4px; }
+.caption-lines .mg-btn { flex-shrink: 0; min-width: 48px; font-variant-numeric: tabular-nums; }
+.caption-lines textarea { flex: 1; height: 34px; padding: 7px 10px; line-height: 1.4; resize: none; overflow: hidden; }
 .slider { display: grid; grid-template-columns: 90px 1fr 28px; align-items: center; gap: 10px; font-size: 13px; }
 .slider input { width: 100%; accent-color: var(--mg-text); }
 .slider output { color: var(--mg-muted); text-align: right; font-variant-numeric: tabular-nums; }

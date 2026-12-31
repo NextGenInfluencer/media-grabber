@@ -66,6 +66,8 @@ import creator_composition
 import creators
 import export_size
 import instagram_stories
+import media_captions
+import media_export
 import media_join
 import media_setups
 import media_tools
@@ -424,7 +426,7 @@ def protect_local_service():
             abort(403)
         if request.method not in {'GET', 'HEAD'} and request.headers.get('X-Media-Token') != session.get('api_token'):
             abort(403)
-    if request.method == 'POST' and (request.path.startswith('/api/captions') or request.path in {'/api/download', '/api/convert', '/api/convert/upload', '/api/batch_clean', '/api/batch_clean_upload'}):
+    if request.method == 'POST' and (request.path.startswith('/api/captions') or request.path in {'/api/download', '/api/convert', '/api/convert/upload', '/api/convert/captions', '/api/batch_clean', '/api/batch_clean_upload'}):
         if globals().get('ai_installer_state', {}).get('is_installing') or globals().get('app_updater_state', {}).get('is_updating'):
             return jsonify(error='Wait for installation or update preparation to finish.'), 409
 
@@ -559,7 +561,7 @@ def index():
     session['authorized'] = True
     if not session.get('api_token'):
         session['api_token'] = uuid.uuid4().hex
-    return languages.page(render_template('index.html', version=APP_VERSION, api_token=session['api_token']))
+    return languages.page(render_template('index.html', version=APP_VERSION, caption_places=media_captions.PLACES, api_token=session['api_token']))
 
 
 @app.route('/texts.js')
@@ -759,6 +761,67 @@ def _log_export_error(exc):
         log.write(f"Conversion Error:\n{traceback.format_exc()}\n{getattr(exc, 'details', '')}\n")
 
 
+def _tools_stream(task_id, work, messages, work_dir, first):
+    """Run ``work`` beside the request and send what it puts into ``messages``, until one says done or error."""
+    def run():
+        increment_active_job()
+        try:
+            with cancellation_scope(lambda: cancel_flags.get(task_id, False)):
+                work()
+        except Exception as exc:
+            messages.put({'error': str(exc)})
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            cancel_flags.pop(task_id, None)
+            decrement_active_job()
+
+    def generate():
+        yield f"data: {json.dumps({'status': first})}\n\n"
+        threading.Thread(target=run, daemon=True).start()
+        while True:
+            try:
+                message = messages.get(timeout=10)
+            except queue.Empty:
+                yield ': working\n\n'
+                continue
+            yield f'data: {json.dumps(message)}\n\n'
+            if message.get('done') or message.get('error'):
+                break
+
+    return Response(generate(), mimetype='text/event-stream')
+
+
+@app.route('/api/convert/captions', methods=['POST'])
+def listen_for_captions():
+    """The words of one file, to check them before the export. With ``captions`` nobody listens again: they are only translated."""
+    task_id = request.form.get('task_id') or uuid.uuid4().hex
+    if task_id in cancel_flags:
+        return jsonify(error='This task is already running.'), 409
+    work_dir = tempfile.mkdtemp(prefix='.working-', dir=saved_work.export_dir(DEFAULT_SAVE_DIR, 'tools'))
+    try:
+        choices = media_tools.read_choices(request.form)
+        path = None if choices.lines is not None else _files_to_export(request.form, request.files.getlist('files'), work_dir)[0][1]
+    except media_tools.ChoiceError as exc:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        return jsonify(error=str(exc)), exc.status
+    messages: queue.Queue = queue.Queue()
+    cancel_flags[task_id] = False
+
+    def say(text):
+        messages.put({'status': text})
+
+    def work():
+        lines = choices.lines
+        if lines is None:
+            cut = media_export.part(choices.start, choices.end) if choices.start or choices.end is not None else []
+            lines = media_captions.moved(media_captions.listen(path, cut, work_dir, say), choices.start or 0)
+        answer = {'done': True, 'lines': lines, 'language': 'none', 'translated': None}
+        if choices.translate_to != 'none' and lines:
+            answer |= {'translated': media_captions.translated(lines, choices.translate_to, say), 'language': choices.translate_to}
+        messages.put(answer)
+    return _tools_stream(task_id, work, messages, work_dir, 'Starting...')
+
+
 @app.route('/api/convert', methods=['POST'])
 def convert_media():
     """Export one file or several with the same choices, one after another. A file that fails does not stop the rest."""
@@ -817,32 +880,7 @@ def convert_media():
         messages.put({'status': 'Saved to Exports > Media Tools', 'done': True, 'file_path': saved[-1], 'output_path': output_dir,
                       'saved_count': len(saved), 'failed': failed, 'note': note, 'size': export_size.words(sum(map(os.path.getsize, saved)))})
 
-    def run():
-        increment_active_job()
-        try:
-            with cancellation_scope(lambda: cancel_flags.get(task_id, False)):
-                work()
-        except Exception as exc:
-            messages.put({'error': str(exc)})
-        finally:
-            shutil.rmtree(work_dir, ignore_errors=True)
-            cancel_flags.pop(task_id, None)
-            decrement_active_job()
-
-    def generate():
-        yield f"data: {json.dumps({'status': 'Starting conversion...'})}\n\n"
-        threading.Thread(target=run, daemon=True).start()
-        while True:
-            try:
-                message = messages.get(timeout=10)
-            except queue.Empty:
-                yield ': working\n\n'
-                continue
-            yield f'data: {json.dumps(message)}\n\n'
-            if message.get('done') or message.get('error'):
-                break
-
-    return Response(generate(), mimetype='text/event-stream')
+    return _tools_stream(task_id, work, messages, work_dir, 'Starting conversion...')
 
 @app.route('/api/cancel_all', methods=['POST'])
 def cancel_all_jobs():

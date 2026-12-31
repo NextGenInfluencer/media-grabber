@@ -72,7 +72,7 @@ Open a video, song or picture you downloaded, or any file from your PC. For a pi
 - **Make a video sharper,** 2× as large, with the same AI. Every picture is redrawn, so it takes long. The app tells you how long before it starts.
 - **Change the format** to MP4, MOV, MKV, WebM, GIF, MP3, M4A, WAV, FLAC, PNG, JPG or WebP.
 - **Add a look or a sound effect,** such as vintage film, slowed and reverb, or less background noise. Remove the sound, or make it louder or quieter.
-- **Add subtitles** to the video, or save them as a file.
+- **Add captions** in one of six ready styles, with the spoken word lit up. Correct a wrong word before you export, translate them, or save them as a file.
 - **Join several files into one,** videos, pictures and songs, in the order you choose.
 - **Do several files at once** with the same choices, and save the choices you use often as a **Setup**.
 

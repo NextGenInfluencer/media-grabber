@@ -11,12 +11,10 @@ import uuid
 
 import imageio_ffmpeg
 
-from ai_core import asr
-from ai_runtime import segments_to_srt, translate_srt
 import creator_composition
 import export_size
-import job_process as subprocess
 from job_process import check_cancelled
+import media_captions
 import media_export
 from media_safety import crop_filter
 import saved_work
@@ -73,6 +71,10 @@ class Choices:
     burn_subtitles: bool = False
     export_subtitles: bool = False
     translate_to: str = 'none'
+    look: str = media_captions.FIRST_LOOK
+    place: str = 'bottom'
+    lines: list | None = None           # captions that were checked on the screen, with times of the whole file
+    lines_language: str = 'none'        # what they were translated to
     larger: int | None = None
     upscale_method: str = 'simple'
     effects: dict = field(default_factory=dict)
@@ -199,9 +201,17 @@ def read_choices(form, files: int = 1) -> Choices:
     if files > 1 and who == 'custom_point':  # a place in one video says nothing about the next one
         who, target_x = 'largest', math.nan
     translate_to = form.get('translate_lang') or 'none'
+    look, place = form.get('caption_look') or media_captions.FIRST_LOOK, form.get('caption_place') or 'bottom'
+    if look not in media_captions.LOOKS or place not in media_captions.PLACES:
+        raise ChoiceError('Unsupported caption style.')
+    try:
+        lines = media_captions.read(form['captions']) if form.get('captions') and files == 1 else None
+    except (KeyError, TypeError, ValueError):
+        raise ChoiceError('The captions could not be read. Get the words again.') from None
     return Choices(format=output_format, resize=form.get('resize'), compress=form.get('compress'), follow=ticked('autocrop'), who=who,
                    target_x=target_x if 0 <= target_x <= 1 else None, start=start, end=end, burn_subtitles=ticked('burn_subtitles'),
                    export_subtitles=ticked('export_subtitles') or translate_to != 'none', translate_to=translate_to,
+                   look=look, place=place, lines=lines, lines_language=form.get('captions_language') or 'none',
                    larger=larger, upscale_method=method, effects=effects, mute=ticked('mute'), volume=volume, several=files > 1, **picture)
 
 
@@ -219,28 +229,13 @@ def face_follow_filter(path, work_dir, say: Say, mode='largest', target_x=None):
         return None
 
 
-def _subtitles(path, cut, choices: Choices, work_dir, say: Say) -> str:
-    """Listen to the file and write its subtitles; returns the .srt file."""
-    say('Generating Subtitles...')
-    sound = os.path.join(work_dir, f'{uuid.uuid4().hex}.mp3')
-    subtitles = os.path.join(work_dir, f'{uuid.uuid4().hex}.srt')
-    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-y', *cut, '-i', path, '-vn', '-acodec', 'libmp3lame', sound],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if not os.path.exists(sound):
-        raise RuntimeError('Could not extract audio for subtitles. Check that the video has an audio track.')
-    try:
-        text = segments_to_srt(asr.transcribe(sound, word_timestamps=False).get('segments', []), format_srt_timestamp)
-        if choices.translate_to != 'none':
-            say(f'Translating Subtitles to {choices.translate_to}...')
-            try:
-                text = translate_srt(text, choices.translate_to)
-            except Exception as exc:
-                raise RuntimeError(f'Translation failed: {exc}') from exc
-    except Exception as exc:
-        raise RuntimeError(f'Subtitle generation failed: {exc}') from exc
-    with open(subtitles, 'w', encoding='utf-8') as file:
-        file.write(text)
-    return subtitles
+def _captions(path, cut, choices: Choices, work_dir, say: Say) -> list[dict]:
+    """The captions of the part that is exported: those that were checked on the screen, or what is heard now."""
+    if choices.lines is not None:
+        lines, language = media_captions.within(choices.lines, choices.start, choices.end), choices.lines_language
+    else:
+        lines, language = media_captions.listen(path, cut, work_dir, say), 'none'
+    return media_captions.translated(lines, choices.translate_to, say) if lines and choices.translate_to not in {'none', language} else lines
 
 
 def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = lambda text: None) -> str:
@@ -272,7 +267,7 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     encoder = media_export.Encoder(work_dir, say)
     sound_only = output_format in SOUND_FORMATS
     filters: list[str] = []
-    words: list[str] = []  # subtitles that are drawn after the picture was made larger
+    words: list[str] = []  # captions that are drawn after the picture was made larger
     subtitles = target = None
     fitted, video_kbps, audio_kbps = False, 0, 320
     read = [ffmpeg, '-y', *cut, '-i', path]
@@ -282,11 +277,14 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     if not sound_only:
         filters += shape_filters(path, info, choices, wanted, cut, encoder, work_dir, say)
         filters += creator_composition.video_fx_chain(choices.effects)
-        if choices.burn_subtitles or choices.export_subtitles:
-            subtitles = _subtitles(path, cut, choices, work_dir, say)
-            if choices.burn_subtitles:
-                place = subtitles.replace('\\', '\\\\').replace(':', '\\:')
-                (words if sharper_video else filters).append(f"subtitles='{place}':force_style='FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2'")
+        if (choices.burn_subtitles or choices.export_subtitles) and not info['picture']:
+            lines = _captions(path, cut, choices, work_dir, say)
+            if lines and choices.export_subtitles:
+                subtitles = os.path.join(work_dir, f'{uuid.uuid4().hex}.srt')
+                with open(subtitles, 'w', encoding='utf-8') as file:
+                    file.write(media_captions.srt(lines))
+            if lines and choices.burn_subtitles:
+                (words if sharper_video else filters).append(media_captions.drawn(lines, choices.look, choices.place, wanted['width'], wanted['height'], work_dir))
         if output_format in {'mp4', 'mp4_hevc', 'mov_prores', 'mov', 'mkv', 'avi', 'webm'}:
             filters.append('scale=trunc(iw/2)*2:trunc(ih/2)*2')
         target = wanted['target']

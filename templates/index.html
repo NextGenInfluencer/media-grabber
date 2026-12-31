@@ -194,7 +194,7 @@
                             <button type="button" class="mg-btn" onclick="document.getElementById('mediaFile').click()">Choose from this PC</button>
                         </div>
                         <p class="mg-hint">Or press Ctrl+V to paste a screenshot</p>
-                        <p class="mg-hint">Trim, change the shape or format, make files smaller, or add effects and subtitles. One file, or several at once. Your original files aren't changed.</p>
+                        <p class="mg-hint">Trim, change the shape or format, make files smaller, or add effects and captions. One file, or several at once. Your original files aren't changed.</p>
                     </div>
 
                     <div class="stage">
@@ -203,6 +203,7 @@
                                 <video id="videoPreview" controls></video>
                                 <div id="clickTrackReticle" class="reticle hidden"><span id="clickTrackBadgeLabel">Following</span></div>
                                 <div id="clickTrackOverlay" class="track-overlay hidden"><span id="clickTrackBanner">Click the face to follow</span></div>
+                                <div id="captionSample" class="caption-sample hidden" aria-hidden="true" translate="no"><span></span></div>
                                 <!-- What a crop keeps. It moves to the picture's frame when a picture is open (media_frame.js) -->
                                 <div id="cropArea" class="crop-area hidden">
                                     <div id="cropBox" class="crop-box" tabindex="0" role="group" aria-label="What stays in the picture. Move it with the arrow keys, and hold Shift to change its size.">
@@ -476,9 +477,43 @@
                             </details>
 
                             <details class="tool-group" data-tool="subtitles" data-remakes>
-                                <summary><h2>Subtitles</h2><span class="tool-value"></span></summary>
-                                <label class="mg-check"><input type="checkbox" id="convBurnSubtitles"><span>Draw subtitles on the video</span></label>
-                                <label class="mg-check"><input type="checkbox" id="convExportSubtitles"><span>Save a subtitle file (.srt)</span></label>
+                                <summary><h2>Captions</h2><span class="tool-value"></span></summary>
+                                <label class="mg-check"><input type="checkbox" id="convBurnSubtitles"><span>Put captions on the video</span></label>
+                                <div id="captionStyle" class="tool-sub hidden">
+                                    <div class="mg-field">
+                                        <span class="mg-label" id="captionLookLabel">Style</span>
+                                        <div class="mg-choices look-choices" id="captionLooks" role="group" aria-labelledby="captionLookLabel">
+                                            <button type="button" class="mg-choice" data-value="hormozi_box"><span class="look-sample" aria-hidden="true"></span>Yellow box</button>
+                                            <button type="button" class="mg-choice" data-value="bold_pop"><span class="look-sample" aria-hidden="true"></span>Bold pop</button>
+                                            <button type="button" class="mg-choice" data-value="opus_emerald"><span class="look-sample" aria-hidden="true"></span>Green box</button>
+                                            <button type="button" class="mg-choice" data-value="mrbeast_bold"><span class="look-sample" aria-hidden="true"></span>Big yellow</button>
+                                            <button type="button" class="mg-choice" data-value="frosted_vlog"><span class="look-sample" aria-hidden="true"></span>Soft box</button>
+                                            <button type="button" class="mg-choice" data-value="clean"><span class="look-sample" aria-hidden="true"></span>Clean</button>
+                                        </div>
+                                        <select id="convCaptionLook" name="caption_look" class="hidden" aria-hidden="true" tabindex="-1">
+                                            <option value="hormozi_box" selected>Yellow box</option>
+                                            <option value="bold_pop">Bold pop</option>
+                                            <option value="opus_emerald">Green box</option>
+                                            <option value="mrbeast_bold">Big yellow</option>
+                                            <option value="frosted_vlog">Soft box</option>
+                                            <option value="clean">Clean</option>
+                                        </select>
+                                    </div>
+                                    <div class="mg-field">
+                                        <span class="mg-label" id="captionPlaceLabel">Position</span>
+                                        <div class="mg-choices" id="captionPlaces" role="group" aria-labelledby="captionPlaceLabel" data-places='{{ caption_places | tojson }}'>
+                                            <button type="button" class="mg-choice" data-value="top">Top</button>
+                                            <button type="button" class="mg-choice" data-value="middle">Middle</button>
+                                            <button type="button" class="mg-choice" data-value="bottom">Bottom</button>
+                                        </div>
+                                        <select id="convCaptionPlace" name="caption_place" class="hidden" aria-hidden="true" tabindex="-1">
+                                            <option value="top">Top</option>
+                                            <option value="middle">Middle</option>
+                                            <option value="bottom" selected>Bottom</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <label class="mg-check"><input type="checkbox" id="convExportSubtitles"><span>Save a caption file (.srt)</span></label>
                                 <div class="mg-field">
                                     <label for="convTranslateLang">Translate to</label>
                                     <select id="convTranslateLang" class="mg-select">
@@ -492,7 +527,10 @@
                                     </select>
                                 </div>
                                 <div class="translator-row"><span class="mg-label">Translator</span><button type="button" class="ai-model-chip" data-ai-chip="translator" onclick="window.openAIEngines()" title="Choose the translator">Checking…</button></div>
-                                <p class="mg-hint">To edit the words or their timing, use <a class="mg-link" href="/captions">Captions Studio</a>.</p>
+                                <div id="captionsCheckRow" class="hidden"><button type="button" id="captionsCheck" class="mg-btn is-small">Check the words first</button></div>
+                                <p id="captionsStatus" class="mg-hint hidden" role="status"></p>
+                                <ol id="captionsList" class="caption-lines hidden"></ol>
+                                <p class="mg-hint">For lyrics, your own style or exact timing, use <a class="mg-link" href="/captions">Captions Studio</a>.</p>
                             </details>
                         </div>
 
@@ -1653,6 +1691,7 @@
             trimmerContainer.classList.toggle('hidden', isImage);
             document.getElementById('imageFrame').classList.toggle('hidden', !isImage);
             window.mediaFrame.opened(kind);
+            window.toolCaptions.opened();
             updateTrimDurationDisplay();
             setTimeout(() => syncTrackingUI(), 100);
 
@@ -2235,6 +2274,7 @@
             field.value = atEdge ? '' : formatTrimTime(seconds);
             videoPreview.currentTime = seconds;
             updateTrimDurationDisplay();
+            window.toolCaptions.trimmed();
         }
         trimStartHandle.addEventListener('input', () => dragTrimHandle(trimStartHandle, trimStartInput, true));
         trimEndHandle.addEventListener('input', () => dragTrimHandle(trimEndHandle, trimEndInput, false));
@@ -2262,6 +2302,13 @@
             setConvertState('running', T('Stopping after the current step…'));
             await fetch(`/api/cancel/${exportTask.id}`, { method: 'POST' });
         }
+
+        /** The one file that is open, for a request of its own. */
+        window.addToolsFile = body => {
+            if (!savedFilePath) return;
+            body.delete('files');
+            body.set('source_path', savedFilePath);
+        };
 
         /** Several files: the saved ones are named, and those from this PC are handed over one by one. */
         async function addSeveralFiles(formData, task) {
@@ -2295,6 +2342,7 @@
             formData.set('target_x', document.getElementById('convTargetX') ? document.getElementById('convTargetX').value : '');
             formData.set('burn_subtitles', document.getElementById('convBurnSubtitles').checked);
             formData.set('export_subtitles', document.getElementById('convExportSubtitles').checked);
+            window.toolCaptions.addTo(formData);
             formData.set('translate_lang', document.getElementById('convTranslateLang').value);
             formData.set('video_filter', document.getElementById('convVideoFilter')?.value || 'none');
             formData.set('audio_effect', document.getElementById('convAudioEffect')?.value || 'none');
@@ -2938,6 +2986,11 @@
             fetchAiStatus();
             initHwaccelTelemetry();
 
+            window.captionsNeedSetup = () => {
+                if (!currentAiStatus || currentAiStatus.all_installed || currentAiStatus.whisper) return false;
+                openAiInstallModal(T('Captions'));
+                return true;
+            };
             // Intercept AI checkboxes to guide user if AI is not yet installed
             const aiWatchers = [
                 { id: 'convBurnSubtitles', name: 'Burn Subtitles (Whisper AI)' }
@@ -3299,7 +3352,8 @@
     </script>
 
     <script src="/static/media_frame.js?v=1"></script>
-    <script src="/static/media_setups.js?v=2"></script>
+    <script src="/static/media_captions.js?v=1"></script>
+    <script src="/static/media_setups.js?v=3"></script>
     <script src="/static/stories.js?v=1"></script>
 
     <!-- App and download tool updates -->

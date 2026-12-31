@@ -85,6 +85,7 @@
     } else {
       node.removeAttribute('style');
     }
+    root.toolCaptions?.draw();
     // The player's own buttons would be turned too, and lie under the box.
     const ownButtons = kind === 'video' && changed;
     video.controls = !ownButtons;
@@ -101,6 +102,7 @@
     const [width, height] = size();
     const even = side => Math.floor(side / 2 + 0.1) * 2;       // as the app does it
     badge.textContent = `${even(width * box.w)} × ${even(height * box.h)}`;
+    root.toolCaptions?.draw();
     // Untouched, a crop is the middle, which the app works out itself.
     const usual = middle(lock());
     const moved = ['x', 'y', 'w', 'h'].some(side => Math.abs(box[side] - usual[side]) > 0.0005);
@@ -185,9 +187,16 @@
   image.addEventListener('load', layout);
   for (const id of ['convResize', 'convAutoCrop']) $(id).addEventListener('change', layout);
 
+  /** Where the part that is kept lies in the frame. */
+  function kept() {
+    const place = shown();
+    return cropping() && box ? { left: place.left + box.x * place.width, top: place.top + box.y * place.height, width: box.w * place.width, height: box.h * place.height } : place;
+  }
+
   root.mediaFrame = {
     layout,
     shown,
+    kept,
     /** A new file is on the stage: nothing is turned, and the box is in the middle. */
     opened(newKind) {
       kind = newKind;
