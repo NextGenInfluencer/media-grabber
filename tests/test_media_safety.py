@@ -32,7 +32,9 @@ from PIL import Image
 from flask import Flask, Response, abort, jsonify, render_template, request, session, send_file, send_from_directory
 from media_safety import MEDIA_EXTENSIONS, contained_path, safe_media_name, crop_filter
 import creator_composition
+import creators  # noqa: F401  (used by the functions taken from app_local.py)
 import export_size
+import library_files  # noqa: F401  (used by the functions taken from app_local.py)
 import media_captions
 import media_join  # noqa: F401  (used by the functions taken from app_local.py)
 import media_tools
@@ -54,12 +56,12 @@ class MediaTests(unittest.TestCase):
         subprocess.run([cls.ffmpeg, '-y', '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=24', '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '2', '-c:v', 'libx264', '-c:a', 'aac', str(cls.source)], check=True, capture_output=True)
         cls.app = Flask('regression', template_folder=str(ROOT / 'templates'), static_folder=str(ROOT / 'static'))
         cls.app.secret_key = 'test-key-only'
-        cls.ns = dict(globals(), app=cls.app, DEFAULT_SAVE_DIR=str(cls.save), record_export=lambda path, kind: None, APP_VERSION='test', _approved_media_roots=set(), _approved_preview_files=set(), invalidate_gallery_cache=lambda: None, increment_active_job=lambda: None, decrement_active_job=lambda: None)
+        cls.ns = dict(globals(), app=cls.app, load_favorites=set, save_favorites=lambda liked: None, DEFAULT_SAVE_DIR=str(cls.save), record_export=lambda path, kind: None, APP_VERSION='test', _approved_media_roots=set(), _approved_preview_files=set(), invalidate_gallery_cache=lambda: None, increment_active_job=lambda: None, decrement_active_job=lambda: None)
         heard = patch.object(media_captions.asr, 'transcribe', lambda *args, **kwargs: {'segments': [{'start': 0, 'end': 0.5, 'text': 'test caption'}]})
         heard.start()
         cls.addClassCleanup(heard.stop)
         cls.ns['cancel_flags'] = {}
-        names = {'keep_going', 'tracked_cleaner', 'batch_clean_upload', 'convert_media', '_tools_stream', '_files_to_export', '_uploads_dir', '_log_export_error', 'is_saved_media', 'is_safe_path', 'preview_file', 'serve_media', 'delete_gallery_item', 'protect_local_service', 'secure_local_response', 'index'}
+        names = {'keep_going', 'tracked_cleaner', 'batch_clean_upload', 'convert_media', '_tools_stream', '_files_to_export', '_uploads_dir', '_log_export_error', 'is_saved_media', 'is_safe_path', 'preview_file', 'serve_media', 'delete_gallery_items', 'library_paths', 'protect_local_service', 'secure_local_response', 'index'}
         tree = ast.parse((ROOT / 'app_local.py').read_text(encoding='utf-8'))
         selected = ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[])
         exec(compile(selected, str(ROOT / 'app_local.py'), 'exec'), cls.ns)
@@ -212,8 +214,8 @@ class MediaTests(unittest.TestCase):
         file = self.save / 'keep.png'
         Image.new('RGB', (8, 8)).save(file)
         with patch('send2trash.send2trash', side_effect=OSError('unavailable')):
-            r = self.client.post('/api/gallery/delete', json={'path': str(file)}, headers=self.headers)
-        self.assertEqual(r.status_code, 500)
+            r = self.client.post('/api/gallery/delete', json={'paths': [str(file)]}, headers=self.headers)
+        self.assertEqual([one['path'] for one in r.json['stayed']], [str(file)])
         self.assertTrue(file.exists())
 
     def test_animated_gif_is_preserved(self):

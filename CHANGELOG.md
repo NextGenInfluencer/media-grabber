@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.4.1] - Unreleased
+
+### Library
+- **Select many files.** Press **Select**, or hold Ctrl and click. A click picks a file, Shift and click picks everything in between, and **Select all** picks everything that fits the tab, the search and the filters, also what is further down. Posts that share a card can be picked together. The bar shows how many files you picked and how large they are.
+- **Delete asks what you want,** for one file or many: move the files to the Recycle Bin, or only remove them from the Library. Removed files stay in their folder, also when you rename or move them there. They are under **Hidden**, a tab that appears as soon as there are any, and can be shown again.
+- **Nothing is deleted for good any more.** Where Windows has no Recycle Bin, such as on a USB stick, or when a file is too large for it, the file stays and the app says why. A file that is in use stays too, and the others still go.
+- **Move files to a creator or to any folder.** Their likes, history, link, first frame and subtitles go with them, and the slides of a carousel stay together. The app tells you before you move something to a folder that the Library doesn't show.
+- **A Creators tab** with one card for each person, with everything you downloaded from them, whatever day it was. Search by name, username or note, and sort by newest, name or number of posts. The pictures and notes of your saved creators show there too.
+- Someone who changed their display name is one card, not two. Their folders stay as they are.
+
 ## [v1.4.0] - 2026-12-31
 
 ### Download screen
