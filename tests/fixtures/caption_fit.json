@@ -1,0 +1,66 @@
+[
+ {
+  "rows": [
+   [
+    950,
+    950
+   ]
+  ],
+  "em": 147,
+  "look": "hormozi_box",
+  "width": 1080,
+  "height": 1920
+ },
+ {
+  "rows": [
+   [
+    1100,
+    1100
+   ]
+  ],
+  "em": 149.8,
+  "look": "bold_pop",
+  "width": 1080,
+  "height": 1920
+ },
+ {
+  "rows": [
+   [
+    700,
+    400
+   ],
+   [
+    820,
+    500
+   ]
+  ],
+  "em": 138,
+  "look": "opus_emerald",
+  "width": 1080,
+  "height": 1920
+ },
+ {
+  "rows": [
+   [
+    300,
+    200
+   ]
+  ],
+  "em": 60,
+  "look": "mrbeast_bold",
+  "width": 1080,
+  "height": 1920
+ },
+ {
+  "rows": [
+   [
+    1200,
+    1200
+   ]
+  ],
+  "em": 106,
+  "look": "frosted_vlog",
+  "width": 1080,
+  "height": 1920
+ }
+]

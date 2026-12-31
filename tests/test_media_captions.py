@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import imageio_ffmpeg
+import numpy as np
 from PIL import Image
 
 import app_local
@@ -136,6 +137,25 @@ class ExportTests(unittest.TestCase):
             self.assertAlmostEqual(max(bright), wanted, delta=3)
             self.assertGreater(min(bright), 5)
         self.assertEqual(self.rows(self.export(burn_subtitles='true')[0], 3.95)[0], [], 'nothing stays when nobody speaks')
+
+    def test_a_long_word_is_not_cut_off(self):
+        words = ['extraordinarily', 'ευχαριστούμε', 'ενδιαφέροντα', 'wahrscheinlich', 'Donaudampfschifffahrtsgesellschaft', 'so', 'unbelievable things']
+        lines = [media_captions.timed({'start': n, 'end': n + 1, 'text': text, 'words': []}) for n, text in enumerate(words)]
+        for look in media_captions.LOOKS:
+            with self.subTest(look), tempfile.TemporaryDirectory() as folder:
+                shown = media_captions.drawn(lines, look, 'bottom', 540, 960, folder)
+                raw = subprocess.run([FFMPEG, '-v', 'error', '-f', 'lavfi', '-i', f'color=0x406040:s=540x960:r=25:d={len(words)}', '-vf', f'{shown},format=gray', '-f', 'rawvideo', '-'],
+                                     cwd=folder, capture_output=True, check=True).stdout
+                pictures = np.frombuffer(raw, np.uint8).reshape(-1, 960, 540).astype(int)
+                changed = abs(pictures - pictures[0, 5, 5]) > 12
+                self.assertTrue(changed.any(axis=(1, 2)).mean() > .9)
+                self.assertFalse(changed[:, :, [0, 1, -2, -1]].any(), 'something touches the edge')
+
+    def test_the_page_makes_long_words_as_small(self):
+        fixtures = ROOT / 'tests' / 'fixtures'
+        cases = json.loads((fixtures / 'caption_fit.json').read_text(encoding='utf-8'))
+        parts = [round(media_captions.shrink(case['rows'], case['em'], media_captions.LOOKS[case['look']], case['width'], case['height']), 3) for case in cases]
+        self.assertEqual(parts, json.loads((fixtures / 'caption_fit_parts.json').read_text(encoding='utf-8')))
 
     def test_checked_words_are_used_and_nobody_listens_again(self):
         line = {'start': 1.0, 'end': 2.0, 'text': 'Corrected words', 'words': []}

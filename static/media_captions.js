@@ -26,6 +26,16 @@
     return shown;
   }
 
+  /** How much smaller these rows have to be, so that nothing leaves the picture when a word pops up. The same sum as `shrink` in media_captions.py.
+   *  `rows` are [width, width of the longest word], for letters that are `em` high. */
+  function shrink(rows, em, look, width, height, animation) {
+    const pop = look.word_pop ? animation.word_pop.scale : 1, whole = look.animation === 'bounce' ? animation.bounce.peak_scale : 1;
+    const pad = look.word_box ? 2 * animation.word_box.pad_x * em : 0;
+    const largest = Math.max(...rows.map(([row, word]) => (row + (word + pad) * pop - word) * whole));
+    const edge = 2 * height * ((look.outline ?? 0) + (look.shadow ?? 0)) / 360;
+    return Math.min(1, 0.88 * width / Math.max(...rows.map(([row]) => row)), Math.max(0.1, 0.98 * width - edge) / largest);
+  }
+
   /** A line with other words. Corrected words keep their times while their number stays the same. */
   function corrected(line, text) {
     const words = text.trim().split(/\s+/).filter(Boolean);
@@ -41,13 +51,13 @@
   /** Is the clip longer than the part that was listened to? Both are [start, end] in seconds, null for the beginning or the end. */
   const longer = ([from, to], [start, end]) => (from ?? 0) > (start ?? 0) + 0.05 || (to !== null && (end === null || end > to + 0.05));
 
-  if (typeof module !== 'undefined') module.exports = { short, corrected, taken, longer };
+  if (typeof module !== 'undefined') module.exports = { short, shrink, corrected, taken, longer };
   if (typeof document === 'undefined') return;
 
   const $ = id => document.getElementById(id);
   const video = $('videoPreview'), look = $('convCaptionLook'), place = $('convCaptionPlace'), language = $('convTranslateLang'), sample = $('captionSample');
   const button = $('captionsCheck'), status = $('captionsStatus'), list = $('captionsList');
-  let looks = {}, places = {}, task = null;
+  let looks = {}, places = {}, animation = null, task = null;
   let lines = null, original = null, linesLanguage = 'none', part = ['', ''];     // part: the trim they were listened in
 
   const pressed = (selector, value) => document.querySelectorAll(selector).forEach(one => one.setAttribute('aria-pressed', String(one.dataset.value === value)));
@@ -68,6 +78,19 @@
     }));
   }
 
+  /** Smaller letters for a word that would not fit into the picture, as in the exported video. */
+  function fit(node, style, kept) {
+    if (!animation || !node.childElementCount) return;
+    for (let tries = 0, size = kept.height * style.size / 100; tries < 4; tries++) {
+      const rows = new Map();
+      for (const word of node.children) rows.set(word.offsetTop, [...(rows.get(word.offsetTop) ?? []), word]);
+      const wide = [...rows.values()].map(words => [words.at(-1).offsetLeft + words.at(-1).offsetWidth - words[0].offsetLeft, Math.max(...words.map(word => word.offsetWidth))]);
+      const part = shrink(wide, size, style, kept.width, kept.height, animation);
+      if (part > 0.995) return;
+      node.style.fontSize = `${size *= part}px`;
+    }
+  }
+
   /** The captions on the preview, where and as large as they will be. */
   function draw() {
     const shown = $('convBurnSubtitles').checked && looks[look.value] && video.videoWidth && !video.closest('.hidden')
@@ -82,6 +105,7 @@
       lit = now ? now.words.findIndex(word => word.start <= video.currentTime && video.currentTime < word.end) : -1;
     }
     letters(sample.firstElementChild, look.value, kept.height * looks[look.value].size / 100, words, lit);
+    fit(sample.firstElementChild, looks[look.value], kept);
     const down = places[place.value][kept.height > kept.width ? 0 : 1];
     Object.assign(sample.style, { left: `${kept.left}px`, width: `${kept.width}px`, top: `${kept.top + kept.height * down / 100}px` });
   }
@@ -226,8 +250,8 @@
     }
   };
 
-  fetch('/static/caption_looks.json').then(response => response.json()).then(known => {
-    looks = known;
+  Promise.all(['caption_looks', 'anim_constants'].map(name => fetch(`/static/${name}.json`).then(response => response.json()))).then(([known, moves]) => {
+    [looks, animation] = [known, moves];
     places = JSON.parse($('captionPlaces').dataset.places);
     document.querySelectorAll('#captionLooks .mg-choice').forEach(one => letters(one.querySelector('.look-sample'), one.dataset.value, 15, T('Say hello').split(' '), 1));
     sync();

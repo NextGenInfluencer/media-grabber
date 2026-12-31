@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { short, corrected, taken, longer } = require('../static/media_captions.js');
+const { short, shrink, corrected, taken, longer } = require('../static/media_captions.js');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
 for (const { lines, shown } of JSON.parse(read('tests/fixtures/caption_chunks.json'))) {
@@ -15,6 +15,12 @@ assert.deepEqual(corrected(line, ' to  the snow ').words.map(word => [word.start
 const more = corrected(line, 'to the very big show');
 assert.deepEqual([more.words.length, more.words[0].start, Math.round(more.words[4].end * 1000)], [5, 1, 3000]);
 assert.equal(corrected(line, '').text, '');
+
+// A long word gets as much smaller as in the exported video.
+const looks = JSON.parse(read('static/caption_looks.json')), animation = JSON.parse(read('static/anim_constants.json'));
+const parts = JSON.parse(read('tests/fixtures/caption_fit.json')).map(({ rows, em, look, width, height }) => shrink(rows, em, looks[look], width, height, animation));
+assert.deepEqual(parts.map(part => Math.round(part * 1000) / 1000), JSON.parse(read('tests/fixtures/caption_fit_parts.json')));
+assert.deepEqual([parts[0] < 0.85, parts[3]], [true, 1]);
 
 // Listening again for a longer clip, with a translation right away: going back to what was said shows all of it.
 const again = taken({ lines: ['old', 'new'], translated: ['παλιό', 'νέο'], language: 'Greek' });

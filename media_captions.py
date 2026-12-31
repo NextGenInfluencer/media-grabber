@@ -19,7 +19,9 @@ import job_process as subprocess
 from job_process import check_cancelled
 
 LOOKS = json.loads((Path(__file__).resolve().parent / 'static' / 'caption_looks.json').read_text(encoding='utf-8'))
+ANIMATION = json.loads((Path(__file__).resolve().parent / 'static' / 'anim_constants.json').read_text(encoding='utf-8'))
 FIRST_LOOK = next(iter(LOOKS))
+WIDEST_REST, WIDEST = .88, .98      # of the picture: a row, and a row with a word that pops up
 # How far down the captions end, in percent of the height: on a standing video, where they take two rows, and on a lying one.
 # Apps cover the lowest part of a standing one with the name and the text of the post.
 PLACES = {'bottom': (76, 90), 'middle': (56, 54), 'top': (26, 16)}
@@ -162,6 +164,34 @@ def short(lines) -> list[dict]:
     return shown
 
 
+def shrink(rows, em, look, width, height) -> float:
+    """How much smaller these rows have to be, so that nothing leaves the picture at the moment when a word is largest. 1 when they fit.
+
+    ``rows`` are (width, width of the longest word) in pixels, for letters of ``em`` pixels. ``shrink`` in static/media_captions.js does the same.
+    """
+    pop = ANIMATION['word_pop']['scale'] if look.get('word_pop') else 1
+    whole = ANIMATION['bounce']['peak_scale'] if look.get('animation') == 'bounce' else 1
+    pad = 2 * ANIMATION['word_box']['pad_x'] * em if look.get('word_box') else 0
+    largest = max((row + (word + pad) * pop - word) * whole for row, word in rows)
+    edge = 2 * height * (look.get('outline', 0) + look.get('shadow', 0)) / 360
+    return min(1, WIDEST_REST * width / max(row for row, _ in rows), max(.1, WIDEST * width - edge) / largest)
+
+
+def fitted(cue, style, width, height) -> dict:
+    """The caption, with smaller letters when a long word would be cut off."""
+    import captions
+    size = whole = {**captions.DEFAULT_STYLE, **style}['size']
+    for _ in range(4):
+        rows = captions.layout_rows(cue, {**captions.DEFAULT_STYLE, **style, 'size': size}, width, height)
+        size = min(size, *(row['size'] for row in rows))  # a word without a break is made to fit there, but not for when it pops
+        part = shrink([(row['width'], max(box['width'] for box in row['word_boxes']) if row['word_boxes'] else row['width']) for row in rows],
+                      height * min(row['size'] for row in rows) / 100, style, width, height)
+        if part > .995:
+            break
+        size *= part
+    return cue if size > whole * .995 else {**cue, 'style_override': {'size': round(size, 3)}}
+
+
 def srt(lines) -> str:
     from media_tools import format_srt_timestamp
     return segments_to_srt(lines, format_srt_timestamp)
@@ -173,6 +203,7 @@ def drawn(lines, look, place, width, height, work_dir) -> str:
     cues = short(lines)
     duration = cues[-1]['end'] + 1 if cues else 1
     style = {**LOOKS[look], 'position': PLACES[place][0 if height > width else 1], 'greek_match': True}
+    cues = [fitted(cue, style, int(width), int(height)) for cue in cues]
     project = captions.validate_edit({'cues': cues, 'style': style}, duration) | {'width': int(width), 'height': int(height), 'duration': duration}
     captions.gather_fonts(Path(work_dir))
     name = f'{uuid.uuid4().hex}.ass'
