@@ -109,7 +109,9 @@ def _part(number, total, path, info, choices: Choices, look, encoder, work_dir, 
         filters = media_tools.shape_filters(path, info, choices, look['plans'][number - 1], [], encoder, work_dir, tell)
         filters += creator_composition.video_fx_chain(choices.effects)
         filters += [f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos', f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2',
-                    'setsar=1', f'fps={rate}:start_time=0', 'tpad=stop_mode=clone:stop=-1', 'format=yuv422p10le' if choices.format == 'mov_prores' else 'format=yuv420p']
+                    'setsar=1', f'fps={rate}:start_time=0', 'tpad=stop_mode=clone:stop=-1',
+                    # Players expect the HD colours from 720 lines on, but FFmpeg writes the older ones when it turns a picture into video.
+                    *(['scale=out_color_matrix=bt709:out_range=tv'] if info['picture'] and height >= 720 else []), 'format=yuv422p10le' if choices.format == 'mov_prores' else 'format=yuv420p']
         out += ['-map', '0:v:0', '-vf', ','.join(filters)]
     if not silent:
         if not has_sound:

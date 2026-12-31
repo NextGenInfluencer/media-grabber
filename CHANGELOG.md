@@ -28,6 +28,7 @@
 - **An exact resolution:** 4K, 1080p, 720p, 480p, or your own width and height.
 - **More formats:** WebP for pictures, WebM and MOV (H.264) for videos, M4A and FLAC for sound.
 - **Remove the sound, or change its volume.**
+- **Photos of an iPhone (HEIC) can be opened,** also to join them with videos. They keep their full colours.
 - Click the trim bar to jump to that moment.
 - The Library also shows WAV, M4A and FLAC files.
 - HDR videos from a phone get normal colours here too, also in saved frames and in H.264 copies of downloads.

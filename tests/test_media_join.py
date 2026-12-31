@@ -1,5 +1,6 @@
 """Media Tools: cutting without encoding again, and joining several files into one."""
 import tests._isolation  # Must precede application imports.
+import io
 import json
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import imageio_ffmpeg
-from PIL import Image
+from PIL import Image, ImageCms
 
 import app_local
 import export_size
@@ -135,6 +136,34 @@ class JoinTests(Files):
         saved, info, _ = self.join(photo, self.blue, format='mp4')
         self.assertEqual((info['width'], info['height']), (640, 1024))
         self.assertEqual([self.colour_at(saved, 1, spot) for spot in ((.05, .95), (.95, .05))], [0, 1], 'all of it, and not one tile')
+
+    def test_a_photo_of_a_phone_keeps_its_colours(self):
+        """Its colours are Display P3. Seen as normal ones without a conversion they would be paler."""
+        photo = Path(__file__).resolve().parent / 'fixtures' / 'tiles.heic'
+        profile = export_size.colour_profile(photo)
+        stored = self.work / 'stored.png'
+        ffmpeg('-i', photo, '-frames:v', '1', stored)
+        with Image.open(stored) as opened:
+            raw = opened.convert('RGB')
+        wanted = ImageCms.profileToProfile(raw, ImageCms.ImageCmsProfile(io.BytesIO(profile)), ImageCms.createProfile('sRGB'), renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
+        spots = [(20, 300), (20, 700), (620, 512), (330, 30)]
+        moved = max(abs(a - b) for spot in spots for a, b in zip(raw.getpixel(spot), wanted.getpixel(spot)))
+        self.assertGreater(moved, 10, 'the two differ enough to tell')
+        for output_format in ('png', 'jpg', 'webp', 'mp4'):
+            with self.subTest(output_format):
+                made = self.join(photo, self.blue, format='mp4')[0] if output_format == 'mp4' else \
+                    media_tools.export_file(str(photo), media_tools.read_choices({'format': output_format}), str(self.folder), 'photo', str(self.work))
+                if output_format == 'mp4':
+                    ffmpeg('-ss', 1, '-i', made, '-frames:v', '1', '-vf', 'scale=in_color_matrix=bt709', self.work / 'seen.png')
+                    made = self.work / 'seen.png'
+                with Image.open(made) as opened:
+                    self.assertNotIn('icc_profile', opened.info)
+                    seen = opened.convert('RGB')
+                off = max(abs(a - b) for spot in spots for a, b in zip(seen.getpixel(spot), wanted.getpixel(spot)))
+                self.assertLessEqual(off, 6)
+        broken = self.folder / 'broken.heic'
+        broken.write_bytes(photo.read_bytes().replace(b'rXYZ', b'xxxx'))
+        self.assertNotEqual(export_size.one_picture(str(broken), export_size.inspect(broken), str(self.work)), str(broken), 'a damaged profile is no reason to refuse it')
 
     def test_the_sound_stays_with_its_file(self):
         saved, info, _ = self.join(self.blue, self.red, format='mp4')

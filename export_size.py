@@ -4,6 +4,8 @@ A share is a share of the original file. Only a GIF is compared with the same GI
 because GIFs are so much bigger than videos that a share of the video would leave a stamp.
 The estimate on the screen and the export both use ``plan``, so they cannot disagree.
 """
+import io
+import logging
 import math
 import os
 from pathlib import Path
@@ -12,12 +14,14 @@ import tempfile
 import uuid
 
 import imageio_ffmpeg
-from PIL import Image
+from PIL import Image, ImageCms
 
 import job_process as subprocess
 from media_export import GIF_COLOURS, GIF_DRAWING, VERTICAL
 import upscale
 import upscale_video
+
+log = logging.getLogger(__name__)
 
 SHARES = {'none': None, 'half': 0.5, 'quarter': 0.25, 'tenth': 0.1}  # None is "High quality"
 VIDEO_FORMATS = {'mp4', 'mp4_hevc', 'mov', 'mkv', 'avi', 'webm'}
@@ -85,13 +89,46 @@ def inspect(path, size=None, whole=True):
     return info
 
 
+PHONE_TYPES = {'.heic', '.avif'}  # FFmpeg reads their pictures, and forgets which colours they are in
+
+
+def colour_profile(path):
+    """The ICC profile in a HEIC or AVIF photo, or None. Photos of an iPhone have more vivid colours than the normal ones (Display P3)."""
+    with open(path, 'rb') as file:
+        head = file.read(1_000_000)
+    for found in re.finditer(b'colr(?:prof|rICC)', head):
+        length = int.from_bytes(head[max(0, found.start() - 4):found.start()], 'big')
+        profile = head[found.end():found.start() - 4 + length]
+        if len(profile) == length - 12 >= 128 and profile[36:40] == b'acsp':
+            return profile
+    return None
+
+
 def one_picture(path, info, folder):
-    """A photo that is stored in tiles as one picture in ``folder``, because FFmpeg allows no filters where it puts tiles together. Any other file stays."""
-    if not info.get('tiles'):
+    """A photo of a phone as one plain picture in ``folder``, in normal colours (sRGB), which look the same on every site and in a video.
+
+    FFmpeg allows no filters where it puts the tiles of a photo together. Any other file stays.
+    """
+    profile = colour_profile(path) if info['picture'] and Path(path).suffix.lower() in PHONE_TYPES else None
+    if not info.get('tiles') and not profile:
         return path
     whole = Path(folder) / f'{uuid.uuid4().hex}.png'
     _ffmpeg('-i', str(path), '-frames:v', '1', str(whole))
-    return str(whole) if whole.is_file() else path
+    if not whole.is_file():
+        return path
+    if profile:
+        try:
+            with Image.open(whole) as opened:
+                clear = opened.getchannel('A') if 'A' in opened.getbands() else None
+                normal = ImageCms.profileToProfile(opened.convert('RGB'), ImageCms.ImageCmsProfile(io.BytesIO(profile)), ImageCms.createProfile('sRGB'),
+                                                   renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
+            if clear:
+                normal.putalpha(clear)
+            normal.info.clear()
+            normal.save(whole, compress_level=1)
+        except (ImageCms.PyCMSError, OSError) as error:  # a damaged profile: the photo is still worth more than an error
+            log.warning('The colours of this photo stay as they are stored: %s', error)
+    return str(whole)
 
 
 def _on_its_side(path):
