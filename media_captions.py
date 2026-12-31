@@ -51,6 +51,7 @@ def listen(path, cut, work_dir, say) -> list[dict]:
         text = str(segment.get('text') or '').strip()
         start, end = max(float(segment['start']), lines[-1]['end'] if lines else 0), float(segment['end'])
         if text and end > start:
+            end = max(end, start + .01)
             heard = [{'start': float(word['start']), 'end': float(word['end']), 'text': str(word['word']).strip()} for word in segment.get('words') or [] if str(word['word']).strip()]
             lines.append(timed({'start': start, 'end': end, 'text': text, 'words': heard}))
     if not lines:
@@ -88,10 +89,15 @@ def timed(line) -> dict:
             texts = [word['text'] for word in words]
         else:
             words = distribute_words_in_cue(texts, start, end)
+    # Whisper gives some words no length, also several in a row. Each gets a moment, and leaves room for those after it.
+    moment = min(.01, (end - start) / max(1, len(texts)))
+    if moment < .002:  # too short to say when each word is heard
+        words, texts, moment = [{'start': start, 'end': end}], [line['text']], end - start
     kept, at = [], start
-    for word, text in zip(words, texts):
-        first = min(max(at, word['start']), end - .001)
-        at = min(end, max(first + .001, word['end']))
+    for left, (word, text) in zip(range(len(texts), 0, -1), zip(words, texts)):
+        latest = end - moment * left
+        first = min(max(at, word['start']), latest)
+        at = min(max(first + moment, word['end']), latest + moment)
         kept.append({'start': round(first, 3), 'end': round(at, 3), 'text': text})
     return {'start': round(start, 3), 'end': round(end, 3), 'text': line['text'], 'words': kept}
 
@@ -151,8 +157,8 @@ def short(lines) -> list[dict]:
         for number, group in enumerate(groups):
             following = groups[number + 1][0]['start'] if number + 1 < len(groups) else line['end']
             end = following if following - group[-1]['end'] <= PAUSE else group[-1]['end']
-            shown.append({'start': group[0]['start'], 'end': max(end, group[0]['start'] + .01), 'text': joined.join(word['text'] for word in group),
-                          'words': group if joined else []})
+            shown.append({'start': group[0]['start'], 'end': max(end, min(group[0]['start'] + .01, following)), 'text': joined.join(word['text'] for word in group),
+                          'words': group if joined and not any(' ' in word['text'] for word in group) else []})
     return shown
 
 

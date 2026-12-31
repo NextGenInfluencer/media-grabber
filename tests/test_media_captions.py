@@ -53,6 +53,24 @@ class LineTests(unittest.TestCase):
         more = media_captions.timed({**line, 'text': 'to the very big show'})
         self.assertEqual((len(more['words']), more['words'][0]['start'], more['words'][-1]['end']), (5, 2.5, 3.8))
 
+    def test_words_without_a_length(self):
+        import captions
+
+        def heard(start, end, *words):
+            return {'start': start, 'end': end, 'text': ' '.join(word for word, _, _ in words), 'words': [{'word': word, 'start': a, 'end': b} for word, a, b in words]}
+        many = [(f'w{number}', 2, 2) for number in range(9)]
+        for name, segments in {
+                'together at the end': [heard(0, 2, ('one', 0, 1), *many), heard(2, 3, ('next', 2, 3))],
+                'together at the start': [heard(1, 3, *((word, 1, 1) for word, _, _ in many), ('last', 1, 3))],
+                'at the same time after a sentence': [heard(0, 1, ('So.', .5, .5), ('Yes!', .5, .5), ('No?', .5, .5), ('Well', .5, 1))],
+                'in a moment': [heard(5, 5.004, *many), heard(5.004, 6, ('next', 5.004, 6))]}.items():
+            with self.subTest(name):
+                lines = self.listen({'segments': segments})
+                lines = media_captions.read(json.dumps(lines))  # as the page sends them back
+                self.assertEqual(' '.join(line['text'] for line in lines), ' '.join(segment['text'] for segment in segments))
+                cues = captions.validate_edit({'cues': media_captions.short(lines), 'style': {}}, 10)['cues']
+                self.assertEqual(' '.join(cue['text'] for cue in cues), ' '.join(segment['text'] for segment in segments))
+
     def test_a_language_without_spaces(self):
         line = self.listen({'segments': [said(0, 4, 'これはとても長い日本語の文です', ['これは', 'とても', '長い', '日本語の', '文です'])]})
         shown = media_captions.short(line)

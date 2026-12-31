@@ -19,8 +19,8 @@
       }
       groups.forEach((group, number) => {
         const following = groups[number + 1]?.[0].start ?? line.end, last = group.at(-1).end;
-        shown.push({ start: group[0].start, end: Math.max(following - last <= PAUSE ? following : last, group[0].start + 0.01),
-          text: group.map(word => word.text).join(joined), words: joined ? group : [] });
+        shown.push({ start: group[0].start, end: Math.max(following - last <= PAUSE ? following : last, Math.min(group[0].start + 0.01, following)),
+          text: group.map(word => word.text).join(joined), words: joined && !group.some(word => word.text.includes(' ')) ? group : [] });
       });
     }
     return shown;
