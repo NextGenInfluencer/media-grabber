@@ -59,6 +59,7 @@
   "yt-dlp"
  ],
  "python": [
+  ": Tile Grid:",
   "!is_live & duration <= 1200",
   "\"; next line: \"",
   "# HTTP Cookie File",
