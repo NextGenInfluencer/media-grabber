@@ -681,7 +681,7 @@ def estimate_export():
         wanted = export_size.plan(info, output_format, form.get('compress'), resize=resize, follow=follow,
                                   start=parse_time_seconds(form.get('trimStart')), end=parse_time_seconds(form.get('trimEnd')),
                                   grain=float(form.get('film_grain') or 0), larger=upscale.factor(form.get('upscale')),
-                                  turn=picture['turn'], box=picture['box'], size=picture['size'], mute=form.get('mute') == 'true')
+                                  turn=picture['turn'], box=picture['box'], size=picture['size'], mute=form.get('mute') == 'true', captions=form.get('burn_subtitles') == 'true')
         text = export_size.describe(info, wanted, output_format)
         video = None  # what making a video larger takes on this PC
         if wanted.get('larger') and not info['picture']:

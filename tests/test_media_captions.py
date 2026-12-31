@@ -11,6 +11,7 @@ import imageio_ffmpeg
 from PIL import Image
 
 import app_local
+import export_size
 import media_captions
 import media_tools
 
@@ -37,7 +38,7 @@ class LineTests(unittest.TestCase):
 
     def test_a_few_words_at_a_time(self):
         shown = media_captions.short(self.listen())
-        self.assertEqual([cue['text'] for cue in shown], ['Hello there my', 'friends,', 'welcome back', 'to the show'])
+        self.assertEqual([cue['text'] for cue in shown], ['Hello there my', 'friends, welcome', 'back', 'to the show'])
         for before, after in zip(shown, shown[1:]):
             self.assertLessEqual(before['end'], after['start'] + 1e-6)
 
@@ -126,6 +127,11 @@ class ExportTests(unittest.TestCase):
         self.assertIn('00:00:00,500 --> 00:00:01,500\nCorrected words', text)
         self.assertTrue(self.rows(saved, .8)[0])
         self.assertFalse(self.rows(saved, 2)[0])
+
+    def test_a_plain_video_gets_room_for_the_letters(self):
+        info = export_size.inspect(self.video)
+        plain, written = (export_size.plan(info, 'mp4', 'none', captions=captions)['bytes'] for captions in (False, True))
+        self.assertAlmostEqual((written - plain) * 8 / info['seconds'] / 1000, 360 * 640 * 25 * .03 / 1000, delta=1)
 
     def test_the_translation_is_written(self):
         from ai_core import translate

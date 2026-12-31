@@ -24,6 +24,8 @@ FIRST_LOOK = next(iter(LOOKS))
 # Apps cover the lowest part of a standing one with the name and the text of the post.
 PLACES = {'bottom': (76, 90), 'middle': (56, 54), 'top': (26, 16)}
 MOST_WORDS, MOST_LETTERS = 4, 20    # what is shown at once
+ENDS_SENTENCE = r'[.!?…。！？]$'       # these end what is shown, and a comma does when it leaves no word alone
+ENDS = r'[.!?…,;:。！？、]$'
 PAUSE = 0.5                         # seconds without speech that end what is shown
 MOST_LINES = 5000
 
@@ -142,7 +144,7 @@ def short(lines) -> list[dict]:
             now = groups[-1] if groups else []
             text = joined.join([*(one['text'] for one in now), word['text']])
             full = len(text) > most or (joined and len(now) >= MOST_WORDS)
-            if now and not full and word['start'] - now[-1]['end'] <= PAUSE and not re.search(r'[.!?…,;:。！？、]$', now[-1]['text']):
+            if now and not full and word['start'] - now[-1]['end'] <= PAUSE and not re.search(ENDS if len(now) > 1 else ENDS_SENTENCE, now[-1]['text']):
                 now.append(word)
             else:
                 groups.append([word])

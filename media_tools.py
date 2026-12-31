@@ -259,7 +259,7 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
         info[output_format] = export_size.sample(path, info, output_format)
     wanted = export_size.plan(info, output_format, choices.compress, resize=choices.resize, follow=choices.follow,
                               start=choices.start, end=choices.end, grain=choices.effects.get('film_grain', 0), larger=larger,
-                              turn=choices.turn, box=choices.box, size=choices.size, mute=choices.mute)
+                              turn=choices.turn, box=choices.box, size=choices.size, mute=choices.mute, captions=choices.burn_subtitles)
 
     # The part is cut out while it is encoded, so the picture is encoded only once.
     trims = bool(choices.start) or choices.end is not None

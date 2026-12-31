@@ -2108,6 +2108,7 @@
             }
             body.set('compress', sizeChoice.value);
             body.set('autocrop', document.getElementById('convAutoCrop').checked);
+            body.set('burn_subtitles', document.getElementById('convBurnSubtitles').checked);
             if (typeof file === 'string') {
                 body.set('source_path', file);
             } else if (file) {

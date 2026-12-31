@@ -14,7 +14,7 @@
       for (const word of line.words) {
         const now = groups.at(-1) ?? [], last = now.at(-1);
         const full = [...now.map(one => one.text), word.text].join(joined).length > most || (joined && now.length >= MOST_WORDS);
-        if (last && !full && word.start - last.end <= PAUSE && !/[.!?…,;:。！？、]$/.test(last.text)) now.push(word);
+        if (last && !full && word.start - last.end <= PAUSE && !(now.length > 1 ? /[.!?…,;:。！？、]$/ : /[.!?…。！？]$/).test(last.text)) now.push(word);
         else groups.push([word]);
       }
       groups.forEach((group, number) => {

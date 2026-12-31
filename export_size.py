@@ -28,6 +28,7 @@ EFFICIENT_CODECS = {'hevc', 'vp9', 'av1', 'vvc'}
 PRORES_BITS = 3.1       # per pixel, measured with prores_ks profile 3
 MUCH_ENOUGH = 0.35      # bits per pixel; more is not visible in H.264
 TOO_THIN = 0.045        # bits per pixel below which a smaller picture looks better
+FOR_CAPTIONS = 0.03     # bits per pixel that sharp letters need on top, also when the video itself is very plain
 AT_LEAST = 0.012        # bits per pixel that encoders use even at their lowest rate, measured
 LEAST_SOUND = 32        # kbit/s
 GIF_FPS = 15
@@ -155,7 +156,7 @@ def sized(width, height, size, step=1):
 
 
 def plan(info, output_format, choice, *, resize='none', follow=False, start=None, end=None, grain=0, larger=None,
-         turn=0, box=None, size=None, mute=False):
+         turn=0, box=None, size=None, mute=False, captions=False):
     """What to aim for. The format 'copy' only cuts, see ``media_tools``. ``bytes`` is the expected size, or None when nobody can tell.
 
     ``target`` is set when the export has to be fitted to that size. ``scale`` is how much smaller
@@ -248,7 +249,8 @@ def plan(info, output_format, choice, *, resize='none', follow=False, start=None
         if size:  # fewer pixels need less, and enlarged ones hold little that is new
             factor *= (pixels / before) ** (0.75 if pixels < before else 0.5)
         most = pixels * info['fps'] * seconds * MUCH_ENOUGH / 8
-        result['bytes'] = result['target'] = min(original * factor, max(most, original * 0.1))
+        letters = pixels * info['fps'] * seconds * FOR_CAPTIONS / 8 if captions else 0
+        result['bytes'] = result['target'] = min(original * factor + letters, max(most, original * 0.1))
     else:
         # Nothing gets smaller than the lowest rate of the smallest picture, so promise that instead.
         smallest = 1 if size else min(1, SMALLEST_VIDEO / min(width, height))
