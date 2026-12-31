@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.4.0] - Unreleased
+
+### Captions Studio
+- **Follow a face with the whole video.** Under **Shape**, next to Fit, tick **Follow a face**, and the crop moves so that the person stays in the picture. You see it in the preview while you edit, and the exported video is the same.
+- Choose who to follow, as in Media Tools: the biggest face, someone you click on, the person on the left or on the right, both people, or two people stacked. For someone you click on, the picture is shown whole until you have clicked.
+- It works in every shape and with several clips. You can cut, move, speed up or reverse them afterwards. A tall video in a wide or square shape is followed up and down.
+- The app looks for faces once for each file. After that you can change who to follow at any time without waiting.
+- Stickers, blurs and hidden faces that follow a face stay on it when the crop moves. With two people stacked, check them where one clip changes into the next.
+
 ## [v1.3.1] - 2026-12-31
 
 ### Setting up subtitles and translation

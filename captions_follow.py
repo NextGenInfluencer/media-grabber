@@ -145,8 +145,11 @@ def register_follow_routes(bp, studio):
 
             def work(d, f):
                 report = studio.progress_reporter(d, 'Following it through the video…', 1)
-                track = track_of(d, f, begin, end, small_size(d), picks, report)
-                d['followed'] = dict(token=str(sent.get('token'))[:40], track=keep(track, f), since=begin, kind=track['kind'])
+                track, since = track_of(d, f, begin, end, small_size(d), picks, report), begin
+                if d.get('studio') and (video := follow_clips.Pictures(d['studio']['settings'], d['studio']['assets'], f)).stacked:
+                    # With one person above the other the same face can be in both halves. Laid out anew, the track has both places.
+                    track, since = follow_clips.moved(track, begin, [], video, video)[0], 0.0
+                d['followed'] = dict(token=str(sent.get('token'))[:40], track=keep(track, f), since=since, kind=track['kind'])
                 d['_completion_notice'] = 'It is followed now.'
                 forget_unused(d, f, time.time() - 86400)
             return launch(project, 'Following it through the video…', work)

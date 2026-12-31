@@ -17,6 +17,7 @@ import numpy as np
 import caption_layers
 import composition_render
 import creator_composition as model
+import crop_follow
 import export_size
 import face_track
 
@@ -44,12 +45,26 @@ def _facts(path, known={}):
     return known[key]
 
 
+def film_used(settings, assets, folder):
+    """Which seconds of which files the main video shows, {file: [from, to]}, when its crop follows a face."""
+    used = {}
+    if crop_follow.active({**model.DEFAULTS, **settings}):
+        pictures = Pictures(settings, assets, folder)
+        for strip in pictures.strips:
+            for _, _, low, high, file in pictures._runs(strip, strip.start, strip.start + strip.duration + pictures.overlap):
+                before = used.setdefault(file, [low, high])
+                used[file] = [min(low, before[0]), max(high, before[1])]
+    return used
+
+
 class Pictures:
     """Which picture of which file the main video shows at every moment, and where in the frame it lies."""
 
     def __init__(self, settings, assets, folder):
         settings = {**model.DEFAULTS, **settings}
         self.settings, self.assets, self.folder = settings, assets, folder
+        self.chosen = crop_follow.active(settings)
+        self.stacked = bool(self.chosen) and self.chosen['who'] == crop_follow.STACKED
         self.width, self.height = model.frame_size(settings)
         plan = composition_render._plan(dict(settings=settings, assets=assets), folder)
         self.length, self.overlap = plan.duration, 0.0
@@ -94,7 +109,7 @@ class Pictures:
                      facts['width'], facts['height'], asset['kind'], facts.get('seconds') or 0.0, repeats, steady)
 
     def same_as(self, other):
-        keys = ('fit', 'x', 'y', 'zoom', 'keyframe_end_x', 'keyframe_end_y')
+        keys = ('fit', 'follow', 'x', 'y', 'zoom', 'keyframe_end_x', 'keyframe_end_y')
         return (self.strips, self.width, self.height, self.overlap, self.slides, round(self.length, 3)) == (other.strips, other.width, other.height, other.overlap, other.slides, round(other.length, 3)) \
             and all(self.settings[key] == other.settings[key] for key in keys)
 
@@ -132,11 +147,27 @@ class Pictures:
             found[times >= strip.start + strip.duration + (self.overlap if number < len(self.strips) - 1 else 0) - 1e-6] = -1
         return found
 
-    def lies(self, strip, times, pushed=True):
+    def _corner(self, strip, times, half):
+        """How large a pixel of the clip is in the frame, and where the clip's corner lies, before any zoom. ``half`` counts only in a stacked frame."""
+        s, w, h, top = self.settings, self.width, self.height, 0
+        crop = crop_follow.of(self.assets, self.folder, self.chosen, strip.file) if self.chosen else None
+        if self.stacked:
+            upper, lower, _ = crop_follow.halves(h)
+            h, top = (lower, upper) if half else (upper, 0)
+        scale = (max if s['fit'] == 'fill' else min)(w / strip.width, h / strip.height)
+        wide, high = strip.width * scale, strip.height * scale
+        if self.stacked and not crop:
+            return scale, -float(crop_follow.corner(crop_follow.RESTS[half], wide, w)), top - (high - h) / 2
+        if not crop or not (self.stacked or crop.found):
+            return scale, (w - wide) * s['x'] / 100, (h - high) * s['y'] / 100
+        numbers = crop_follow.shown(crop, strip.source, strip.speed, np.asarray(times, float) - strip.start + 0.5 / RATE, strip.length, strip.repeats)
+        x, y = crop.tracks[half]
+        return scale, -crop_follow.corner(x[numbers], wide, w), top - crop_follow.corner(y[numbers], high, h)
+
+    def lies(self, strip, times, pushed=True, half=0):
         """How large a pixel of the clip is in the frame at each time, and where the clip's corner lies, in pixels."""
         s, w, h = self.settings, self.width, self.height
-        scale = (max if s['fit'] == 'fill' else min)(w / strip.width, h / strip.height)
-        left, top = (w - strip.width * scale) * s['x'] / 100, (h - strip.height * scale) * s['y'] / 100
+        scale, left, top = self._corner(strip, times, half)
         moves = s['keyframe_end_x'] != s['x'] or s['keyframe_end_y'] != s['y']
         times = np.asarray(times, float)
         if pushed:  # by a change in which one clip slides in and the other out
@@ -148,9 +179,21 @@ class Pictures:
 
     def seen(self, strip, times):
         """Which part of the clip's picture is inside the frame: left, top, right and bottom, each from 0 to 1."""
-        scale, left, top = self.lies(strip, times)
-        return np.stack([np.clip(value, 0, 1) for value in (-left / scale / strip.width, -top / scale / strip.height,
-                                                            (self.width - left) / scale / strip.width, (self.height - top) / scale / strip.height)], 1)
+        if self.stacked:
+            # Both halves together: what either of them shows.
+            parts = [self._part(strip, times, half, *band) for half, band in enumerate(self.bands())]
+            return np.concatenate([np.minimum(*parts)[:, :2], np.maximum(*parts)[:, 2:]], 1)
+        return self._part(strip, times, 0, 0, self.height)
+
+    def bands(self):
+        """From which to which row of the frame each half goes."""
+        upper = crop_follow.halves(self.height)[0]
+        return (0, upper), (upper, self.height)
+
+    def _part(self, strip, times, half, first, last):
+        scale, left, top = self.lies(strip, times, half=half)
+        return np.stack([np.clip(value, 0, 1) for value in (-left / scale / strip.width, (first - top) / scale / strip.height,
+                                                            (self.width - left) / scale / strip.width, (last - top) / scale / strip.height)], 1)
 
     def parts(self, start, end):
         """Which seconds of which files play from ``start`` to ``end``, as clip_follow keeps them."""
@@ -229,6 +272,9 @@ def _rows(track, since, pictures, only=None):
             continue
         file, seconds = pictures.seconds(strip, times[mine])
         scale, left, top = pictures.lies(strip, times[mine])
+        if pictures.stacked:
+            low = y[mine] / 100 * pictures.height >= pictures.bands()[1][0]
+            scale, left, top = (np.where(low, below, above) for above, below in zip((scale, left, top), pictures.lies(strip, times[mine], half=1)))
         rows = np.zeros((len(mine), 7))
         rows[:, SECOND], rows[:, TURN], rows[:, DOUBT], rows[:, GONE] = seconds, turn[mine], doubts[numbers[mine]], size[mine] == 0
         rows[:, X] = (x[mine] / 100 * pictures.width - left) / scale / strip.width
@@ -312,7 +358,7 @@ def _picked(track, picks, pictures):
             continue
         strip = pictures.strips[number]
         file, second = pictures.seconds(strip, np.array([at]))
-        scale, left, top = pictures.lies(strip, np.array([at]))
+        scale, left, top = pictures.lies(strip, np.array([at]), half=int(pictures.stacked and y / 100 * pictures.height >= pictures.bands()[1][0]))
         one = [file, round(float(second[0]), 3), round(float((x / 100 * pictures.width - left[0]) / scale[0] / strip.width), 4), round(float((y / 100 * pictures.height - top[0]) / scale[0] / strip.height), 4)]
         if not any(other[0] == file and abs(other[1] - one[1]) < 0.05 for other in found):
             found.append(one)
@@ -330,6 +376,8 @@ def _picks_now(picked, pictures):
                 continue
             at = times[off.argmin()]
             scale, left, top = pictures.lies(strip, np.array([at]))
+            if pictures.stacked and not 0 <= across * strip.width * scale[0] + left[0] <= pictures.width:
+                scale, left, top = pictures.lies(strip, np.array([at]), half=1)
             x, y = (across * strip.width * scale[0] + left[0]) / pictures.width * 100, (down * strip.height * scale[0] + top[0]) / pictures.height * 100
             if 0 <= x <= 100 and 0 <= y <= 100:
                 picks.append([round(float(at), 3), round(float(x), 2), round(float(y), 2)])
@@ -344,6 +392,7 @@ def moved(track, since, picks, old, new):
     times = np.arange(count) / RATE
     which = new.which(times)
     x, y, size, turn = np.zeros(count), np.zeros(count), np.zeros(count), np.zeros(count)
+    twice = {}  # in a stacked frame, the place in the other half
     doubt, shots, starts_again = np.zeros(count, bool), np.zeros((count, 2), int) - 1, set()
 
     def look_up(strip, mine):
@@ -368,9 +417,15 @@ def moved(track, since, picks, old, new):
         # Where it was not in the picture, more of the picture may be seen now than was looked at then.
         seen = new.seen(strip, times[mine])
         more = (seen[:, :2] < rows[:, X:Y + 1] - 0.02).any(1) | (seen[:, 2:] > rows[:, SIZE:TURN + 1] + 0.02).any(1)
-        scale, left, top = new.lies(strip, times[mine])
-        found = np.stack([(rows[:, X] * strip.width * scale + left) / new.width * 100, (rows[:, Y] * strip.height * scale + top) / new.height * 100,
-                          rows[:, SIZE] * strip.width * scale / new.width * 100 * larger, rows[:, TURN]])
+        def place(half):
+            scale, left, top = new.lies(strip, times[mine], half=half)
+            return np.stack([(rows[:, X] * strip.width * scale + left) / new.width * 100, (rows[:, Y] * strip.height * scale + top) / new.height * 100,
+                             rows[:, SIZE] * strip.width * scale / new.width * 100 * larger, rows[:, TURN]])
+        found = place(0)
+        if new.stacked:
+            found, second = _in_halves(found, place(1), new)
+            for at in np.flatnonzero((second[2] > 0) & ~gone):
+                twice[int(mine[at])] = [round(float(value), 2) for value in second[:3, at]]
         return np.where(gone, 0, found), (rows[:, DOUBT] > 0) | gone & more, shot, seconds
 
     for number, strip in enumerate(new.strips):
@@ -395,12 +450,28 @@ def moved(track, since, picks, old, new):
                 places, unclear = look_up(new.strips[one], here)[:2]
                 doubt[here] |= unclear
                 _both_places(here, places, (x, y, size, turn), also, new, int(np.argmax(which == coming)))
+                if new.stacked:
+                    doubt[here] = True  # up to four places at once: more than a track can hold, so somebody has to look
+    also.update({str(at): place for at, place in twice.items() if str(at) not in also})
     picked = _picked(track, picks, old)
     done = dict(kind=track['kind'], rate=RATE, also=also, shape=round(new.width / new.height, 5), x=x.round(2).tolist(), y=y.round(2).tolist(),
                 size=np.where(size > 0, np.maximum(size, 0.01), 0).round(2).tolist(), turn=turn.round(1).tolist(), cuts=sorted(cuts), unsure=face_track._stretches(doubt, RATE),
                 pool={name: [[[round(value, 4) for value in row[:5]] + [int(row[DOUBT] > 0), int(row[GONE] > 0)] for row in run.tolist()] for run in runs] for name, runs in pool.items()},
                 picked=picked)
     return done, _picks_now(picked, new)
+
+
+def _in_halves(upper, lower, pictures):
+    """Where a thing is in a stacked frame: its place in the half that shows it best, and the one in the other half. A size of 0 means it is not there."""
+    seen, shape = [], pictures.width / pictures.height
+    for (x, y, size, _), (first, last) in zip((upper, lower), pictures.bands()):
+        first, last = first / pictures.height * 100, last / pictures.height * 100
+        across, down = np.minimum(x + size / 2, 100) - np.maximum(x - size / 2, 0), np.minimum(y + size / 2 * shape, last) - np.maximum(y - size / 2 * shape, first)
+        seen.append(np.maximum(across, 0) * np.maximum(down, 0))
+    swap = seen[1] > seen[0] * 1.01
+    main, other = np.where(swap, lower, upper), np.where(swap, upper, lower)
+    main[2], other[2] = np.where(np.maximum(*seen) > 0, main[2], 0), np.where(np.minimum(*seen) > 0, other[2], 0)
+    return main, other
 
 
 def _both_places(numbers, places, main, also, pictures, switch=-1):

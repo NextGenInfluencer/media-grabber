@@ -11,6 +11,7 @@ import re
 import time
 import sys
 import colour_table
+import crop_follow
 import job_process as process
 import urllib.error
 import urllib.parse
@@ -100,6 +101,7 @@ DEFAULTS = dict(shape='portrait', color='#141526', fit='fill', x=50, y=50,
                 visualizer_height=20, visualizer_sensitivity=1, visualizer_color='#bba6ff',
                 sequence=[], sequence_transition='none', sequence_transition_duration=0.5,
                 sound=[],  # the pieces of a main sound that was cut together from several places of its file (main_sound)
+                follow='',  # whose face the crop follows, as the text that crop_follow.py reads
                 grade='',  # further colour changes, as the text that colour_table.py reads
                 volume_line='',  # how loud the main sound is from moment to moment, as the text that volume_points reads
                 rest='last')  # what fills the time after the last clip when clips do not repeat: the last clip, or the plain 'color'
@@ -519,6 +521,7 @@ def validate(settings, source_duration):
     s['sound'] = validate_sound(s['sound'])
     s['volume_line'] = json.dumps(volume_points(s['volume_line']), separators=(',', ':')) if s['volume_line'] else ''
     s['grade'] = colour_table.text_of(colour_table.parse(s['grade']))
+    s['follow'] = crop_follow.text_of(crop_follow.parse(s['follow']))
     if s['rest'] not in {'last', 'color'}:
         raise ValueError('Choose what follows the last clip.')
     if s['shape'] not in {*SHAPES, 'original'} or s['fit'] not in {'fit','fill','blur'}:

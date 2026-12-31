@@ -29,8 +29,10 @@ import clip_follow
 import colour_table
 import composition_render
 import creator_composition as composition_model
+import crop_follow
 import export_size
 import hdr
+import follow_clips
 import job_process as process
 import person_mask
 from assets import hwaccel
@@ -38,6 +40,7 @@ import saved_work
 
 
 TABLES_LOCK = threading.Lock()
+LOOKING = 'Looking for faces...'
 FINDING = 'Cutting out the person…'
 
 
@@ -157,6 +160,7 @@ def register_video_routes(bp, studio):
                 if settings.get('shape') == 'original':
                     settings['own_size'] = own_size(assets, settings, f)
                 clean = composition_model.validate(settings,assets['audio']['duration'])
+                follow_faces(d, clean, assets, f)
                 studio = composition_model.schema(assets,clean,d['style'])
                 duration = composition_model.timeline(clean, assets)[1]
                 if back:
@@ -196,6 +200,12 @@ def register_video_routes(bp, studio):
                 for path in [*added, *(f/name for name in made)]: path.unlink(missing_ok=True)
                 raise
         return work
+
+    def follow_faces(d, settings, assets, f):
+        """Look for faces in what the clips show and was not looked at yet, when the crop follows one."""
+        used = follow_clips.film_used(settings, assets, f)
+        if crop_follow.missing(used, f):
+            crop_follow.complete(used, f, progress_reporter(d, LOOKING, 1))
 
     def files_of(d, named):
         """The entries for the files that the page names, out of everything the project has or had."""
@@ -377,6 +387,8 @@ def register_video_routes(bp, studio):
                 for path in added: path.unlink(missing_ok=True)
                 raise
             keep = request.form.get('keep') == 'true'
+            if not added and crop_follow.missing(follow_clips.film_used(settings, assets, f), f):
+                return launch(data,LOOKING,composition_work(pid,assets,settings,added,back,keep))
             if added or not data['studio']['assets']['audio'].get('duration') or captions_live.note_facts(assets,f):
                 return launch(data,'Getting your clips ready…',composition_work(pid,assets,settings,added,back,keep,backwards))
             # Nothing new to read or copy, so the change is there at once.
@@ -386,6 +398,19 @@ def register_video_routes(bp, studio):
             data['revision'] += 1
             write(data)
             return jsonify(data)
+
+    @bp.get('/api/captions/<pid>/crop')
+    def crop(pid):
+        """Where the crop that follows a face goes, for the preview: for each file of a clip the middle of the crop on each of its pictures."""
+        with lock:
+            studio = read(pid).get('studio') or {}
+        chosen, files = crop_follow.active({**composition_model.DEFAULTS, **studio.get('settings', {})}), {}
+        for key, asset in studio.get('assets', {}).items() if chosen else ():
+            found = crop_follow.of(studio['assets'], folder(pid), chosen, asset['file']) if key not in ('audio', 'music') else None
+            if found:
+                files[asset['file']] = dict(rate=found.rate, first=found.first, width=found.width, height=found.height, found=found.found,
+                                            tracks=[[side.round(4).tolist() for side in track] for track in found.tracks])
+        return jsonify(who=chosen['who'] if chosen else '', files=files)
 
     @bp.post('/api/captions/<pid>/better-clip')
     def better_clip(pid):
@@ -588,6 +613,8 @@ def register_video_routes(bp, studio):
                 raise ValueError('Choose a supported render quality preset.')
             q_spec = composition_model.RENDER_QUALITIES[quality]
             def work(d, f):
+                if d.get('composition') and d.get('studio'):
+                    follow_faces(d, d['studio']['settings'], d['studio']['assets'], f)
                 token = uuid.uuid4().hex[:12]
                 ass = f / (token + '.ass')
                 output = ('check_' if preview else 'captioned_') + token + '.mp4'

@@ -27,15 +27,34 @@ class FaceFinder:
     """YuNet face detector. Returns (centre x, area) with x as a share of the picture width."""
 
     def __init__(self, width, height):
-        self.width = width
+        self.width, self.height = width, height
         # From memory, because OpenCV cannot open paths with non-English letters on Windows.
         model = np.frombuffer(MODEL_FILE.read_bytes(), dtype=np.uint8)
         self.detector = cv2.FaceDetectorYN.create(
             'onnx', model, np.empty(0, dtype=np.uint8), (width, height), MIN_SCORE)
 
     def __call__(self, frame):
+        return [(x, area) for x, _, area in self.places(frame)]
+
+    def places(self, frame):
+        """The same with the height of the centre: (centre x, centre y, area)."""
         faces = self.detector.detect(frame)[1]
-        return [] if faces is None else [((f[0] + f[2] / 2) / self.width, f[2] * f[3]) for f in faces.tolist()]
+        return [] if faces is None else [((f[0] + f[2] / 2) / self.width, (f[1] + f[3] / 2) / self.height, f[2] * f[3]) for f in faces.tolist()]
+
+
+class CutFinder:
+    """Say for one frame after another whether a new shot begins with it."""
+
+    def __init__(self):
+        self.before, self.usual = None, 0.0
+
+    def __call__(self, frame):
+        tiny = cv2.resize(frame, (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
+        change = float(np.abs(tiny - self.before).mean()) if self.before is not None else 0.0
+        cut = change > CUT_LEVEL and change > self.usual * 4
+        self.usual = 0.0 if cut else self.usual * 0.8 + change * 0.2
+        self.before = tiny
+        return cut
 
 
 class Follower:
@@ -84,7 +103,7 @@ class Follower:
         return x
 
 
-def _pair(faces):
+def pair(faces):
     """Top and bottom person for the stacked layout."""
     return (min((x for x, _ in faces if x < 0.60), default=None),
             max((x for x, _ in faces if x > 0.40), default=None))
@@ -147,9 +166,10 @@ def _probe(path):
     return width, height, fps if 1 <= fps <= 120 else 30.0, seconds
 
 
-def _small_frames(path, fps, width, height):
+def small_frames(path, fps, width, height, begin=0, seconds=None):
     """Every frame at a steady rate and a small size, as BGR arrays."""
-    command = [imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-i', path, '-map', '0:v:0',
+    part = [*(['-ss', f'{begin:.4f}'] if begin else []), *(['-t', f'{seconds:.4f}'] if seconds else [])]
+    command = [imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', *part, '-i', path, '-map', '0:v:0',
                '-vf', f'fps={fps}:start_time=0,scale={width}:{height}:flags=fast_bilinear',
                '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-']
     size = width * height * 3
@@ -172,20 +192,16 @@ def _scan(path, mode, target_x, probe, report):
     choose = Follower(mode, target_x)
     every = max(1, round(fps / LOOKS_PER_SECOND))
     tracks = ([], []) if mode == 'split_screen' else ([],)
-    cuts, before, usual, count = [], None, 0.0, 0
-    for frame in _small_frames(path, fps, scan_w, scan_h):
+    cuts, is_cut, count = [], CutFinder(), 0
+    for frame in small_frames(path, fps, scan_w, scan_h):
         check_cancelled()
-        tiny = cv2.resize(frame, (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
-        change = float(np.abs(tiny - before).mean()) if before is not None else 0.0
-        cut = change > CUT_LEVEL and change > usual * 4
-        usual = 0.0 if cut else usual * 0.8 + change * 0.2
-        before = tiny
+        cut = is_cut(frame)
         if cut:
             cuts.append(count)
             choose.new_shot()
         if cut or count % every == 0:
             faces = find(frame)
-            for track, x in zip(tracks, _pair(faces) if mode == 'split_screen' else (choose(faces),)):
+            for track, x in zip(tracks, pair(faces) if mode == 'split_screen' else (choose(faces),)):
                 track.append((count, x))
         count += 1
         if seconds and count % max(1, int(fps * 2)) == 0:
