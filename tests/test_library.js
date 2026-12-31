@@ -1,7 +1,7 @@
 // How the Library piles up posts of one creator that were saved together (static/library.js).
 const assert = require('node:assert/strict');
 require('../static/i18n.js');
-const {toTiles, toCards} = require('../static/library.js');
+const {toTiles, toCards, toCreators, findCreators, pressed, pickTile} = require('../static/library.js');
 const HOUR = 3600, NOW = 1_800_000_000;
 let made = 0;
 const file = (uploader, hoursAgo, extra = {}) => ({name: `${++made}.jpg`, category: 'download', place: 'Instagram', type: 'image', uploader, added: NOW - hoursAgo * HOUR, ...extra});
@@ -28,4 +28,29 @@ assert.deepEqual(outline(many(5, null, 1)), Array(5).fill('Instagram'));
 // Nothing is lost.
 const all = [...many(120, 'ana', 1), ...many(2, 'ben', 1), ...many(7, 'cem', 30)];
 assert.equal(cardsOf(all).flatMap(card => card.tiles || [card]).flat().length, all.length);
+// Everything of one person is one card on the Creators tab, whatever day it was saved.
+const saved = new Map([['1', {handle: 'ana.moves', note: 'Dance covers'}]]);
+const persons = toCreators([file('ben', 1), file('ana', 2, {creator_id: '1'}), file('ana', 400, {creator_id: '1'}), file('ana', 3, {place: 'TikTok'}), file(null, 1), file('x', 1, {category: 'export'})], saved);
+assert.deepEqual(persons.map(one => [one.name, one.place, one.items.length]), [['ben', 'Instagram', 1], ['ana', 'Instagram', 2], ['ana', 'TikTok', 1]]);
+const names = (...how) => findCreators(persons, ...how).map(one => `${one.name} ${one.place}`);
+assert.deepEqual(names('dance ANA'), ['ana Instagram']);
+assert.deepEqual(names('@ana.moves'), ['ana Instagram']);
+assert.deepEqual(names('', 'posts')[0], 'ana Instagram');
+assert.deepEqual(names('', 'name'), ['ana Instagram', 'ana TikTok', 'ben Instagram']);
+// Picking: a click takes a whole tile, again gives it back, and Shift takes everything in between.
+const groups = [['a'], ['b', 'c', 'd'], ['e'], ['f']].map(tile => tile.map(full_path => ({full_path}))), picked = new Map();
+const picks = () => [...picked.keys()].join('');
+pickTile(groups, 1, picked);
+assert.equal(picks(), 'bcd');
+picked.delete('c');
+assert.deepEqual(groups.map(tile => pressed(tile, picked)), ['false', 'mixed', 'false', 'false']);
+pickTile(groups, 1, picked);
+assert.equal(pressed(groups[1], picked), 'true');
+pickTile(groups, 1, picked);
+assert.equal(picks(), '');
+pickTile(groups, 3, picked);
+pickTile(groups, 1, picked, 'f', true);
+assert.equal(picks().split('').sort().join(''), 'bcdef');
+pickTile(groups, 0, picked, 'gone', true);
+assert.equal(picks().length, 6);
 console.log('Library stack checks passed.');

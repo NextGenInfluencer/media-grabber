@@ -159,6 +159,17 @@ def post_type(relative_path):
     return kind, None
 
 
+def creator_home(site_folder, relative_path):
+    """The creator's folder of a download inside its site's folder, or None: ``anna`` for ``anna/Reels/clip.mp4``."""
+    parts = relative_path.replace('\\', '/').split('/')
+    if len(parts) < 2 or parts[0] == DETAILS or parts[0].startswith('Gallery-'):
+        return None
+    # Early versions had one more folder there: Instagram/instagram/<creator>/.
+    if len(parts) > 2 and parts[0].casefold() == site_folder.casefold() and parts[1] != DETAILS and parts[1] not in POST_TYPES:
+        return '/'.join(parts[:2])
+    return parts[0]
+
+
 def is_first_frame(name):
     return os.path.splitext(name)[0].endswith('_first_frame')
 

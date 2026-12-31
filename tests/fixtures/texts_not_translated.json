@@ -275,6 +275,7 @@
   "no message"
  ],
  "scripts": [
+  "lib-ask lib-move",
   "(display-mode: browser)",
   ".14em .45em",
   "0 0 4px {}, 0 0 11px {}",

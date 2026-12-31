@@ -155,7 +155,7 @@ A few things look or sound only nearly the same in the preview. **See it as expo
 
 ## Library
 
-Everything you downloaded or made is in one place. Four or more posts of one creator that you saved together are one card, so a whole profile doesn't bury your other downloads. Click it to see them all. Browse by creator, search, like files, reopen projects and look back through your history. Every file shows where it is saved, with a button that opens its folder, and **Edit in Media Tools** opens it there with one click.
+Everything you downloaded or made is in one place. Four or more posts of one creator that you saved together are one card, so a whole profile doesn't bury your other downloads. Click it to see them all. The **Creators** tab has one card for each person, with everything you saved from them. **Select** picks many files at once, to move them to a creator or folder, delete them, or only take them out of the Library. Search, like files, reopen projects and look back through your history. Every file shows where it is saved, with a button that opens its folder, and **Edit in Media Tools** opens it there with one click.
 
 ![Demo: opening a creator's card in the Library, playing a reel and searching the downloads](assets/demo_library.webp)
 

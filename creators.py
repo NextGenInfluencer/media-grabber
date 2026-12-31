@@ -27,6 +27,7 @@ import requests
 import yt_dlp
 
 import download_support as support
+import library_files
 from media_safety import MEDIA_EXTENSIONS, safe_media_name
 import profile_download
 import saved_work
@@ -387,6 +388,17 @@ def remember_download(url: str, path: str) -> None:
         _remember(site, post_ids(site, url, path))
 
 
+def remember_files(paths: Iterable[str]) -> None:
+    """Record the posts behind downloaded files that are about to be deleted. Versions before the record left some out."""
+    found: dict[str, set[str]] = {}
+    for path in paths:
+        site = next((site for site, name in SITES.items() if name in Path(path).parts), None)
+        if site and saved_work.EXPORTS not in Path(path).parts:
+            found.setdefault(site, set()).update(post_ids(site, _shortcut_link(path), path))
+    for site, ids in found.items():
+        _remember(site, ids)
+
+
 def _remember(site: str, ids: Iterable[str]) -> set[str]:
     """Add ids to the record and return everything recorded for the site."""
     with _lock:
@@ -496,6 +508,52 @@ def creator_files(creator: dict, save_dir: str | os.PathLike, history: list[dict
     return [file for _, file in sorted(dated, reverse=True)]
 
 
+def _handle_of(entry: dict, site: str) -> str:
+    """Who posted a downloaded file by the name that no one else has on the site, or '' when History doesn't say."""
+    try:
+        found, handle, _ = identify((entry.get('profile') or {}).get('url'))
+        if found == site:
+            return handle
+    except CreatorError:
+        pass
+    title = re.fullmatch(r'(?:Video|Photo) by ([\w.]{1,30})', str(entry.get('title') or ''), re.ASCII) if site == 'instagram' else None
+    return title[1].lower() if title else ''
+
+
+def people_of(homes: Iterable[tuple[str, str]], history: list[dict]) -> dict[str, dict]:
+    """``{folder: {'name', 'id'}}`` for ``(site name, folder of a creator)``: what the Library calls the person.
+
+    Folders carry display names, which people change. Folders of one account get one name here, and stay as they are
+    on disk. ``id`` is the saved creator, if it is one.
+    """
+    sites = {name: site for site, name in SITES.items()}
+    folders = {os.path.normcase(home): (sites.get(place), home) for place, home in homes}
+    seen: dict[str, list[str]] = {}
+    newest: dict[str, float] = {}
+    for entry in history:
+        file = '' if entry.get('moved') else str(entry.get('file_path') or '')  # A moved file belongs where the person put it.
+        home = next((parent for parent in (os.path.normcase(str(parent)) for parent in Path(file).parents) if parent in folders), None) if file else None
+        if home:
+            seen.setdefault(home, []).append(_handle_of(entry, folders[home][0] or ''))
+            newest[home] = max(newest.get(home, 0), float(entry.get('timestamp') or 0))
+    rows, groups = _load(), {}
+    for key, (site, home) in folders.items():
+        handles = seen.get(key, [])
+        # A profile's folder also has posts made with others, so the handle has to be that of most files.
+        handle = next((name for name in set(handles) if name and handles.count(name) * 2 > len(handles)), '')
+        name = os.path.basename(home)
+        row = next((row for row in rows if row['site'] == site and handle and row['handle'] == handle), None) or next(
+            (row for row in rows if row['site'] == site and not handle and name.casefold() in _folder_names(row)), None)
+        account = f"{site} {row['handle'] if row else handle}" if row or handle else key
+        groups.setdefault(account, []).append((newest.get(key, 0), name, key, row))
+    people = {}
+    for group in groups.values():
+        name, row = max(group, key=lambda one: one[0])[1], group[0][3]
+        for _, _, key, _ in group:
+            people[folders[key][1]] = {'name': row['name'] if row else name, 'id': row['id'] if row else None}
+    return people
+
+
 def _thumbnails(site: str, files: list[Path]) -> list[dict]:
     """Newest pictures, one per post, so a carousel does not fill the whole card."""
     chosen, seen = [], set()
@@ -535,8 +593,9 @@ def cards(save_dir: str | os.PathLike, history: list[dict], in_list: Iterable[st
         site = _site_of(url)
         if site in known:
             known[site] |= post_ids(site, url)
+    off_the_list = library_files.removed(str(save_dir))
     for creator in _load():
-        files = creator_files(creator, save_dir, history)
+        files = [file for file in creator_files(creator, save_dir, history) if not off_the_list(str(file))]
         picture = picture_path(creator['id'])
         new = _still_new(creator, known)
         for internal in ('waiting', 'found', 'tried', 'seen'):
