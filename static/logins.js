@@ -1,0 +1,104 @@
+/* "Connect Instagram" and "Connect TikTok" under "Login for private posts". The person signs in on the site's own page,
+ * in a window that the app opens. This page only learns whether it worked. */
+(root => {
+  'use strict';
+
+  const SITES = { instagram: 'Instagram', tiktok: 'TikTok' };
+  const LOOK_EVERY = 1000;
+  const $ = id => document.getElementById(id);
+  let looking = null;   // the timer while a login window is open
+
+  const el = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
+
+  /** The site of a link that can be connected, or null. */
+  function siteOf(link) {
+    const first = String(link ?? '').trim().split(/\s+/)[0];
+    if (first.startsWith('@')) return 'instagram';
+    let host = '';
+    try { host = new URL(first).hostname; } catch { return null; }
+    return Object.keys(SITES).find(site => host === `${site}.com` || host.endsWith(`.${site}.com`)) ?? null;
+  }
+
+  /** The buttons under a message that says a login is needed for `link`. */
+  function loginActionsHtml(link) {
+    const has = value => [...$('browser').options].some(option => option.value === value);
+    const site = has('connected') && siteOf(link);
+    const button = (action, text) => `<button type="button" onclick="${action}" class="mg-btn is-small">${text}</button>`;
+    return `<div class="login-actions">${[
+      site && button(`connectLogin('${site}')`, T('Connect {site}', { site: SITES[site] })),
+      has('firefox') && button("chooseLoginSession('firefox')", T('Use my Firefox login')),
+      button("chooseLoginSession('cookies.txt', true)", T('Import cookies.txt')),
+    ].filter(Boolean).join('')}</div>`;
+  }
+
+  function choose(value) {
+    $('browser').value = value;
+    $('browser').dispatchEvent(new Event('change'));   // looks the links up again, also when it was chosen already
+  }
+
+  async function ask(address = '', method = 'GET') {
+    const response = await fetch(`/api/logins${address}`, { method });
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(translateMessage(answer.error) || T('The app did not answer. Try again.'));
+    show(answer);
+    return answer;
+  }
+
+  function show(state) {
+    $('loginMissing').classList.toggle('hidden', state.available);
+    $('loginHelp').classList.toggle('hidden', Object.values(state.sites).some(({ connected }) => connected));   // read once is enough
+    $('loginSites').replaceChildren(...Object.entries(state.sites).map(([site, { name, connected }]) => {
+      const row = el('div', 'login-site'), waiting = state.waiting === site;
+      const icon = el('i', `fa-brands fa-${site}`);
+      icon.setAttribute('aria-hidden', 'true');
+      const text = waiting ? T('Sign in, in the window that opened. It closes by itself.') : connected ? T('Connected') : T('Not connected');
+      const button = Object.assign(el('button', 'mg-btn is-small', connected ? T('Disconnect') : T('Connect {site}', { site: name })),
+        { type: 'button', disabled: !connected && !state.available, onclick: () => (connected ? disconnect(site) : connect(site)) });
+      row.append(icon, el('strong', '', name), el('span', connected ? 'is-good' : '', text), button);
+      return row;
+    }));
+  }
+
+  async function connect(site) {
+    try {
+      await ask(`/${site}`, 'POST');
+      looking ??= setInterval(look, LOOK_EVERY);
+    } catch (error) {
+      root.showToast(T('Connect {site}', { site: SITES[site] }), error.message);
+    }
+  }
+
+  async function look() {
+    const state = await ask().catch(() => null);
+    if (!state || state.waiting || !looking) return;
+    clearInterval(looking);
+    looking = null;
+    const { site, outcome } = state.last ?? {};
+    if (outcome === 'connected') {
+      choose('connected');
+      root.showToast(T('{site} is connected', { site: SITES[site] }), T('Your downloads use this login from now on.'));
+    } else if (outcome === 'failed') {
+      root.showToast(T('Connect {site}', { site: SITES[site] }), T('This did not work. Try again, or use your Firefox login.'));
+    }
+  }
+
+  async function disconnect(site) {
+    try {
+      const { sites } = await ask(`/${site}`, 'DELETE');
+      if (!Object.values(sites).some(({ connected }) => connected) && $('browser').value === 'connected') choose('none');
+      root.showToast(T('{site} is disconnected', { site: SITES[site] }), T('The login is gone from this PC. To end it on the site as well, log out there in the list of your devices.'));
+    } catch (error) {
+      root.showToast(T('Disconnect'), error.message);
+    }
+  }
+
+  /** Called whenever another login was chosen. */
+  function showLogins() {
+    const chosen = $('browser').value === 'connected';
+    $('loginPanel').classList.toggle('hidden', !chosen);
+    if (chosen) ask().catch(error => { $('loginSites').textContent = error.message; });
+  }
+
+  Object.assign(root, { connectLogin: connect, loginActionsHtml, showLogins });
+  if (typeof module !== 'undefined') module.exports = { siteOf, loginActionsHtml };
+})(globalThis);

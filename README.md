@@ -35,7 +35,7 @@ Paste one link or many. You see each one before you download it.
 - **YouTube subtitles made by the creator** are kept with the video, and Captions Studio offers them.
 - **When a download fails,** **Update and try again** gets the newest download tools and tries the link once more.
 - **Instagram stories and highlights** are under **Pick posts** when you use a login. Do it rarely, and best with a second account: Instagram may limit an account that asks often.
-- **Private or age-restricted posts** that your own account can see work with your Firefox login or an imported `cookies.txt` file.
+- **Private or age-restricted posts** that your own account can see work with a login: press **Connect Instagram** or **Connect TikTok** and sign in on the site's own page, or use your Firefox login or a `cookies.txt` file.
 - **Download without opening the app.** Copy a link, right-click the icon next to the clock and choose **Download copied link**.
 
 ![Picking posts from an Instagram profile, with filters for reels, photos and carousels](assets/ui_profile.png)

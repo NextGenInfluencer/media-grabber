@@ -50,7 +50,7 @@ import math
 from media_safety import contained_path, safe_media_name, MEDIA_EXTENSIONS
 from download_support import (FORMAT_ORDER, MAX_COOKIE_FILE_BYTES, YOUTUBE_BLOCKED, AlreadySavedError, CookieError, InstagramPauseError,
                               LoginRequiredError, atomic_write_json,
-                              browser_options, cookie_options, cookie_status, delete_cookies,
+                              background_login, browser_options, cookie_options, cookie_status, delete_cookies,
                               extract_instagram_preview, ffmpeg_filter_path, format_choice, friendly_download_error,
                               gallery_download, host_matches, import_cookie_bytes,
                               is_instagram_url, migrate_legacy_cookies, platform_folder,
@@ -78,6 +78,7 @@ import media_tools
 from media_tools import format_srt_timestamp, parse_time_seconds
 import quick_download
 import saved_work
+import site_logins
 import upscale
 import upscale_video
 from turns import Turns
@@ -468,7 +469,7 @@ def shazam_file(audio_path):
         print("Shazam error:", str(e) or type(e).__name__)
         return None
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 PORT = one_copy.port()
 # The window titles are how the app finds its own windows, so a copy on another port must not share them.
 APP_TITLE = "Media Grabber" if PORT == 5000 else f"Media Grabber {PORT}"
@@ -931,6 +932,50 @@ def api_cookie_import():
 @app.route('/api/cookies', methods=['DELETE'])
 def api_cookie_delete():
     return jsonify(success=True, deleted=delete_cookies())
+
+
+# --- Connect Instagram, Connect TikTok ---
+
+def _webview_loader():
+    return os.path.join(app.root_path, 'assets', 'webview2')
+
+
+def _can_connect():
+    if os.name != 'nt':
+        return False
+    from own_window import webview_version
+    return bool(webview_version(_webview_loader()))
+
+
+def _login_window(title, start, folder, signed_in, on_done):
+    from login_window import LoginWindow
+    return LoginWindow(languages.translate(title), start, folder, _webview_loader(), os.path.join(app.root_path, 'assets', 'app_icon.ico'),
+                       signed_in, on_done)
+
+
+connector = site_logins.Connector(_login_window)
+
+
+@app.route('/api/logins', methods=['GET'])
+def api_logins():
+    """Which sites are connected, and what the login window does. Never names or values of cookies."""
+    return jsonify(**connector.state(), available=_can_connect())
+
+
+@app.route('/api/logins/<site>', methods=['POST', 'DELETE'])
+def api_login(site):
+    if site not in site_logins.SITES:
+        abort(404)
+    if request.method == 'DELETE':
+        site_logins.disconnect(site)
+    elif not _can_connect():
+        return jsonify(error="This needs Microsoft Edge WebView2, a free part of Windows that this PC doesn't have."), 400
+    else:
+        try:
+            connector.open(site)
+        except RuntimeError as e:
+            return jsonify(error=str(e)), 409
+    return jsonify(**connector.state(), available=True)
 
 
 @app.route('/api/preview', methods=['POST'])
@@ -1734,7 +1779,7 @@ def download_copied_link(text):
         if leads_to_many(link):
             fill_in_link(link)
             return
-        browser = 'cookies.txt' if cookie_status().get('valid') else 'none'
+        browser = background_login()
         result = {}
         for message in download_messages({'url': link, 'browser': browser, 'processing_options': quick_download.DEFAULT_OPTIONS}):
             result = message or result
@@ -3254,7 +3299,7 @@ def own_window():
     if os.name != 'nt' or os.environ.get('MEDIA_GRABBER_WINDOW') == 'browser':
         return None
     from own_window import OwnWindow, webview_version
-    loader = os.path.join(app.root_path, 'assets', 'webview2')
+    loader = _webview_loader()
     version = webview_version(loader)
     if not version:
         print('No Microsoft Edge WebView2 on this PC: the app opens in the browser.', flush=True)
@@ -3322,6 +3367,7 @@ if __name__ == '__main__':
                        [('Open Media Grabber', exit_control.show_window), ('Download copied link', copied_link),
                         ('Open downloads folder', lambda: os.startfile(DEFAULT_SAVE_DIR))], tray_tip)
     shutil.rmtree(_uploads_dir(), ignore_errors=True)  # chosen before the app closed, and never exported
+    site_logins.clear_leftovers()
     downloads.start()  # links that were not finished when the app closed
     watch.start()
     exit_control.own = own_window()

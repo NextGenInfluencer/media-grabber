@@ -202,6 +202,8 @@ def usable_placement(saved):
 class OwnWindow:
     """One window, on its own thread. It is hidden rather than closed, so pages and their lists stay alive."""
 
+    window_class, first_size = 'MediaGrabberWindow', DEFAULT_SIZE
+
     def __init__(self, title, home, data_folder, loader_folder, icon_path, on_close, on_end, on_failure, placement=None,
                  on_placement=lambda placement: None, relaunch=''):
         self.title, self.home, self.data_folder = title, home, data_folder
@@ -301,11 +303,11 @@ class OwnWindow:
         self._procedure = win.WNDPROC(self._message)
         instance = win.GetModuleHandle(None)
         _, red, green, blue = PAGE_COLOR
-        window_class = win.WNDCLASS(lpfnWndProc=self._procedure, hInstance=instance, lpszClassName='MediaGrabberWindow',
+        window_class = win.WNDCLASS(lpfnWndProc=self._procedure, hInstance=instance, lpszClassName=self.window_class,
                                     hbrBackground=CreateBrush(red | green << 8 | blue << 16),
                                     hCursor=win.LoadImage(None, ctypes.cast(32512, ctypes.c_wchar_p), 2, 0, 0, 0x8000))
         win.RegisterClass(ctypes.byref(window_class))
-        self.hwnd = win.CreateWindowEx(0, 'MediaGrabberWindow', self.title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        self.hwnd = win.CreateWindowEx(0, self.window_class, self.title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                        0, 0, 800, 600, None, None, instance, None)
         if not self.hwnd:
             raise OSError(f'No window: error {ctypes.get_last_error()}')
@@ -347,8 +349,8 @@ class OwnWindow:
                                                                      rcNormalPosition=area)))
                 return
         work = self._monitor().rcWork
-        width = min(int(DEFAULT_SIZE[0] * scale), work.right - work.left)
-        height = min(int(DEFAULT_SIZE[1] * scale), work.bottom - work.top)
+        width = min(int(self.first_size[0] * scale), work.right - work.left)
+        height = min(int(self.first_size[1] * scale), work.bottom - work.top)
         MoveWindow(self.hwnd, work.left + (work.right - work.left - width) // 2,
                    work.top + (work.bottom - work.top - height) // 2, width, height, False)
 

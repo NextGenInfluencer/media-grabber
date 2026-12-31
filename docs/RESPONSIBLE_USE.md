@@ -14,7 +14,7 @@ rules that apply and the notices the app shows.
 - Keep credits: the app saves the source link next to each download so you can
   attribute the creator.
 - Private, login-only and age-restricted posts need your own logged-in session
-  (Firefox cookies or an imported `cookies.txt`). Only use your own account, and never
+  (a connected account, Firefox cookies or an imported `cookies.txt`). Only use your own account, and never
   share your cookies file - it gives access to your account.
 - The app shows a short download and copyright notice the first time you download.
 

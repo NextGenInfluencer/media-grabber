@@ -47,6 +47,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[UninstallDelete]
+; The logins from "Connect Instagram" and "Connect TikTok" must not stay behind without the app.
+Type: filesandordirs; Name: "{localappdata}\MediaGrabberLogins"
+
 [InstallDelete]
 ; Only files that earlier versions installed and this one no longer has. Never list a folder that
 ; can hold the user's own files, such as static\fonts\custom or ai_models.

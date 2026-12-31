@@ -58,6 +58,11 @@ body.mg [hidden] { display: none !important; }  /* also for rows with a display 
 .cookie-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; font-size: 13px; color: var(--mg-muted); }
 .cookie-row .is-good { color: var(--mg-good); }
 #cookieHelpNote { margin-top: 10px; }
+.login-panel, .login-help { display: grid; gap: 10px; }
+.login-panel { margin-top: 12px; padding: 12px 14px; border-radius: var(--mg-radius); background: var(--mg-panel); }
+.login-site { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: 13px; }
+.login-site span { flex: 1; color: var(--mg-muted); }
+.login-site .is-good { color: var(--mg-good); }
 
 .extras { margin-top: 20px; }
 .extras summary, .tool-group summary, .setting-log summary { cursor: pointer; list-style: none; }

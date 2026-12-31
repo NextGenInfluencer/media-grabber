@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.4.1] - Unreleased
+
+### Logins for private posts
+- **Connect Instagram and Connect TikTok.** Choose **Instagram or TikTok account** under **Login for private posts**. A small window opens the site's own login page, you sign in once, and the app uses that login for your downloads. It works on any PC with Windows 10 or 11, without another browser. The app never sees your password.
+- A message that says a login is needed now has the button right there.
+- **Disconnect** removes the login from your PC. The login stays outside `Documents`, and updates never touch it.
+- Firefox and `cookies.txt` still work as before, for anyone who doesn't want to sign in there.
+
 ## [v1.4.0] - 2026-12-31
 
 ### Download screen

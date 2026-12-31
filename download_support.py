@@ -27,6 +27,7 @@ import yt_dlp
 import yt_dlp.extractor.instagram
 
 import job_process as subprocess
+import site_logins
 from media_safety import MEDIA_EXTENSIONS, safe_media_name
 
 _HEADERS = {
@@ -99,7 +100,8 @@ def browser_options(platform: str | None = None) -> dict:
     anonymous = {'value': ANONYMOUS, 'label': 'Anonymous (public posts)'}
     imported = {'value': COOKIES_FILE, 'label': 'Import cookies.txt…'}
     if platform == 'win32':
-        options = [anonymous, {'value': 'firefox', 'label': 'Firefox (recommended)'}, imported]
+        connected = {'value': site_logins.CONNECTED, 'label': 'Instagram or TikTok account'}
+        options = [anonymous, connected, {'value': 'firefox', 'label': 'Firefox'}, imported]
         note = CHROMIUM_WINDOWS_NOTE
     else:
         browsers = [('chrome', 'Chrome'), ('firefox', 'Firefox'), ('edge', 'Edge')]
@@ -111,7 +113,7 @@ def browser_options(platform: str | None = None) -> dict:
 
 
 def _allowed_browsers(platform: str | None = None) -> set[str]:
-    return {option['value'] for option in browser_options(platform)['options']} - {ANONYMOUS, COOKIES_FILE}
+    return {option['value'] for option in browser_options(platform)['options']} - {ANONYMOUS, COOKIES_FILE, site_logins.CONNECTED}
 
 
 def cookie_options(browser: str | None, platform: str | None = None) -> tuple[dict, list[str]]:
@@ -122,6 +124,8 @@ def cookie_options(browser: str | None, platform: str | None = None) -> tuple[di
     choice = (browser or ANONYMOUS).strip().lower()
     if choice in {ANONYMOUS, ''}:
         return {}, []
+    if choice == site_logins.CONNECTED:
+        return site_logins.tool_options() if site_logins.any_connected() else ({}, [])
     if choice == COOKIES_FILE:
         migrate_legacy_cookies()
         path = stored_cookie_path()
@@ -438,7 +442,17 @@ def friendly_download_error(message: str, url: str = '') -> str:
     return message
 
 
+def background_login() -> str:
+    """The login for a download that starts without the page, such as a copied link."""
+    if site_logins.any_connected():
+        return site_logins.CONNECTED
+    return COOKIES_FILE if cookie_status().get('valid') else ANONYMOUS
+
+
 def _uses_login_session(browser: str | None) -> bool:
+    """Whether Instagram gets asked with a login."""
+    if browser == site_logins.CONNECTED:
+        return site_logins.is_connected('instagram')
     return bool(browser) and browser != 'none'
 
 

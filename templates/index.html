@@ -34,7 +34,7 @@
     </script>
     <link href="/static/vendor/css/fontawesome-6.7.2.min.css" rel="stylesheet">
     <link rel="stylesheet" href="/static/app_shell.css?v=7.5">
-    <link rel="stylesheet" href="/static/app.css?v=6.8">
+    <link rel="stylesheet" href="/static/app.css?v=6.9">
     <link rel="stylesheet" href="/static/library.css?v=7">
     <link rel="stylesheet" href="/static/creators.css?v=6">
     <link rel="stylesheet" href="/static/ai_setup.css?v=8">
@@ -143,6 +143,14 @@
                             <input type="file" id="cookieFileInput" accept=".txt,text/plain" class="hidden" onchange="importCookiesFile(this)">
                         </div>
                         <p id="cookieHelpNote" class="mg-hint hidden"></p>
+                        <div id="loginPanel" class="login-panel hidden">
+                            <div id="loginSites" role="status"></div>
+                            <p id="loginMissing" class="mg-hint hidden">This needs Microsoft Edge WebView2, a free part of Windows that this PC doesn't have. <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/" target="_blank" rel="noopener">Get it from Microsoft</a></p>
+                            <div id="loginHelp" class="login-help">
+                                <p class="mg-hint">You sign in on the site's own page. The app never sees your password, and the login stays on this PC. Instagram may limit an account that downloads a lot, so a second account is safer.</p>
+                                <p class="mg-hint">Don't want to sign in here? If you are signed in to the site in Firefox, the app can use that. <button type="button" class="mg-btn is-small" onclick="chooseLoginSession('firefox')">Use my Firefox login</button></p>
+                            </div>
+                        </div>
 
                         <details class="extras">
                             <summary><span class="extras-title">Extras</span><span id="extrasSummary" class="extras-summary"></span></summary>
@@ -714,8 +722,8 @@
 
     <script src="{{ url_for('static', filename='media_stream.js') }}"></script>
     <script src="/static/library.js?v=9"></script>
-    <script src="/static/creators.js?v=8"></script>
-    <script src="/static/download_list.js?v=1"></script>
+    <script src="/static/creators.js?v=9"></script>
+    <script src="/static/download_list.js?v=2"></script>
     <!-- Scripts -->
     <script>
         // ─── Browser Modal State ───
@@ -1040,7 +1048,7 @@
                 if (data.login_required) {
                     card.dataset.state = 'attention';
                     status.textContent = translateMessage(data.error);
-                    card.querySelector('.task-main').insertAdjacentHTML('beforeend', loginActionsHtml());
+                    card.querySelector('.task-main').insertAdjacentHTML('beforeend', window.loginActionsHtml(url));
                 } else {
                     status.textContent = T('No preview for this {platform} link. You can still try to download it.', { platform: platformOf(url).name });
                 }
@@ -1285,15 +1293,6 @@
         // --- Login Session: platform-aware options, cookies.txt import & status ---
         let cookieOptionsInfo = { options: [], note: '' };
 
-        function loginActionsHtml() {
-            const hasFirefox = cookieOptionsInfo.options.some(o => o.value === 'firefox');
-            return `
-                <div class="login-actions">
-                    ${hasFirefox ? `<button type="button" onclick="chooseLoginSession('firefox')" class="mg-btn is-small">${T('Use my Firefox login')}</button>` : ''}
-                    <button type="button" onclick="chooseLoginSession('cookies.txt', true)" class="mg-btn is-small">${T('Import cookies.txt')}</button>
-                </div>`;
-        }
-
         function chooseLoginSession(value, openImport = false) {
             const select = document.getElementById('browser');
             if (!select || !Array.from(select.options).some(o => o.value === value)) return;
@@ -1337,8 +1336,9 @@
             }
             if (note) {
                 note.textContent = translateMessage(cookieOptionsInfo.note || '');
-                note.classList.toggle('hidden', !cookieOptionsInfo.note || !select || select.value === 'none');
+                note.classList.toggle('hidden', !cookieOptionsInfo.note || !usesFile);
             }
+            window.showLogins();
         }
 
         async function loadCookieOptions() {
@@ -3392,6 +3392,7 @@
     <script src="/static/media_frame.js?v=1"></script>
     <script src="/static/media_captions.js?v=1"></script>
     <script src="/static/media_setups.js?v=3"></script>
+    <script src="/static/logins.js?v=1"></script>
     <script src="/static/stories.js?v=1"></script>
 
     <!-- App and download tool updates -->

@@ -7,6 +7,7 @@
   "Comic Relief",
   "Commissioner",
   "Do Hyeon",
+  "Firefox",
   "gallery-dl",
   "Geologica",
   "Geom",
@@ -59,6 +60,9 @@
   "yt-dlp"
  ],
  "python": [
+  "No window",
+  "WebView2 did not start ({})",
+  "WebView2 ended",
   ": Tile Grid:",
   "!is_live & duration <= 1200",
   "\"; next line: \"",

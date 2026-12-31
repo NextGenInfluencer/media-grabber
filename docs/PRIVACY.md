@@ -16,6 +16,11 @@ when.
   read or stored only in your local user-data folder. They are sent only to the site
   you are downloading from (that is what makes a logged-in download work), are never
   bundled with the app, never written to logs and never shared with anyone else.
+- **Connected accounts.** **Connect Instagram** and **Connect TikTok** open the site's own login page in a window of
+  Microsoft Edge WebView2. The app runs no script in that page and never sees your password. When you are signed in,
+  it keeps that site's cookies in `%LOCALAPPDATA%\MediaGrabberLogins` and deletes everything else from the window.
+  Whoever has these cookies can use your account, so never share that folder. **Disconnect** deletes them, and so does
+  uninstalling the app. To end the login at the site too, log out there in the list of your devices.
 
 ## When the app connects to the internet
 
