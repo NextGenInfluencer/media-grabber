@@ -5,6 +5,7 @@ and verification imports them in a fresh process (``python -m assets.ai_setup``)
 """
 import argparse
 from functools import lru_cache
+import hashlib
 import importlib
 import importlib.metadata
 import importlib.util
@@ -44,8 +45,6 @@ _GPU_VENDORS = (('nvidia', 'nvidia'), ('geforce', 'nvidia'), ('quadro', 'nvidia'
 CUDA_CAPABILITY = 7.5
 CUDA_DRIVER = 580
 _BEFORE_TURING = re.compile(r'\bgtx\s*(titan|[4-9]\d\d|10\d\d)|\btitan (x|xp|v|z|black)\b|\bquadro (k|m|p|gp|gv)\d|\btesla [kmpv]\d', re.I)
-# The second set of NVIDIA files that the pack brought until 1.2.1, only for ONNX Runtime.
-SECOND_CUDA = ('nvidia-cublas', 'nvidia-cuda-nvrtc', 'nvidia-cuda-runtime', 'nvidia-cudnn-cu13', 'nvidia-cufft', 'nvidia-curand', 'nvidia-nvjitlink')
 # Minimal 1-node Identity ONNX model (opset 13, IR v8) to verify real execution provider instantiation.
 _PROBE_ONNX_MODEL = (
     b'\x08\x08:7\n\x10\n\x01X\x12\x01Y"\x08Identity\x12\x01gZ\x0f\n\x01X\x12\n\n\x08\x08\x01'
@@ -240,28 +239,63 @@ def install_commands(python, root, pack):
     ]
 
 
-def _files_size(name):
-    """Bytes of an installed package, or 0 when it is not there."""
+def _pins(root, file):
+    """``{package: version}`` that a requirements file asks for on Windows, with the files it includes. ``=2.11.0`` has to be exactly that."""
+    pins = {}
+    for line in (Path(root) / file).read_text(encoding='utf-8').splitlines():
+        if line.startswith('-r '):
+            pins.update(_pins(root, line[3:].strip()))
+        elif (pin := re.match(r'([\w.-]+)==([^\s;]+)', line)) and '== "darwin"' not in line:
+            pins[pin[1]] = pin[2]
+    return pins
+
+
+def _version(name):
+    """The version of an installed package, or '' when it is not there."""
     try:
-        files = importlib.metadata.files(name) or []
+        return importlib.metadata.version(name)
     except importlib.metadata.PackageNotFoundError:
-        return 0
-    return sum(path.stat().st_size for path in (Path(str(file.locate())) for file in files) if path.is_file())
+        return ''
 
 
-def smaller_pack(root=ROOT):
-    """What it takes to replace an NVIDIA pack of 1.2.1 or earlier with the smaller one, or None when there is nothing to gain."""
-    second = sum(map(_files_size, SECOND_CUDA))
-    gpu = detect_gpu() if second else None
-    if not gpu or choose_pack(gpu)[0] != 'gpu':
+def _is_old(name, wanted):
+    if wanted.startswith('='):
+        return _version(name) != wanted[1:]
+    return _numbers(_version(name)) < _numbers(wanted)
+
+
+def _numbers(version):
+    """A version to compare with others. ``+cu132`` and the like do not count."""
+    return tuple(int(part) for part in re.findall(r'\d+', version.split('+')[0]))
+
+
+def installed_pack():
+    """Which pack is on this PC, or None. ONNX Runtime is the part that differs between them."""
+    if not all(installed_features().values()):
         return None
-    torch = next(item for item in load_packs(root)['items'] if item['id'] == 'torch-cuda')
-    larger = max(0, _files_size('torch') - torch['disk_mb'] * 1024 ** 2)
-    return {'saves_bytes': second + larger, 'download_mb': torch['approx_mb'], 'blocked': old_driver(gpu)}
+    return 'gpu' if _version('onnxruntime-gpu') else 'directml' if _version('onnxruntime-directml') else 'cpu'
 
 
-def remove_second_cuda_command(python):
-    return [str(python), '-m', 'pip', 'uninstall', '--disable-pip-version-check', '-y', *SECOND_CUDA]
+def newer_pack(root=ROOT):
+    """What it takes to bring an installed pack up to the versions this app was tested with, or None when there is nothing to do.
+
+    A part that is missing counts as well, so that an update that broke off is offered again.
+    """
+    pack = installed_pack()
+    if not pack:
+        return None
+    packs = load_packs(root)
+    pins = _pins(root, packs['packs'][pack]['requirements']) | _pins(root, packs['nodeps_requirements'])
+    old = {name for name, wanted in pins.items() if _is_old(name, wanted)}
+    gpu = detect_gpu() if old and pack == 'gpu' else None
+    if not old or (pack == 'gpu' and (not gpu or choose_pack(gpu)[0] != 'gpu')):
+        return None  # a card from before the GTX 16 keeps the old pack: the new one does not work with it
+    download = sum(item['approx_mb'] for item in packs['items'] if pack in item['packs'] and old & set(item.get('packages', ())))
+    # Until everything is in its place, pip keeps the old files too.
+    free, need = shutil.disk_usage(root).free // 1024 ** 2, download + packs['packs'][pack]['approx_disk_mb']
+    blocked = old_driver(gpu) or ('There is not enough free space on the disk. Free some space, then try again.' if free < need else None)
+    return {'pack': pack, 'download_mb': max(1, download), 'blocked': blocked,
+            'version': hashlib.sha256(json.dumps(sorted(pins.items())).encode()).hexdigest()[:12]}
 
 
 # ---------------------------------------------------------------------------

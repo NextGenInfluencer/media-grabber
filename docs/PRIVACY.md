@@ -21,7 +21,7 @@ when.
 
 | When | Who it contacts | What is sent |
 |---|---|---|
-| You download a link, preview it, or check a creator for new posts | The site of that link (and its media servers) | The link, normal browser-like requests and, if you chose them, your cookies for that site |
+| You download a link, preview it, or check a creator for new posts. The app also checks your saved creators by itself, once a day unless you choose otherwise on the Creators screen | The site of that link (and its media servers) | The link, normal browser-like requests and, if you chose them, your cookies for that site |
 | Song recognition (Shazam) | Shazam | A short audio fingerprint of the downloaded track |
 | You search for free stock video in Captions Studio | The site you choose there: Mixkit, YouTube, Pexels or Pixabay | Your search words and, for Pexels and Pixabay, the free key you added |
 | Checking for updates | GitHub (`api.github.com`) | A request for the latest release; no personal data |

@@ -6,11 +6,11 @@
 
 https://github.com/user-attachments/assets/9ee121a0-ce99-4d91-a9ec-8d735f5c69f3
 
-The whole app in about three minutes. GitHub starts the video without sound, so click the speaker to hear the music.
+The whole app in about three minutes. GitHub starts the video without sound, so click the speaker to hear the music. The video was made with version 1.3, so what is new in 1.4 isn't in it yet.
 
-- **[Download](#download)** from YouTube, Instagram, TikTok, Twitter / X, Pinterest and Vimeo, and get whole YouTube, Instagram and TikTok profiles.
-- **[Media Tools](#media-tools)** to trim, reshape, shrink and convert videos, sound and pictures, and make pictures larger.
-- **[Captions Studio](#captions-studio)** for captions, lyrics and translations, including songs that mix languages, and to edit the video around them.
+- **[Download](#download)** from YouTube, Instagram, TikTok, Twitter / X, Pinterest and Vimeo, and get whole YouTube, Instagram and TikTok profiles. It can also tell you when your [favourite creators](#your-creators) post something new.
+- **[Media Tools](#media-tools)** to trim, crop, join, shrink and convert videos, sound and pictures, put captions on clips, and make pictures larger.
+- **[Captions Studio](#captions-studio)** for captions, lyrics and translations, including songs that mix languages, and to edit the video around them, with a crop that follows a face.
 - **[Library](#library)** with everything you downloaded or made, and where each file is.
 - **[Metadata Cleaner](#metadata-cleaner)** to remove location, device and other private details.
 
@@ -22,12 +22,12 @@ There is no account and no subscription. The video, pictures and demos on this p
 
 Paste one link or many. You see each one before you download it.
 
-![The Download screen with Instagram, YouTube and TikTok links, saved creators and the choices for a whole Instagram profile](assets/ui_downloader.png)
+![The Download screen with Instagram, YouTube and TikTok links, the choices for a whole Instagram profile right under them, and saved creators with new posts](assets/ui_downloader.png)
 
 - **YouTube videos, Shorts, playlists and channels,** as video or as MP3 when you only want the sound. A [whole playlist](#a-youtube-playlist-as-mp3) can become a music folder.
 - **A post link gets that post, and a profile link gets everything.** For less, **Pick posts** yourself. Instagram and TikTok profiles also offer **Photos only** and **All videos**, and Instagram has **Reels only**.
 - **Instagram profiles are sorted for you** into Reels, Photos and Carousels, with one folder for each carousel. A TikTok post with several photos gets its own folder too.
-- **Save the creators you follow,** from their profile or from one of their posts with **Save @name to Creators**. **Get new posts** downloads only what you don't have yet, and **Check all** does it for everyone on your list. You see how far a check is and can stop it, and the app asks first when there are more than 30 new posts. Nothing is checked until you press a button.
+- **Several downloads at once.** Links to different sites download side by side. Instagram and YouTube go one at a time, because they block a PC that asks too fast.
 - **Pick the quality,** up to 4K where the site offers it. At the same size, the app takes the format that opens in most editors and phones.
 - **No double files.** Paste a link you already have, and the app shows you where the file is. **Download again** gets another copy.
 - **Extras** can save a cover image, find the song's name, convert to H.264 for editing apps, or clean the metadata.
@@ -39,6 +39,18 @@ Paste one link or many. You see each one before you download it.
 - **Download without opening the app.** Copy a link, right-click the icon next to the clock and choose **Download copied link**.
 
 ![Picking posts from an Instagram profile, with filters for reels, photos and carousels](assets/ui_profile.png)
+
+### Your creators
+
+Save the creators you follow, from their profile or from one of their posts with **Save @name to Creators**. Press **Show all** on the Download screen to see everyone in one place.
+
+- **New posts are found for you.** Once a day, while it is open, the app looks at your creators and shows what is new. It downloads nothing until you press **Download**. Choose twice a day, once a week or never, or leave out one creator with the bell on their card.
+- **Notes help you remember** who everyone is. Search looks in names and notes.
+- **Get new posts** downloads only what you don't have yet, and **Check all** does it for everyone. You can stop a check, and the app asks first when there are more than 30 new posts.
+- **Many creators?** Filter by site, sort them, or choose several and check, download or remove them together.
+- **Click a picture or name** to open that profile in your browser.
+
+![The Creators screen with search, filters for each site, notes, and two creators with new posts](assets/ui_creators.png)
 
 ### A YouTube playlist as MP3
 
@@ -62,20 +74,24 @@ Sites change often, so a download that worked yesterday can fail today. When new
 
 Open a video, song or picture you downloaded, or any file from your PC. For a picture you copied, such as a screenshot, press **Ctrl+V**. Your original file isn't changed.
 
-- **Trim** by dragging the ends of the bar, or type the times.
-- **Change the shape** to 9:16, 16:9, 1:1 or 4:5, and cut the edges off or add black or blurred bars.
+- **Trim** by dragging the ends of the bar, or type the times. **Same file, only cut** under Format does it in a moment, without losing quality.
+- **Change the shape** to 9:16, 16:9, 1:1 or 4:5, and cut the edges off or add black or blurred bars. Drag the box on the preview to choose what stays, or crop freely.
+- **Rotate and mirror** with one click.
+- **Set the resolution:** 4K, 1080p, 720p, 480p, or your own width and height.
 - **Follow a face** when you turn a wide video into a vertical one. Choose who to follow, keep two people in view, or stack them. It works offline.
 - **Make it smaller.** Choose half, a quarter or a tenth of the size, and see the expected size and resolution before you export.
 - **Make a picture larger,** 2× or 4×. **Simple** is a careful resize that works on every PC. **[Sharper (AI)](#sharper-upscaling)** redraws fine detail on your graphics card. A slider shows you before and after.
 - **Make a video sharper,** 2× as large, with the same AI. Every picture is redrawn, so it takes long. The app tells you how long before it starts.
-- **Change the format** to MP4, MOV, MKV, GIF, MP3, WAV, PNG or JPG.
-- **Add a look or a sound effect,** such as vintage film, slowed and reverb, or less background noise.
-- **Add subtitles** to the video, or save them as a file.
+- **Change the format** to MP4, MOV, MKV, WebM, GIF, MP3, M4A, WAV, FLAC, PNG, JPG or WebP.
+- **Add a look or a sound effect,** such as vintage film, slowed and reverb, or less background noise. Remove the sound, or make it louder or quieter.
+- **Add captions** in one of six ready styles, with the spoken word lit up. See the style on the preview, correct a wrong word before you export, translate them, or save them as a file.
+- **Join several files into one,** videos, pictures and songs, in the order you choose.
+- **Videos and photos from your phone work too.** HDR videos come out in normal colours, and iPhone photos (HEIC) can be opened, converted and joined with videos.
 - **Do several files at once** with the same choices, and save the choices you use often as a **Setup**.
 
-![Demo: opening a downloaded video in Media Tools, trimming it, making it 9:16 and choosing half the size](assets/demo_tools.webp)
+![Demo: opening a downloaded video in Media Tools, trimming it, moving the 9:16 crop box, and choosing a caption style and its place](assets/demo_tools.webp)
 
-![A picture in Media Tools, set to 2× larger with the new size in pixels shown](assets/ui_upscale.png)
+![A picture in Media Tools, set to 2× larger, with the buttons for shape, free crop, rotate and mirror above](assets/ui_upscale.png)
 
 ## Captions Studio
 
@@ -105,7 +121,10 @@ Every change plays in the preview right away.
 - **Keep only the sound** of a video and put other clips and pictures on it.
 - **Change the colours** with 15 filters, light, warmth, curves and colour wheels, or match one clip to another.
 - **Choose a shape:** 9:16, 16:9, 1:1, 3:4 or 4:3, with the whole video over a blurred copy of itself if you like.
+- **Follow a face** when the shape cuts the sides off. The crop moves with the person while you watch. Choose who to follow, keep two people in view, or stack them.
 - **Improve a clip:** a steadier picture, less noise, less flicker or smooth slow motion. You can also freeze it or play it backwards.
+
+![Demo: a wide video of a drawn person becomes 9:16, and with Follow a face the crop moves along with them](assets/demo_follow.webp)
 
 ![Demo: trimming a clip, cutting a piece out of the middle and changing the order of the clips](assets/demo_cut.webp)
 
@@ -169,20 +188,22 @@ Clean one file, many or a whole folder. The cleaned copies are saved separately.
 
 You need Windows 10 or 11 (64-bit). Everything else is included.
 
-1. Download **`Media-Grabber-v1.3.1-Setup.exe`** from the [latest release](https://github.com/NextGenInfluencer/media-grabber/releases/latest) and run it. It doesn't need administrator rights.
+1. Download **`Media-Grabber-v1.4.0-Setup.exe`** from the [latest release](https://github.com/NextGenInfluencer/media-grabber/releases/latest) and run it. It doesn't need administrator rights.
 2. Open **Media Grabber** from your desktop or the Start menu.
 
 The app has its own window, made with Microsoft Edge WebView2, which is part of Windows 11. On a PC without it, the app opens in your browser instead, and **Settings** shows where to get it.
 
 When you close the window, you can exit or keep the app running next to the clock, so downloads go on. You can change this in **Settings**.
 
-**Windows may say "Windows protected your PC"** because the installer isn't signed with a paid certificate. To check your download, run `Get-FileHash .\Media-Grabber-v1.3.1-Setup.exe` in PowerShell and compare the result with the `SHA256SUMS` file on the release page. Then choose **More info** and **Run anyway**. [More about security](SECURITY.md).
+**Windows may say "Windows protected your PC"** because the installer isn't signed with a paid certificate. To check your download, run `Get-FileHash .\Media-Grabber-v1.4.0-Setup.exe` in PowerShell and compare the result with the `SHA256SUMS` file on the release page. Then choose **More info** and **Run anyway**. [More about security](SECURITY.md).
 
-**Already have an earlier version?** Install over it without uninstalling first. Your downloads, projects and history stay. The app tells you when there is a new version. From 1.2.1 or earlier you need this installer once. From 1.3.0 on, the app updates itself.
+**Already have an earlier version?** Install over it without uninstalling first. Your downloads, projects, history and settings stay.
+
+**If you have 1.3.1 or older, 1.4.0 needs this installer once,** because it brings newer versions of the parts inside the app. In 1.3.0 and 1.3.1, **Update** gives you the link. In 1.2.1 and earlier, **Update** says "Update failed" and changes nothing, so download the file above. After that, the app tells you when there is a new version and updates itself again.
 
 ### Subtitles and translation
 
-These need extra files that aren't in the installer. The first time you use them, the app suggests what suits your PC and shows the size and license of each item. With a strong graphics card this can be many gigabytes. Nothing is downloaded until you agree. You can remove it again in **Settings**.
+These need extra files that aren't in the installer. The first time you use them, the app suggests what suits your PC and shows the size and license of each item. With a strong graphics card this can be many gigabytes. Nothing is downloaded until you agree. You can remove it again in **Settings**. When a newer AI pack is ready, the app shows its size and one **Update** button, and the one you have keeps working until you press it.
 
 They work on any PC, but are faster and more accurate with an NVIDIA graphics card. Whisper writes down the words, or Cohere Transcribe 2 if you choose and download it. The translator depends on your graphics card: Gemma 4 or TranslateGemma on a strong one, and a lighter model on other PCs. Into Greek, TranslateGemma goes first if you have it, because it made fewer mistakes in our tests. You can always pick a model yourself.
 

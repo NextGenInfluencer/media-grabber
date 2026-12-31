@@ -14,6 +14,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import app_local
+import creator_watch
 import creators
 import download_support as ds
 import job_process
@@ -373,6 +374,147 @@ class NewPostTests(CreatorTestCase):
             creators.new_posts(creator['id'], set())
 
 
+class FoundTests(CreatorTestCase):
+    """What a check found stays on the card until it is downloaded or skipped."""
+
+    def setUp(self):
+        super().setUp()
+        self.creator = creators.save_creator('https://www.tiktok.com/@anna')
+        self.media('TikTok', 'anna', 'clip_7300000000000000001.mp4')
+        self.posts = [tiktok(7300000000000000000 + number) for number in (3, 2, 1)]
+
+    def check(self, by_itself=False):
+        known = creators.downloaded_posts('tiktok', [self.tmp], [])
+        with patch.object(pd, 'list_collection', side_effect=lists(lambda url: self.posts)):
+            return (creators.posts_since if by_itself else creators.new_posts)(self.creator['id'], known)
+
+    def new(self, in_list=()):
+        card, = creators.cards(self.tmp, [], in_list)
+        self.assertFalse({'found', 'waiting', 'tried', 'seen'} & card.keys())
+        return card['new'] and [url[-2:].lstrip('0') for url in card['new']['urls']]
+
+    def test_found_posts_leave_the_card_one_by_one(self):
+        self.assertIsNone(self.new())
+        self.check()
+        self.assertEqual(self.new(), ['3', '2'])
+        self.assertEqual(self.new([self.posts[0]['url']]), ['2'], 'not offered while it is being downloaded')
+        creators.remember_download(self.posts[0]['url'], 'x.mp4')
+        self.assertEqual(self.new(), ['2'])
+        creators.skip_posts(self.creator['id'], [self.posts[1]['url']])
+        self.assertIsNone(self.new())
+
+    def list_posts(self, *numbers):
+        self.posts = [tiktok(7300000000000000000 + number) for number in numbers]
+
+    def test_by_itself_only_what_came_after_the_newest_download(self):
+        self.media('TikTok', 'anna', 'clip_7300000000000000020.mp4')
+        self.list_posts(*range(25, 0, -1))
+        self.assertEqual(self.check(by_itself=True), 5)
+        self.assertEqual(self.new(), ['25', '24', '23', '22', '21'], 'the older ones were left out by choice')
+        self.list_posts(*range(27, 0, -1))
+        self.assertEqual(self.check(by_itself=True), 2, 'the others are not counted again')
+        self.assertEqual(self.new(), ['27', '26', '25', '24', '23', '22', '21'])
+        self.assertEqual(self.check(by_itself=True), 0)
+        self.assertEqual(len(self.new()), 7, 'they wait until someone decides')
+
+    def test_by_itself_an_old_pinned_post_is_not_new(self):
+        self.media('TikTok', 'anna', 'clip_7300000000000000020.mp4')
+        self.list_posts(5, 3, *range(22, 0, -1))
+        self.assertEqual(self.check(by_itself=True), 2)
+        self.assertEqual(self.new(), ['22', '21'], 'two old ones are pinned')
+        self.posts.insert(0, tiktok(7200000000000000000))
+        self.assertEqual(self.check(by_itself=True), 0, 'pinned later, and older than what was seen')
+
+    def test_by_itself_nothing_is_new_when_the_newest_post_is_there(self):
+        self.media('TikTok', 'anna', 'clip_7300000000000000040.mp4')
+        self.media('TikTok', 'anna', 'clip_7300000000000000033.mp4')
+        self.list_posts(*range(40, 20, -1))
+        self.assertEqual(self.check(by_itself=True), 0)
+
+    def test_by_itself_the_first_look_can_be_the_beginning(self):
+        self.list_posts(*range(90, 30, -1))  # nothing downloaded is among the newest
+        self.assertEqual(self.check(by_itself=True), 0)
+        self.assertIsNone(self.new())
+        self.list_posts(*range(92, 30, -1))
+        self.assertEqual(self.check(by_itself=True), 2)
+        self.assertEqual(self.new(), ['92', '91'])
+        self.assertEqual(len(self.check()['urls']), 62, 'a click still offers everything')
+
+    def test_a_card_knows_the_folder_of_the_creator(self):
+        self.assertEqual(creators.cards(self.tmp, [])[0]['home'], str(self.tmp / 'TikTok' / 'anna'))
+
+    def test_a_note_keeps_its_lines(self):
+        self.assertEqual(creators.set_note(self.creator['id'], ' dances  a lot \n\n met in Athens ')['note'], 'dances a lot\n\nmet in Athens')
+
+
+class WatchTests(CreatorTestCase):
+    """Checks of the app's own."""
+
+    def setUp(self):
+        super().setUp()
+        self.choice, self.free, self.checked, self.told, self.count = 'day', True, [], [], 0
+        self.watch = creator_watch.CreatorWatch(lambda: self.choice, creators.saved, lambda creator: self.free, self.check, self.told.append)
+
+    def check(self, creator):
+        self.checked.append(creator['handle'])
+        creators.update(creator['id'], last_checked=time.time())
+        return self.count
+
+    def add(self, *handles, site='https://www.tiktok.com/@'):
+        return [creators.save_creator(site + handle) for handle in handles]
+
+    def test_when_it_is_time(self):
+        now, day = 1_800_000_000, 24 * 3600
+        for creator, hours, due in (({}, 24, True), ({}, 0, False), ({'watch': False}, 24, False),
+                                    ({'last_checked': now - day}, 24, True), ({'last_checked': now - day + 60}, 24, False),
+                                    ({'last_checked': now - day}, 168, False), ({'tried': now - 3600}, 24, False),
+                                    ({'tried': now - 7 * 3600}, 24, True)):
+            self.assertEqual(creator_watch.is_due(creator, hours, now), due, (creator, hours))
+
+    def test_one_creator_at_a_time_with_minutes_in_between(self):
+        self.add('ana', 'ben')
+        self.add('@cho', site='https://www.youtube.com/')
+        self.count = 2
+        self.assertTrue(self.watch.look())
+        self.assertTrue(self.watch.look(), 'another site need not wait')
+        self.assertFalse(self.watch.look(), 'the same site has its pause')
+        self.assertEqual((len(self.checked), self.told), (2, []))
+        self.assertGreater(self.watch._ready_at['youtube'] - time.monotonic(), 200)
+        self.watch._ready_at.clear()
+        self.assertTrue(self.watch.look())
+        self.assertEqual(sorted(self.checked), ['ana', 'ben', 'cho'])
+        self.assertEqual(self.told, [{'ana': 2, 'ben': 2, 'cho': 2}], 'one message for all of them')
+        self.assertFalse(self.watch.look())
+
+    def test_nothing_is_asked_when_it_is_off_or_the_site_is_in_use(self):
+        creator, = self.add('ana')
+        self.choice = 'never'
+        self.assertFalse(self.watch.look())
+        self.choice, self.free = 'day', False
+        self.assertFalse(self.watch.look())
+        self.free = True
+        creators.set_watch(creator['id'], False)
+        self.assertFalse(self.watch.look())
+        self.assertEqual(self.checked, [])
+        creators.set_watch(creator['id'], True)
+        self.assertTrue(self.watch.look())
+
+    def test_a_site_that_refuses_is_left_alone(self):
+        one, two = self.add('ana', 'ben')
+        other, = self.add('@cho', site='https://www.youtube.com/')
+        creators.note_problem(one['id'], {'text': 'No', 'login': False}, whole_site=True)
+        rows = {row['handle']: row for row in creators.saved()}
+        self.assertEqual([bool(rows[name].get('tried')) for name in ('ana', 'ben', 'cho')], [True, True, False])
+        self.assertEqual([bool(rows[name].get('problem')) for name in ('ana', 'ben', 'cho')], [True, False, False])
+        creators.put_off('youtube')
+        self.assertFalse(self.watch.look())
+        for creator in (one, two):
+            creators.update(creator['id'], tried=time.time() - creator_watch.RETRY_AFTER)
+        creators.update(two['id'], last_checked=time.time() - 30 * 3600)
+        self.assertTrue(self.watch.look())
+        self.assertEqual(self.checked, ['ben'], 'the one that failed does not hold up the others')
+
+
 class RouteTests(CreatorTestCase):
     def setUp(self):
         super().setUp()
@@ -406,6 +548,70 @@ class RouteTests(CreatorTestCase):
         self.assertEqual(self.client.delete(address, headers=self.headers).status_code, 200)
         self.assertEqual(self.client.get('/api/creators').json, [])
         self.assertEqual(self.post(address + '/check').status_code, 400)
+
+    def test_choices_for_the_checks_of_the_apps_own(self):
+        address = '/api/creators/checks'
+        self.addCleanup(app_local.save_setting, app_local.APP_SETTINGS_FILE, 'creator_checks', 'day')
+        self.assertEqual(self.client.get(address).json, {'choice': 'day'})
+        self.assertEqual(self.post(address, choice='hourly').status_code, 400)
+        self.assertEqual(self.post(address, choice='week').json, {'choice': 'week'})
+        creator = creators.save_creator('https://www.tiktok.com/@anna')
+        self.assertTrue(self.client.get('/api/creators').json[0]['watch'])
+        self.assertFalse(self.client.patch(f'/api/creators/{creator["id"]}', json={'watch': False}, headers=self.headers).json['watch'])
+        self.assertFalse(self.client.get('/api/creators').json[0]['watch'])
+
+    def test_a_check_of_the_apps_own(self):
+        creator = creators.save_creator('https://www.instagram.com/anna/')
+        patches = {'INSTAGRAM_PAUSE': (0, 0), 'INSTAGRAM_LOGIN_PAUSE': (0, 0), '_instagram_ready_at': 0.0}
+        for name, value in patches.items():
+            patcher = patch.object(app_local, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        with patch.object(app_local.socket, 'create_connection') as connection:
+            self.media('Instagram', 'anna', 'Photos', f'a_{CODE}.jpg')
+            self.assertTrue(app_local._may_ask_about(creator))
+            with patch.dict(app_local.running_links, {'t': ['https://www.instagram.com/p/x/']}):
+                self.assertFalse(app_local._may_ask_about(creator))
+            with patch.dict(app_local.running_links, {'t': ['https://youtu.be/x']}):
+                self.assertTrue(app_local._may_ask_about(creator))
+            connection.side_effect = OSError('offline')
+            self.assertFalse(app_local._may_ask_about(creator))
+        version, post = app_local._creators_version, 'https://www.instagram.com/p/DDoYz5oxABD/'
+        known = f'https://www.instagram.com/p/{CODE}/'
+        listed = [{'url': known}] * 4
+        with patch.object(pd, 'list_collection', side_effect=lists(lambda url: listed)):
+            self.assertEqual(app_local._check_by_itself(creators.get(creator['id'])), 0)
+        listed.insert(0, {'url': post})
+        with patch.object(pd, 'list_collection', side_effect=lists(lambda url: listed)):
+            self.assertEqual(app_local._check_by_itself(creators.get(creator['id'])), 1)
+            self.assertEqual(app_local._check_by_itself(creators.get(creator['id'])), 0, 'known since the first time')
+        card, = self.client.get('/api/creators').json
+        self.assertEqual(card['new']['urls'], [post])
+        self.assertGreater(app_local._creators_version, version)
+        self.assertNotIn('a check for new posts', app_local.running_work())
+        with patch.object(pd, 'list_collection', side_effect=ds.LoginRequiredError()), patch('builtins.print'):
+            self.assertEqual(app_local._check_by_itself(creators.get(creator['id'])), 0)
+        self.assertTrue(self.client.get('/api/creators').json[0]['problem']['login'])
+        self.assertTrue(creators.get(creator['id'])['tried'])
+
+        def click(url, *rest, **more):
+            app_local.creator_checks.add('click')
+            try:
+                job_process.check_cancelled()
+            finally:
+                app_local.creator_checks.discard('click')
+        creators.set_watch(creator['id'], True)
+        with patch.object(pd, 'list_collection', side_effect=click):
+            self.assertEqual(app_local._check_by_itself(creators.get(creator['id'])), 0)
+        self.assertIsNone(creators.get(creator['id'])['problem'], 'giving way to someone is no failure')
+
+    def test_the_message_next_to_the_clock(self):
+        with patch.object(app_local.exit_control, 'notify') as notify, patch.object(app_local.exit_control, 'app_windows', return_value=[]) as windows:
+            app_local._tell_new_posts({'anna': 2, 'ben': 1})
+            app_local._tell_new_posts(dict.fromkeys('abcd', 1))
+            windows.return_value = [1]
+            app_local._tell_new_posts({'anna': 2})
+        self.assertEqual([call.args[1] for call in notify.call_args_list], ['New posts from anna, ben.', 'New posts from 4 creators.'])
 
     def start_endless_check(self, task_id):
         """A check whose listing program never ends by itself, and that program."""

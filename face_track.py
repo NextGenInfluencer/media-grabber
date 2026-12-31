@@ -44,13 +44,18 @@ class Finder:
         self.detector = cv2.FaceDetectorYN.create('onnx', model, np.empty(0, dtype=np.uint8), (width, height), LOWEST_SCORE, 0.3, 200)
         self.who = cv2.FaceRecognizerSF.create('onnx', np.frombuffer(WHO_FILE.read_bytes(), dtype=np.uint8), np.empty(0, dtype=np.uint8))
 
-    def __call__(self, picture):
+    def rows(self, picture):
+        """What the model says about each face: its box, where the eyes, nose and mouth are, and how sure it is. Also the picture it looked at."""
         light = float(picture.mean())
         if light < DARK:  # faces in the dark are found once the picture is lit up and its grain is calmed
             picture = cv2.convertScaleAbs(cv2.GaussianBlur(picture, (5, 5), 0), alpha=min(6.0, 100 / max(light, 1)))
         found = self.detector.detect(picture)[1]
+        return ([] if found is None else list(found)), picture
+
+    def __call__(self, picture):
+        rows, picture = self.rows(picture)
         faces = []
-        for row in [] if found is None else found:
+        for row in rows:
             one = row.tolist()
             x, y, wide, high, right_x, right_y, left_x, left_y = one[:8]
             turn = float(np.degrees(np.arctan2(left_y - right_y, left_x - right_x))) if abs(left_x - right_x) > wide * 0.2 else 0.0

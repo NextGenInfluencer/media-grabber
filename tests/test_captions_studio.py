@@ -64,7 +64,7 @@ class PreviewExportParityTests(unittest.TestCase):
     def test_editor_loads_the_layer_sums_before_the_editor_and_at_the_same_version(self):
         html = (ROOT / 'templates' / 'captions.html').read_text(encoding='utf-8')
         scripts = re.findall(r'<script src="/static/(captions\w*\.js)\?v=([\d.]+)" defer>', html)
-        self.assertEqual([name for name, _ in scripts], ['captions_layers.js', 'captions_colour.js', 'captions_sound.js', 'captions_person.js', 'captions_player.js', 'captions_better.js', 'captions_layer_key.js', 'captions_titles.js', 'captions_drawing.js', 'captions_follow.js', 'captions_layer_editor.js', 'captions_colour_panel.js', 'captions_layout.js', 'captions_toolbar.js', 'captions_undo.js', 'captions.js'],
+        self.assertEqual([name for name, _ in scripts], ['captions_layers.js', 'captions_colour.js', 'captions_sound.js', 'captions_person.js', 'captions_crop.js', 'captions_player.js', 'captions_better.js', 'captions_layer_key.js', 'captions_titles.js', 'captions_drawing.js', 'captions_follow.js', 'captions_layer_editor.js', 'captions_colour_panel.js', 'captions_layout.js', 'captions_toolbar.js', 'captions_undo.js', 'captions.js'],
                          'The editor uses the layer sums, the layer editor and the toolbar as it starts')
         self.assertEqual(len({version for _, version in scripts}), 1, 'One version for all of them, so a window never mixes an old and a new one')
 
@@ -362,15 +362,48 @@ class RenderingTests(unittest.TestCase):
             sound = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-i', str(video), '-f', 's16le', '-ac', '1', '-'], capture_output=True, check=True).stdout
             return np.frombuffer(raw, np.uint8).reshape(-1, 720 * 406).astype(int), np.frombuffer(sound, '<i2').astype(int), self.duration(video)
         whole = export()
+
+        def alike(parts):
+            self.assertEqual(len(whole[0]), len(parts[0]))
+            self.assertLess(np.abs(whole[0] - parts[0]).mean(axis=1).max(), 3, 'every picture is where it was')
+            self.assertEqual(len(whole[1]), len(parts[1]))
+            self.assertLess(np.abs(whole[1] - parts[1]).mean(), 60)
+            self.assertAlmostEqual(whole[2], parts[2], delta=0.01)
+            self.assertEqual([path.name for path in folder.glob('.working_*')], [], 'The parts are gone')
+        # Three stretches at the same time, as a strong PC does with a long video. The graphics card refuses one of them at first.
+        real, made = hwaccel.run_render, []
+
+        def refusing(command, **more):
+            result = real(command, **more)
+            part = re.search(r'captioned_[0-9a-f]+_(\d)\.mp4$', command[-1])
+            if part:
+                made.append(int(part[1]))
+                result.video_encoder = 'libx264' if made.count(1) == 1 and part[1] == '1' else 'h264_nvenc'
+            return result
+        with patch.object(composition_render, 'at_once', return_value=3), patch.object(hwaccel, 'run_render', side_effect=refusing):
+            alike(export())
+        self.assertEqual(sorted(made), [0, 1, 1, 2])
         with patch.object(composition_render, 'ROOM', 1), patch.object(composition_render, 'sound_args', side_effect=composition_render.sound_args) as sound:
             parts = export()
         self.assertTrue(sound.called, 'it was made in parts')
-        self.assertEqual(len(whole[0]), len(parts[0]))
-        self.assertLess(np.abs(whole[0] - parts[0]).mean(axis=1).max(), 3, 'every picture is where it was')
-        self.assertEqual(len(whole[1]), len(parts[1]))
-        self.assertLess(np.abs(whole[1] - parts[1]).mean(), 60)
-        self.assertAlmostEqual(whole[2], parts[2], delta=0.01)
-        self.assertEqual([path.name for path in folder.glob('.working_*')], [], 'The parts are gone')
+        alike(parts)
+
+        # When one stretch fails, or the person stops the export, the others stop too and nothing stays behind.
+        def failing(command, **more):
+            if re.search(r'captioned_[0-9a-f]+_1\.mp4$', command[-1]):
+                return SimpleNamespace(returncode=1, stderr=b'No space left on device')
+            return real(command, **more)
+        with patch.object(composition_render, 'at_once', return_value=3), patch.object(hwaccel, 'run_render', side_effect=failing):
+            self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
+            self.assertEqual(self.wait(pid, 'error')['status'], media_export.NO_SPACE)
+        self.assertEqual([path.name for path in folder.glob('.working_*')], [])
+
+    def test_how_many_stretches_are_drawn_at_once(self):
+        for cores, free, size, wanted in ((16, 12e9, (1080, 1920), 3), (16, 7e9, (1080, 1920), 2), (16, 12e9, (2160, 3840), 1), (4, 12e9, (1080, 1920), 1), (2, 1e9, (1080, 1920), 1), (12, None, (1080, 1920), 3)):
+            with patch.object(composition_render.os, 'cpu_count', return_value=cores), patch.object(composition_render, '_free_memory', return_value=free):
+                self.assertEqual(composition_render.at_once(size, 60), wanted, (cores, free, size))
+                self.assertEqual(composition_render.at_once(size, 20), 1, 'not worth it')
+        self.assertGreater(composition_render._free_memory() or 1e9, 1e8)
 
     GREEN = 60, 180, 70
 
@@ -378,11 +411,11 @@ class RenderingTests(unittest.TestCase):
         ff = imageio_ffmpeg.get_ffmpeg_exe()
         for name, matrix, marks in (('named', 'bt709', 'colorspace=bt709:color_primaries=bt709:color_trc=bt709'), ('plain', 'bt709', 'colorspace=unknown:color_primaries=unknown:color_trc=unknown'),
                                     ('older', 'smpte170m', 'colorspace=smpte170m:color_primaries=smpte170m:color_trc=smpte170m')):
-            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=0x%02x%02x%02x:s=180x320:r=30:d=2,format=gbrp' % self.GREEN, '-vf', f'scale=out_color_matrix={matrix}:out_range=tv,format=yuv420p,setparams=range=tv:{marks}',
+            subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=0x%02x%02x%02x:s=406x720:r=30:d=2,format=gbrp' % self.GREEN, '-vf', f'scale=out_color_matrix={matrix}:out_range=tv,format=yuv420p,setparams=range=tv:{marks}',
                             '-c:v', 'libx264', '-preset', 'ultrafast', str(self.root / f'{name}.mp4')], check=True)
         subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '6', str(self.root / 'song.wav')], check=True)
         Image.new('RGB', (64, 64), 'black').save(self.root / 'black.jpg')
-        for used in (('named', 'plain'), ('plain', 'plain'), ('plain', 'older')):
+        for used in (('named', 'plain'), ('plain', 'older'), ('older', 'named')):
             with self.subTest(used):
                 pid = self.j(self.client.post('/api/captions', data={'audio': (io.BytesIO((self.root / 'song.wav').read_bytes()), 'song.wav'), 'shape': 'portrait', 'color': '#102040'}))['id']
                 project = self.wait(pid)
@@ -402,14 +435,45 @@ class RenderingTests(unittest.TestCase):
                     self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
                     done = self.wait(pid)
                 self.assertEqual(len([name for name in made if re.search(r'captioned_[0-9a-f]+_\d+\.mp4$', name)]), 2, made)
-                self.assertLessEqual(len(made), 5, 'Each part once, the sound, one look at the colours and the join')
+                self.assertEqual(len(made), 4, 'Each part once, the sound and the join')
                 video = self.root / 'library' / 'Caption Projects' / pid / done['last_render']
                 line = captions_layer_media.video_line(video)[1]
-                stored = captions_layer_media.colour_mark(line, 1920)[1]
-                raw = subprocess.run([ff, '-v', 'error', '-i', str(video), '-vf', f"scale=16:16:in_color_matrix={'bt709' if stored == 'bt709' else 'bt601'}:in_range=tv,format=rgb24", '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+                self.assertIn('(tv, bt709, progressive)', line)
+                raw = subprocess.run([ff, '-v', 'error', '-i', str(video), '-vf', f"scale=16:16:in_color_matrix=bt709:in_range=tv,format=rgb24", '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
                 colours = np.frombuffer(raw, np.uint8).reshape(-1, 256, 3).mean(axis=1)
                 self.assertGreater(len(colours), 170)
                 self.assertLess(np.abs(colours - self.GREEN).max(), 10, (line, colours[::15].round().tolist()))
+
+    def test_parts_with_a_clip_that_starts_again_join_without_a_gap(self):
+        ff = imageio_ffmpeg.get_ffmpeg_exe()
+        subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=406x720:r=30:d=1', '-f', 'lavfi', '-i', 'sine=frequency=500:d=1.3', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', str(self.root / 'loud.mp4')], check=True)
+        subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '6', str(self.root / 'song.wav')], check=True)
+        pid = self.j(self.client.post('/api/captions', data={'audio': (io.BytesIO((self.root / 'song.wav').read_bytes()), 'song.wav'), 'shape': 'portrait', 'color': '#102040'}))['id']
+        project = self.wait(pid)
+        for files in ([(io.BytesIO((self.root / 'loud.mp4').read_bytes()), 'loud.mp4')], []):
+            known = [clip['asset'] for clip in project['studio']['settings']['sequence']]
+            clips = [dict(duration=3, source_start=0, speed=1, **(dict(asset=known[0]) if known else dict(upload_index=0))) for _ in range(2 if known else 1)]
+            settings = {**project['studio']['settings'], 'sequence': clips, 'loop': True, 'background_volume': 0.5}
+            self.assertLess(self.client.post(f'/api/captions/{pid}/composition', data=dict(revision=project['revision'], settings=json.dumps(settings), clip_files=files)).status_code, 300)
+            project = self.wait(pid)
+        real, made = hwaccel.run_render, []
+
+        def run(command, **more):
+            made.append(command)
+            if refuse and '[beside]' in command:
+                return refuse.pop()
+            return real(command, **more)
+        for refuse in ([], [SimpleNamespace(returncode=1, stderr=b'Resource temporarily unavailable')]):  # the second time it is too much for the PC at first
+            made.clear()
+            with patch.object(composition_render, 'at_once', return_value=2), patch.object(hwaccel, 'run_render', side_effect=run):
+                self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
+                done = self.wait(pid)
+            self.assertIn(sum('[beside]' in command for command in made), (2,) if len(made) == 4 else (3, 4), 'picture and sound are read together')
+        self.assertGreater(len(made), 4, 'one after the other when together did not work')
+        video = self.root / 'library' / 'Caption Projects' / pid / done['last_render']
+        listed = subprocess.run([ff, '-v', 'error', '-i', str(video), '-map', '0:v', '-c', 'copy', '-f', 'framecrc', '-'], capture_output=True, text=True, check=True).stdout
+        times = sorted(int(line.split(',')[2]) for line in listed.splitlines() if not line.startswith('#'))
+        self.assertEqual((len(times), times[0], set(np.diff(times).tolist())), (180, 0, {3000}))
 
     def test_when_the_video_engine_fails_the_person_reads_plain_words(self):
         pid, project = self.karaoke_project()

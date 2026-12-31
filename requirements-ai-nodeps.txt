@@ -3,5 +3,5 @@
 #
 --only-binary=:all:
 # audio-separator declares onnx-weekly, onnx2torch-py313, diffq-fixed and samplerate==0.1.0;
-# the GPU pack provides standard binary wheels (onnx==1.23.2, onnx2torch==1.5.15, samplerate==0.2.4).
-audio-separator==0.48.0
+# the GPU pack provides standard binary wheels (onnx==1.24.0, onnx2torch==1.5.15, samplerate==0.2.4).
+audio-separator==0.49.2

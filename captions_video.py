@@ -3,6 +3,7 @@
 ``captions.register_captions`` registers them on the Captions Studio blueprint and hands over, as
 ``studio``, the pieces every route shares: the project store, the job runner and FFmpeg.
 """
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import json
 import os
@@ -29,15 +30,20 @@ import clip_follow
 import colour_table
 import composition_render
 import creator_composition as composition_model
+import crop_follow
 import export_size
+import hdr
+import follow_clips
 import job_process as process
 import person_mask
 from assets import hwaccel
 import saved_work
 
 
-TABLES_LOCK = threading.Lock()
+LOOKING = 'Looking for faces...'
 FINDING = 'Cutting out the person…'
+# The colours of a composed picture are stored in one way, and its file says so.
+ONE_MARK = 'scale=out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709'
 
 
 def register_video_routes(bp, studio):
@@ -48,29 +54,10 @@ def register_video_routes(bp, studio):
     loudness_known: dict[tuple, float | None] = {}
 
     def composition_colours(studio, f):
-        """The colour matrix to name for a composed picture whose clips do not all say theirs, and those clips, as the export wants them."""
+        """How a composed picture stores its colours, which is how players read an HD video, and the clips whose file does not say that it does so too."""
         used = {segment['asset'] for segment in studio['settings'].get('sequence') or []} or {'background'}
         clips = {key: composition_model.local_asset(f, asset) for key, asset in studio['assets'].items() if key in used and asset.get('kind') == 'video'}
-        height = composition_model.frame_size(studio['settings'])[1]
-        return dict(matrix=layer_media.unmarked_matrix(list(clips.values()), height), labels=layer_media.unmarked(clips, height))
-
-    def one_colour_mark(studio, f, sound, look):
-        """The steps after which every part of an export stores and names its colours the way the whole one would."""
-        if look['matrix']:
-            return f"setparams=colorspace={look['matrix']},scale=out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709"
-        # Some clips are stored in another way, such as HDR from a phone. FFmpeg goes by the first clip then, so its first picture is asked.
-        first = f / f'.working_{uuid.uuid4().hex[:12]}.mp4'
-        try:
-            seen, drawing, _ = composition_render.check_args(studio, f, sound, (0, 2 / look['fps']), **look)
-            ffmpeg([*seen.args, '-filter_complex', drawing, '-map', '[out]', '-frames:v', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', first.name], f)
-            named = re.search(r'yuvj?420p\w*\([^)]*?\b(\w+)/(\w+)/([\w-]+)', layer_media.video_line(first)[1]) or re.search(r'yuvj?420p\w*\([^)]*?\b((bt\w+|smpte\w+|fcc))\b', layer_media.video_line(first)[1])
-        finally:
-            first.unlink(missing_ok=True)
-        if not named or named[1] == 'unknown':
-            return 'scale=out_range=tv,format=yuv420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown'
-        matrix, primaries, curve = named.groups() if len(named.groups()) == 3 else (named[1],) * 3
-        into = {'bt2020nc': 'bt2020', 'bt2020c': 'bt2020', 'bt470bg': 'bt470'}.get(matrix, matrix)
-        return f'scale=out_color_matrix={into}:out_range=tv,format=yuv420p,setparams=colorspace={matrix}:color_primaries={primaries}:color_trc={curve}'
+        return dict(matrix='bt709', labels=layer_media.stored_otherwise(clips))
 
     def own_size(assets, settings, f):
         """The frame for the 'original' shape: that of the first clip, or of the one picture behind everything."""
@@ -88,8 +75,8 @@ def register_video_routes(bp, studio):
         if asset.get('has_audio') is False:
             cap = cv2.VideoCapture(str(f / asset['file']))
             try:
-                vfps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-                return cap.get(cv2.CAP_PROP_FRAME_COUNT) / vfps
+                rate = cap.get(cv2.CAP_PROP_FPS)  # -1, like the count, when the file cannot be read
+                return max(0.0, cap.get(cv2.CAP_PROP_FRAME_COUNT)) / (rate if rate > 0 else 30.0)
             finally:
                 cap.release()
         probe = 'duration_' + uuid.uuid4().hex[:12] + '.wav'
@@ -120,6 +107,14 @@ def register_video_routes(bp, studio):
         else:
             settings['sound'] = old['settings'].get('sound') or []
 
+    def settle_colours(d, assets, added, path):
+        """Give a video that was just added normal colours when it is HDR, and name the new file wherever the old one was named."""
+        settled = hdr.settle(path, ffmpeg, lambda seconds: progress_reporter(d, 'Getting your clip ready…', seconds))
+        for asset in assets.values():
+            if asset['file'] == path.name:
+                asset['file'] = settled.name
+        added[added.index(path)] = settled
+
     def composition_work(pid, assets, settings, added, back=None, keep=False, backwards=()):
         """Change the project's clips and settings, and take its captions and layers along. The editor plays the clips
         themselves, so no video is made here: a file is only read when it is new.
@@ -135,6 +130,8 @@ def register_video_routes(bp, studio):
                     has_audio = 'audio_kbps' in export_size.inspect(f / source)
                     clip_copies.reverse(f, source, begin, length, target, has_audio, ffmpeg, progress_reporter(d, 'Turning your clip round…', length))
                 new_sound = assets['audio']['file'] != d['studio']['assets']['audio']['file']
+                for path in [path for path in added if path.suffix.lower() in composition_model.VIDEOS and path.is_file()]:
+                    settle_colours(d, assets, added, path)
                 waiting = captions_live.note_facts(assets, f)
                 if new_sound or not assets['audio'].get('duration'):
                     assets['audio']['duration'] = sound_length(assets['audio'], f)
@@ -146,6 +143,7 @@ def register_video_routes(bp, studio):
                 if settings.get('shape') == 'original':
                     settings['own_size'] = own_size(assets, settings, f)
                 clean = composition_model.validate(settings,assets['audio']['duration'])
+                follow_faces(d, clean, assets, f)
                 studio = composition_model.schema(assets,clean,d['style'])
                 duration = composition_model.timeline(clean, assets)[1]
                 if back:
@@ -185,6 +183,12 @@ def register_video_routes(bp, studio):
                 for path in [*added, *(f/name for name in made)]: path.unlink(missing_ok=True)
                 raise
         return work
+
+    def follow_faces(d, settings, assets, f):
+        """Look for faces in what the clips show and was not looked at yet, when the crop follows one."""
+        used = follow_clips.film_used(settings, assets, f)
+        if crop_follow.missing(used, f):
+            crop_follow.complete(used, f, progress_reporter(d, LOOKING, 1))
 
     def files_of(d, named):
         """The entries for the files that the page names, out of everything the project has or had."""
@@ -366,6 +370,8 @@ def register_video_routes(bp, studio):
                 for path in added: path.unlink(missing_ok=True)
                 raise
             keep = request.form.get('keep') == 'true'
+            if not added and crop_follow.missing(follow_clips.film_used(settings, assets, f), f):
+                return launch(data,LOOKING,composition_work(pid,assets,settings,added,back,keep))
             if added or not data['studio']['assets']['audio'].get('duration') or captions_live.note_facts(assets,f):
                 return launch(data,'Getting your clips ready…',composition_work(pid,assets,settings,added,back,keep,backwards))
             # Nothing new to read or copy, so the change is there at once.
@@ -375,6 +381,19 @@ def register_video_routes(bp, studio):
             data['revision'] += 1
             write(data)
             return jsonify(data)
+
+    @bp.get('/api/captions/<pid>/crop')
+    def crop(pid):
+        """Where the crop that follows a face goes, for the preview: for each file of a clip the middle of the crop on each of its pictures."""
+        with lock:
+            studio = read(pid).get('studio') or {}
+        chosen, files = crop_follow.active({**composition_model.DEFAULTS, **studio.get('settings', {})}), {}
+        for key, asset in studio.get('assets', {}).items() if chosen else ():
+            found = crop_follow.of(studio['assets'], folder(pid), chosen, asset['file']) if key not in ('audio', 'music') else None
+            if found:
+                files[asset['file']] = dict(rate=found.rate, first=found.first, width=found.width, height=found.height, found=found.found,
+                                            tracks=[[side.round(4).tolist() for side in track] for track in found.tracks])
+        return jsonify(who=chosen['who'] if chosen else '', files=files)
 
     @bp.post('/api/captions/<pid>/better-clip')
     def better_clip(pid):
@@ -457,14 +476,7 @@ def register_video_routes(bp, studio):
     @bp.get('/api/captions/colour-tables')
     def colour_tables():
         """What every filter does to every colour, for the preview. ``X-Filters`` names them in their order."""
-        def run(args, sent):
-            result = process.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', *args], input=sent, capture_output=True)
-            if result.returncode:
-                raise ValueError('The filters could not be read.')
-            return result.stdout
-        with TABLES_LOCK:
-            tables = colour_table.filter_tables(run)
-        return Response(tables, mimetype='application/octet-stream', headers={'X-Filters': ','.join(composition_model.VIDEO_FILTERS)})
+        return Response(colour_table.filter_tables(), mimetype='application/octet-stream', headers={'X-Filters': ','.join(composition_model.VIDEO_FILTERS)})
 
     @bp.get('/api/captions/<pid>/loudness')
     def loudness(pid):
@@ -524,32 +536,65 @@ def register_video_routes(bp, studio):
         if export_saved:
             export_saved(saved)
 
-    def export_parts(windows, studio, f, output, look, after, has_audio, bitrate, encoder, progress):
-        """Export a video with very many clips in parts, which are then joined without encoding them again.
+    def export_parts(windows, together, studio, f, output, look, after, has_audio, bitrate, encoder, progress):
+        """Export a long video, or one with very many clips, in parts, which are then joined without encoding them again.
 
+        Several parts are drawn at once where the PC can do it, because FFmpeg keeps only a few cores busy with one.
         Returns the encoder, or None when the parts did not come out alike and cannot be joined.
         """
         heard, listed = f / (output.stem + '.wav'), f / (output.stem + '.txt')
         files = [output.with_name(f'{output.stem}_{number}.mp4') for number in range(len(windows))]
         try:
             ffmpeg(composition_render.sound_args(studio, f, heard.name, has_audio, look['layers'], look['layer_media'], (0, windows[-1][1])), f)
-            after += f',{one_colour_mark(studio, f, heard.name, look)},setpts=PTS-STARTPTS'
-            for force_cpu in (False, True):
-                encoders, kinds = set(), set()
-                for (begin, end), file in zip(windows, files):
-                    seen, drawing, _ = composition_render.check_args(studio, f, heard.name, (begin, end), **look)
-                    used = ffmpeg([*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{after}[out]', '-map', '[out]',
-                                   '-frames:v', str(round((end - begin) * look['fps'])), '-r', str(look['fps']), *encoder(force_cpu), '-pix_fmt', 'yuv420p', '-video_track_timescale', '90000', file.name],
-                                  f, progress=lambda seconds, begin=begin: progress(begin + seconds))
-                    encoders.add(used)
-                    kinds.add(re.sub(r'\d+ kb/s.*', '', layer_media.video_line(file)[1]))
-                if len(encoders) == 1:
-                    break  # otherwise the graphics card gave up in between, and the processor makes all of them
-            if len(encoders) > 1 or len(kinds) > 1:
+            after += f',{ONE_MARK},setpts=PTS-STARTPTS'
+            done, wanted = [0.0] * len(windows), process.cancellation_check()
+
+            def draw(number, force_cpu):
+                begin, end = windows[number]
+
+                def reached(seconds):
+                    with telling:
+                        done[number] = min(seconds, end - begin)
+                        progress(sum(done))
+                with process.cancellation_scope(lambda: wanted() or failed.is_set()):
+                    seen, drawing, _ = composition_render.check_args(studio, f, heard.name, (begin, end), beside=True, **look)
+                    beside = ['-map', '[beside]', '-c:a', 'pcm_s16le', '-ac', '1', '-ar', '8000', '-t', f'{end - begin:.4f}'] if '[beside]' in drawing else []
+                    return ffmpeg([*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{after}[out]', '-map', '[out]', *beside,
+                                   '-frames:v', str(round((end - begin) * look['fps'])), '-r', str(look['fps']), *encoder(force_cpu), '-pix_fmt', 'yuv420p', '-video_track_timescale', '90000', files[number].name],
+                                  f, progress=reached)
+
+            def draw_all(numbers, force_cpu, together):
+                """The encoder that made each of these parts. When one fails the others stop too."""
+                with ThreadPoolExecutor(together) as pool:
+                    waiting = {pool.submit(draw, number, force_cpu): number for number in numbers}
+                    try:
+                        for one in as_completed(waiting):
+                            used[waiting[one]] = one.result()
+                    except BaseException:
+                        failed.set()
+                        for one in waiting:
+                            one.cancel()
+                        raise
+
+            used, failed, telling = {}, threading.Event(), threading.Lock()
+            try:
+                draw_all(range(len(windows)), False, together)
+            except Exception:
+                if together == 1 or wanted():
+                    raise
+                failed.clear()  # several at once can be too much for this PC, so one after the other before giving up
+                draw_all(range(len(windows)), False, 1)
+            if len(set(used.values())) > 1:  # the graphics card refused some of them, perhaps only because they came at once
+                draw_all([number for number, name in used.items() if name.startswith('lib')], False, 1)
+            if len(set(used.values())) > 1:
+                draw_all(range(len(windows)), True, 1)
+            if len(set(used.values())) > 1 or len({re.sub(r'\d+ kb/s.*', '', layer_media.video_line(file)[1]) for file in files}) > 1:
                 return None
-            listed.write_text(''.join(f"file '{file.name}'\n" for file in files), encoding='utf-8')
+            # How long each part's picture is has to be said, because a sound beside it can last a hair longer.
+            lengths = [round((end - begin) * look['fps']) / look['fps'] for begin, end in windows]
+            listed.write_text(''.join(f"file '{file.name}'\n" + f'duration {long:.6f}\n' for file, long in zip(files, lengths)), encoding='utf-8')
             ffmpeg(['-f', 'concat', '-safe', '0', '-i', listed.name, '-i', heard.name, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-c:a', 'aac', '-b:a', bitrate, '-movflags', '+faststart', output.name], f)
-            return used
+            return used[0]
         finally:
             for file in (heard, listed, *files):
                 file.unlink(missing_ok=True)
@@ -577,6 +622,8 @@ def register_video_routes(bp, studio):
                 raise ValueError('Choose a supported render quality preset.')
             q_spec = composition_model.RENDER_QUALITIES[quality]
             def work(d, f):
+                if d.get('composition') and d.get('studio'):
+                    follow_faces(d, d['studio']['settings'], d['studio']['assets'], f)
                 token = uuid.uuid4().hex[:12]
                 ass = f / (token + '.ass')
                 output = ('check_' if preview else 'captioned_') + token + '.mp4'
@@ -681,15 +728,16 @@ def register_video_routes(bp, studio):
                             # The whole sound is quick to work out; of the picture only these seconds are drawn, at their own time.
                             ffmpeg(composition_render.sound_args(studio,f,heard,has_audio,d['layers'],d['layer_media'],window), f)
                             seen, drawing, number = composition_render.check_args(studio, f, heard, window, **look)
-                            args = [*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{subtitles},setpts=PTS-STARTPTS,{scale_vf}[out]',
+                            args = [*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + ';[composed]' + ','.join([subtitles, 'setpts=PTS-STARTPTS', scale_vf, ONE_MARK]) + '[out]',
                                     '-map', '[out]', '-map', f'{number}:a:0', '-t', f'{clip:.3f}', '-r', str(fps)]
                         else:
-                            windows = composition_render.parts(studio, f, size, fps, bool(person))
+                            together = composition_render.at_once(size, d['duration'])
+                            windows = composition_render.parts(studio, f, size, fps, bool(person), together)
                             whole = composition_model.render_args(studio,f,temporary.name,has_audio,True,**look)
                             # Keep inputs, graph and maps; apply the chosen encoder below.
                             args = whole[:hwaccel.encoder_position(whole)]
                             gi = args.index('-filter_complex')+1
-                            args[gi] = args[gi].replace('[out]', '[composed]') + f';[composed]{subtitles},{scale_vf}[out]'
+                            args[gi] = args[gi].replace('[out]', '[composed]') + ';[composed]' + ','.join([subtitles, scale_vf, ONE_MARK]) + '[out]'
 
                     def encoder(force_cpu=False):
                         try:
@@ -699,7 +747,7 @@ def register_video_routes(bp, studio):
                     progress = progress_reporter(d, 'Rendering five-second check…' if preview else 'Exporting captioned video…', clip)
                     completed_encoder = None
                     if composed and not preview and len(windows) > 1:
-                        completed_encoder = export_parts(windows, studio, f, temporary, look, f'{subtitles},{scale_vf}', has_audio, q_spec['audio_bitrate'], encoder, progress)
+                        completed_encoder = export_parts(windows, together, studio, f, temporary, look, f'{subtitles},{scale_vf}', has_audio, q_spec['audio_bitrate'], encoder, progress)
                     if completed_encoder is None:
                         completed_encoder = ffmpeg([*args, *encoder(), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', q_spec['audio_bitrate'], '-movflags', '+faststart', temporary.name], f,
                                                    progress=progress)

@@ -36,11 +36,13 @@ import languages
 from flask import Flask, render_template, request, jsonify, Response, send_file, send_from_directory, abort, session
 import queue
 import random
+import socket
 import json
 import imageio_ffmpeg
 import asyncio
 import tempfile
 import shutil
+import contextlib
 from shazamio import Shazam
 import time
 import yt_dlp
@@ -55,6 +57,7 @@ from download_support import (FORMAT_ORDER, MAX_COOKIE_FILE_BYTES, YOUTUBE_BLOCK
                               read_json_with_recovery, reload_yt_dlp, wants_playlist, write_json_with_backup,
                               check_download_engines, download_engines_status,
                               update_download_engines, validate_engine_packages)
+import creator_watch
 import download_list
 import one_copy
 import own_subtitles
@@ -65,7 +68,11 @@ from ai_core import asr
 import creator_composition
 import creators
 import export_size
+import hdr
 import instagram_stories
+import media_captions
+import media_export
+import media_join
 import media_setups
 import media_tools
 from media_tools import format_srt_timestamp, parse_time_seconds
@@ -73,6 +80,7 @@ import quick_download
 import saved_work
 import upscale
 import upscale_video
+from turns import Turns
 from app_exit import CHOICES, ExitControl, load_choice, load_settings, save_choice, save_preferences, save_setting
 from assets import hwaccel
 from typing import Any, Optional, cast
@@ -423,7 +431,7 @@ def protect_local_service():
             abort(403)
         if request.method not in {'GET', 'HEAD'} and request.headers.get('X-Media-Token') != session.get('api_token'):
             abort(403)
-    if request.method == 'POST' and (request.path.startswith('/api/captions') or request.path in {'/api/download', '/api/convert', '/api/convert/upload', '/api/batch_clean', '/api/batch_clean_upload'}):
+    if request.method == 'POST' and (request.path.startswith('/api/captions') or request.path in {'/api/download', '/api/convert', '/api/convert/upload', '/api/convert/captions', '/api/batch_clean', '/api/batch_clean_upload'}):
         if globals().get('ai_installer_state', {}).get('is_installing') or globals().get('app_updater_state', {}).get('is_updating'):
             return jsonify(error='Wait for installation or update preparation to finish.'), 409
 
@@ -460,7 +468,7 @@ def shazam_file(audio_path):
         print("Shazam error:", str(e) or type(e).__name__)
         return None
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.4.0"
 PORT = one_copy.port()
 # The window titles are how the app finds its own windows, so a copy on another port must not share them.
 APP_TITLE = "Media Grabber" if PORT == 5000 else f"Media Grabber {PORT}"
@@ -558,7 +566,7 @@ def index():
     session['authorized'] = True
     if not session.get('api_token'):
         session['api_token'] = uuid.uuid4().hex
-    return languages.page(render_template('index.html', version=APP_VERSION, api_token=session['api_token']))
+    return languages.page(render_template('index.html', version=APP_VERSION, caption_places=media_captions.PLACES, api_token=session['api_token']))
 
 
 @app.route('/texts.js')
@@ -637,9 +645,9 @@ def is_saved_media(path) -> bool:
 
 
 def measured_for_size(path, size=None, whole=True) -> dict:
-    """What the expected size depends on, with the samples a GIF or JPG needs."""
+    """What the expected size depends on, with the samples a GIF, JPG or WebP needs."""
     info = export_size.inspect(path, size, whole=whole)
-    for kind in ('gif',) if not info['picture'] else ('gif', 'jpg'):
+    for kind in ('gif', *export_size.STILLS) if info['picture'] else ('gif',):
         info[kind] = export_size.sample(path, info, kind)
     return info
 
@@ -674,9 +682,11 @@ def estimate_export():
         else:
             info = json.loads(form['info'])
         resize, follow = form.get('resize'), form.get('autocrop') == 'true'
+        picture = media_tools.read_picture(form)
         wanted = export_size.plan(info, output_format, form.get('compress'), resize=resize, follow=follow,
                                   start=parse_time_seconds(form.get('trimStart')), end=parse_time_seconds(form.get('trimEnd')),
-                                  grain=float(form.get('film_grain') or 0), larger=upscale.factor(form.get('upscale')))
+                                  grain=float(form.get('film_grain') or 0), larger=upscale.factor(form.get('upscale')),
+                                  turn=picture['turn'], box=picture['box'], size=picture['size'], mute=form.get('mute') == 'true', captions=form.get('burn_subtitles') == 'true')
         text = export_size.describe(info, wanted, output_format)
         video = None  # what making a video larger takes on this PC
         if wanted.get('larger') and not info['picture']:
@@ -689,6 +699,8 @@ def estimate_export():
             seconds = upscale.seconds_for(*wanted['shaped'], wanted['larger'])
             if seconds:
                 text += f' Takes {upscale.time_words(seconds)} on this PC.'
+    except media_tools.ChoiceError as exc:
+        return jsonify(error=str(exc)), exc.status
     except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
         return jsonify(error='The size could not be worked out.'), 400
     return jsonify(info=info, bytes=wanted['bytes'], selectable=wanted['selectable'], text=text, video=video)
@@ -754,6 +766,67 @@ def _log_export_error(exc):
         log.write(f"Conversion Error:\n{traceback.format_exc()}\n{getattr(exc, 'details', '')}\n")
 
 
+def _tools_stream(task_id, work, messages, work_dir, first):
+    """Run ``work`` beside the request and send what it puts into ``messages``, until one says done or error."""
+    def run():
+        increment_active_job()
+        try:
+            with cancellation_scope(lambda: cancel_flags.get(task_id, False)):
+                work()
+        except Exception as exc:
+            messages.put({'error': str(exc)})
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            cancel_flags.pop(task_id, None)
+            decrement_active_job()
+
+    def generate():
+        yield f"data: {json.dumps({'status': first})}\n\n"
+        threading.Thread(target=run, daemon=True).start()
+        while True:
+            try:
+                message = messages.get(timeout=10)
+            except queue.Empty:
+                yield ': working\n\n'
+                continue
+            yield f'data: {json.dumps(message)}\n\n'
+            if message.get('done') or message.get('error'):
+                break
+
+    return Response(generate(), mimetype='text/event-stream')
+
+
+@app.route('/api/convert/captions', methods=['POST'])
+def listen_for_captions():
+    """The words of one file, to check them before the export. With ``captions`` nobody listens again: they are only translated."""
+    task_id = request.form.get('task_id') or uuid.uuid4().hex
+    if task_id in cancel_flags:
+        return jsonify(error='This task is already running.'), 409
+    work_dir = tempfile.mkdtemp(prefix='.working-', dir=saved_work.export_dir(DEFAULT_SAVE_DIR, 'tools'))
+    try:
+        choices = media_tools.read_choices(request.form)
+        path = None if choices.lines is not None else _files_to_export(request.form, request.files.getlist('files'), work_dir)[0][1]
+    except media_tools.ChoiceError as exc:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        return jsonify(error=str(exc)), exc.status
+    messages: queue.Queue = queue.Queue()
+    cancel_flags[task_id] = False
+
+    def say(text):
+        messages.put({'status': text})
+
+    def work():
+        lines = choices.lines
+        if lines is None:
+            cut = media_export.part(choices.start, choices.end) if choices.start or choices.end is not None else []
+            lines = media_captions.moved(media_captions.listen(path, cut, work_dir, say), choices.start or 0)
+        answer = {'done': True, 'lines': lines, 'language': 'none', 'translated': None}
+        if choices.translate_to != 'none' and lines:
+            answer |= {'translated': media_captions.translated(lines, choices.translate_to, say), 'language': choices.translate_to}
+        messages.put(answer)
+    return _tools_stream(task_id, work, messages, work_dir, 'Starting...')
+
+
 @app.route('/api/convert', methods=['POST'])
 def convert_media():
     """Export one file or several with the same choices, one after another. A file that fails does not stop the rest."""
@@ -770,11 +843,22 @@ def convert_media():
         return jsonify(error=str(exc)), exc.status
     messages: queue.Queue = queue.Queue()
     total = len(files)
+    joins = total > 1 and request.form.get('join') == 'true'
     cancel_flags[task_id] = False
 
     def work():
-        saved, failed = [], []
-        for number, (name, path) in enumerate(files, 1):
+        saved, failed, note = [], [], None
+        if joins:
+            stem = f'{os.path.splitext(safe_media_name(files[0][0]))[0]} (joined)'
+            try:
+                saved.append(media_join.join(files, choices, output_dir, stem, work_dir, lambda text: messages.put({'status': text})))
+            except Exception as exc:
+                check_cancelled()
+                _log_export_error(exc)
+                messages.put({'error': str(exc)[:500]})
+                return
+            record_export(saved[-1], 'tools')
+        for number, (name, path) in enumerate([] if joins else files, 1):
             check_cancelled()
             prefix = f'[{number}/{total}] ' if total > 1 else ''
             messages.put({'status': f'{prefix}Processing {name}...'})
@@ -782,6 +866,7 @@ def convert_media():
                 saved.append(media_tools.export_file(path, choices, output_dir, f'{os.path.splitext(safe_media_name(name))[0]} (edited)',
                                                      work_dir, lambda text, prefix=prefix: messages.put({'status': prefix + text})))
                 record_export(saved[-1], 'tools')
+                note = media_tools.early_start(path, saved[-1], choices)
             except Exception as exc:
                 check_cancelled()  # Stop ends all of them.
                 _log_export_error(exc)
@@ -798,34 +883,9 @@ def convert_media():
             messages.put({'error': f'{len(failed)} file(s) failed. {details}'})
             return
         messages.put({'status': 'Saved to Exports > Media Tools', 'done': True, 'file_path': saved[-1], 'output_path': output_dir,
-                      'saved_count': len(saved), 'failed': failed, 'size': export_size.words(sum(map(os.path.getsize, saved)))})
+                      'saved_count': len(saved), 'failed': failed, 'note': note, 'size': export_size.words(sum(map(os.path.getsize, saved)))})
 
-    def run():
-        increment_active_job()
-        try:
-            with cancellation_scope(lambda: cancel_flags.get(task_id, False)):
-                work()
-        except Exception as exc:
-            messages.put({'error': str(exc)})
-        finally:
-            shutil.rmtree(work_dir, ignore_errors=True)
-            cancel_flags.pop(task_id, None)
-            decrement_active_job()
-
-    def generate():
-        yield f"data: {json.dumps({'status': 'Starting conversion...'})}\n\n"
-        threading.Thread(target=run, daemon=True).start()
-        while True:
-            try:
-                message = messages.get(timeout=10)
-            except queue.Empty:
-                yield ': working\n\n'
-                continue
-            yield f'data: {json.dumps(message)}\n\n'
-            if message.get('done') or message.get('error'):
-                break
-
-    return Response(generate(), mimetype='text/event-stream')
+    return _tools_stream(task_id, work, messages, work_dir, 'Starting conversion...')
 
 @app.route('/api/cancel_all', methods=['POST'])
 def cancel_all_jobs():
@@ -982,6 +1042,27 @@ def instagram_was_asked(login):
     _instagram_ready_at = time.monotonic() + random.uniform(*(INSTAGRAM_LOGIN_PAUSE if login else INSTAGRAM_PAUSE))
 
 
+# Downloads run side by side, and creators are checked meanwhile. These sites still get one question after another.
+ONE_AT_A_TIME = {'Instagram', 'YouTube'}
+turns = Turns()
+
+
+@contextlib.contextmanager
+def turn_at(url, report):
+    """The app's turn to ask a site. Everything else that wants to ask it waits, first come, first served."""
+    site = platform_folder(url)
+    if site not in ONE_AT_A_TIME:
+        yield
+        return
+    with turns.take(site, lambda: report(f'Waiting for something else that is using {site}...')):
+        yield
+
+
+def sites_to_ask(payload):
+    """The sites of a row in the download list that must not be asked by another row at the same time."""
+    return {platform_folder(link) for link in payload['url'].split()} & ONE_AT_A_TIME
+
+
 class HalfLoaded:
     """The files that a second copy of a post is being loaded into, as yt-dlp names them, so that Stop can delete exactly those."""
 
@@ -1127,7 +1208,7 @@ def start_download(data):
             opts = ydl_options(target_dir, url, job)
             half_loaded = None
             try:
-                with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
+                with contextlib.ExitStack() as being_written, yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
                     info = ydl.extract_info(url, download=False)
                     if not info:
                         raise RuntimeError('No downloadable media found at this URL')
@@ -1138,6 +1219,9 @@ def start_download(data):
                             raise AlreadySavedError(copies)
                     if info.get('_type', 'video') == 'video':
                         base, ext = os.path.splitext(ydl.prepare_filename(cast(Any, info)))
+                        # Two links can lead to one post, and then the second download finds the file of the first.
+                        being_written.enter_context(turns.take(os.path.normcase(os.path.abspath(base)), lambda: q.put(
+                            {"status": f"{prefix}Another download is saving this post. Waiting for it..."})))
                         endings = {ext, '.mp3' if quality == 'audio_only' else '.mp4'}
                         there = [base + ending for ending in endings if os.path.exists(base + ending)]
                         if there and not job.get('again') and '%(id)s' in opts['outtmpl']:
@@ -1207,16 +1291,17 @@ def start_download(data):
                 try:
                     songs = quality == 'audio_only' and wants_playlist(url)
                     place = os.path.join(output_root, playlist_music.MUSIC if songs else platform_folder(url))
-                    if stories:
-                        wait_for_instagram(lambda text: q.put({"status": text}))
-                        try:
-                            found, saved = instagram_stories.expand(url, place, browser, q.put, selected_urls, str(data.get('story_creator') or '') or None)
-                        finally:
-                            instagram_was_asked(True)
-                    else:
-                        found, saved = expand_collection(
-                            url, place, browser, q.put, mode=profile_mode, selected_urls=selected_urls,
-                            audio_only=quality == 'audio_only', playlist_folder=playlist_folder)
+                    with turn_at(url, lambda text: q.put({"status": text})):
+                        if stories:
+                            wait_for_instagram(lambda text: q.put({"status": text}))
+                            try:
+                                found, saved = instagram_stories.expand(url, place, browser, q.put, selected_urls, str(data.get('story_creator') or '') or None)
+                            finally:
+                                instagram_was_asked(True)
+                        else:
+                            found, saved = expand_collection(
+                                url, place, browser, q.put, mode=profile_mode, selected_urls=selected_urls,
+                                audio_only=quality == 'audio_only', playlist_folder=playlist_folder)
                     found = [{**job, 'place': place, 'of_profile': True} for job in found]
                     if found and found[0].get('playlist'):
                         playlist_music.remember_folder(url, os.path.join(place, found[0]['folder']))
@@ -1262,28 +1347,34 @@ def start_download(data):
                     approve_media_root(target_dir)
                     last_target_dir = target_dir
                     namer = None
+
+                    def say(text, prefix=prefix):
+                        q.put({"status": prefix + text})
                     if is_instagram_url(url):
                         def report(message, prefix=prefix):
                             q.put({**message, 'status': f"{prefix}{message['status']}"} if 'status' in message else message)
 
-                        if not job.get('post'):  # A post from a profile's list is saved without asking Instagram again.
-                            wait_for_instagram(lambda text, prefix=prefix: q.put({"status": prefix + text}))
-                        try:
-                            info = gallery_download(url, target_dir, browser, report, custom_name=custom_name,
-                                                    download_opts={**common_opts, 'format': format_choice(quality, combined=True)},
-                                                    post=job.get('post'), slides=job.get('slides'), creator=job.get('creator'),
-                                                    again=bool(job.get('again')), **({'kind_folder': job['kind_folder']} if job.get('kind_folder') else {}))
-                        finally:
+                        # A post from a profile's list is saved without asking Instagram again.
+                        with contextlib.nullcontext() if job.get('post') else turn_at(url, say):
                             if not job.get('post'):
-                                instagram_was_asked(bool(cookie_patch))
+                                wait_for_instagram(say)
+                            try:
+                                info = gallery_download(url, target_dir, browser, report, custom_name=custom_name,
+                                                        download_opts={**common_opts, 'format': format_choice(quality, combined=True)},
+                                                        post=job.get('post'), slides=job.get('slides'), creator=job.get('creator'),
+                                                        again=bool(job.get('again')), **({'kind_folder': job['kind_folder']} if job.get('kind_folder') else {}))
+                            finally:
+                                if not job.get('post'):
+                                    instagram_was_asked(bool(cookie_patch))
                     else:
-                        if is_youtube(url) and not cookie_patch:  # With a login, ydl_options sets a longer pause.
-                            wait_for_youtube(lambda text, prefix=prefix: q.put({"status": prefix + text}))
-                        try:
-                            info, namer = download_with_ytdlp(url, target_dir, prefix, job)
-                        finally:
-                            if is_youtube(url):
-                                youtube_was_asked()
+                        with turn_at(url, say):
+                            if is_youtube(url) and not cookie_patch:  # With a login, ydl_options sets a longer pause.
+                                wait_for_youtube(say)
+                            try:
+                                info, namer = download_with_ytdlp(url, target_dir, prefix, job)
+                            finally:
+                                if is_youtube(url):
+                                    youtube_was_asked()
                         if quality == 'audio_only':
                             for entry in media_entries(info):
                                 try:
@@ -1400,6 +1491,9 @@ def _run_listed_download(payload):
     for message in download_messages(payload):
         if message.get('instagram_pause'):
             downloads.stop_waiting(is_instagram_url, message['instagram_pause'])
+            creators.put_off('instagram')
+        elif str(message.get('error') or '').startswith(YOUTUBE_BLOCKED):
+            creators.put_off('youtube')
         yield message
 
 
@@ -1422,6 +1516,7 @@ def _update_download_tools(report, stopped):
 
 
 def update_and_reload_tools(packages=None):
+    watch.wait_until_quiet(60)  # a check of the app's own ends as soon as an update begins
     result = update_download_engines(packages=packages)
     if result.get('ok') and 'yt-dlp' in result.get('updated', {}):
         try:
@@ -1496,8 +1591,28 @@ def _cancel_listed_download(task_id):
         cancel_flags[task_id] = True
 
 
+DOWNLOADS_AT_ONCE = (1, 2, 3, 5)
+
+
+def downloads_at_once():
+    chosen = load_settings(APP_SETTINGS_FILE).get('downloads_at_once')
+    return chosen if chosen in DOWNLOADS_AT_ONCE else 3
+
+
 downloads = download_list.DownloadList(os.path.join(DEFAULT_SAVE_DIR, 'download_list.json'), _run_listed_download,
-                                       _cancel_listed_download, _nothing_may_start, _update_download_tools)
+                                       _cancel_listed_download, _nothing_may_start, _update_download_tools,
+                                       downloads_at_once, sites_to_ask)
+
+
+@app.route('/api/downloads/at_once', methods=['GET', 'POST'])
+def choose_downloads_at_once():
+    if request.method == 'POST':
+        count = (request.get_json(silent=True) or {}).get('count')
+        if count not in DOWNLOADS_AT_ONCE:
+            return jsonify(error='Choose 1, 2, 3 or 5.'), 400
+        save_setting(APP_SETTINGS_FILE, 'downloads_at_once', count)
+        downloads.start()
+    return jsonify(count=downloads_at_once())
 
 
 @app.route('/api/downloads', methods=['GET'])
@@ -1654,7 +1769,8 @@ def _creator_failure(e, url=''):
 
 @app.route('/api/creators', methods=['GET'])
 def list_creators():
-    return jsonify(creators.cards(DEFAULT_SAVE_DIR, load_history()))
+    in_list = [link for entry in downloads.entries() if entry['state'] in download_list.ACTIVE for link in entry['url'].split()]
+    return jsonify(creators.cards(DEFAULT_SAVE_DIR, load_history(), in_list))
 
 
 @app.route('/api/creators', methods=['POST'])
@@ -1716,7 +1832,10 @@ def edit_creator(creator_id):
         if request.method == 'DELETE':
             creators.remove(creator_id)
             return jsonify(success=True)
-        return jsonify(creators.set_note(creator_id, (request.get_json(silent=True) or {}).get('note')))
+        data = request.get_json(silent=True) or {}
+        if 'watch' in data:
+            return jsonify(creators.set_watch(creator_id, data['watch'] is True))
+        return jsonify(creators.set_note(creator_id, data.get('note')))
     except creators.CreatorError as e:
         return _creator_failure(e)
 
@@ -1731,6 +1850,101 @@ def creator_picture(creator_id):
         return _creator_failure(e)
     path = creators.picture_path(creator['id'])
     return send_file(path, mimetype='image/jpeg') if path.is_file() else ('', 404)
+
+
+def ask_about(creator, browser, check, say):
+    """``check()`` when it is this site's turn and its pause is over."""
+    site = creator['site']
+    with turn_at(creator['url'], say):
+        if site == 'instagram':
+            wait_for_instagram(say)
+        elif site == 'youtube':
+            wait_for_youtube(say)
+        try:
+            return check()
+        finally:
+            if site == 'instagram':
+                instagram_was_asked(str(browser or 'none') != 'none')
+            elif site == 'youtube':
+                youtube_was_asked()
+
+
+def _site_refuses(e, url):
+    """True when asking the same site about someone else would fail as well, or make it worse."""
+    return isinstance(e, (InstagramPauseError, LoginRequiredError)) or friendly_download_error(strip_ansi(e), url) == YOUTUBE_BLOCKED
+
+
+# --- Checks of the app's own ---
+
+def _watch_choice():
+    choice = load_settings(APP_SETTINGS_FILE).get('creator_checks')
+    return choice if choice in creator_watch.HOURS else creator_watch.DEFAULT
+
+
+def _others_go_first(site):
+    """Someone's own click, a download from the same site and an update come before a check of the app's own."""
+    return bool(_nothing_may_start() or creator_checks or exit_control.ending
+                or any(platform_folder(link) == creators.SITES[site] for links in list(running_links.values()) for link in links))
+
+
+def _may_ask_about(creator):
+    if _others_go_first(creator['site']):
+        return False
+    try:  # Without internet it waits, instead of telling about an error on every card.
+        socket.create_connection((urllib.parse.urlsplit(creator['url']).hostname, 443), timeout=5).close()
+    except OSError:
+        return False
+    return True
+
+
+def _check_by_itself(creator):
+    """Returns how many posts were not known before. A failure is told on the creator's card."""
+    browser = load_settings(PREFERENCES_FILE).get('setting_browser')  # the login chosen on the Download screen
+    subprocess.begin_job()
+    try:
+        with cancellation_scope(lambda: _others_go_first(creator['site'])):
+            return ask_about(creator, browser, lambda: creators.posts_since(
+                creator['id'], known_creator_posts(creator['site']), browser), lambda text: None)
+    except Exception as e:
+        if str(e) != 'Cancelled by user':
+            print(f"Could not check {creator['name']} for new posts: {strip_ansi(e)[:300]}", flush=True)
+            details = _creator_error(e, creator['url'])[0]
+            with contextlib.suppress(creators.CreatorError):  # removed meanwhile
+                creators.note_problem(creator['id'], {'text': details['error'][:300], 'login': details.get('login_required', False)},
+                                      whole_site=_site_refuses(e, creator['url']))
+        return 0
+    finally:
+        subprocess.end_job()
+        creators_changed()
+
+
+def _tell_new_posts(found):
+    """A message next to the clock, unless the app is on the screen, where the cards show it."""
+    if not exit_control.app_windows():
+        names = list(found)
+        exit_control.notify('New posts', f'New posts from {", ".join(names)}.' if len(names) < 4 else f'New posts from {len(names)} creators.')
+
+
+_creators_version = 0
+
+
+def creators_changed():
+    global _creators_version
+    _creators_version += 1
+
+
+watch = creator_watch.CreatorWatch(_watch_choice, creators.saved, _may_ask_about, _check_by_itself, _tell_new_posts)
+
+
+@app.route('/api/creators/checks', methods=['GET', 'POST'])
+def creator_check_choice():
+    """How often the app looks for new posts by itself."""
+    if request.method == 'POST':
+        choice = (request.get_json(silent=True) or {}).get('choice')
+        if choice not in creator_watch.HOURS:
+            return jsonify(error='Choose never, twice, day or week.'), 400
+        save_setting(APP_SETTINGS_FILE, 'creator_checks', choice)
+    return jsonify(choice=_watch_choice())
 
 
 @app.route('/api/creators/<creator_id>/check', methods=['POST'])
@@ -1758,13 +1972,16 @@ def check_creator(creator_id):
         increment_active_job()
         try:
             with cancellation_scope(stopped):
-                known = known_creator_posts(creator['site'], str(data.get('path') or '').strip())
-                found = creators.new_posts(creator_id, known, data.get('browser'), messages.put)
+                found = ask_about(creator, data.get('browser'), lambda: creators.new_posts(
+                    creator_id, known_creator_posts(creator['site'], str(data.get('path') or '').strip()), data.get('browser'), messages.put),
+                    lambda text: messages.put({'status': text}))
             messages.put({'done': True, **found})
         except Exception as e:
             if str(e) == 'Cancelled by user':
                 messages.put({'done': True, 'stopped': True})
             else:
+                if _site_refuses(e, creator['url']):
+                    creators.put_off(creator['site'])
                 messages.put({'done': True, **_creator_error(e, creator['url'])[0]})
         finally:
             cancel_flags.pop(task_id, None)
@@ -1832,8 +2049,9 @@ def _resolve_final_path(entry, namer=None):
 def extract_first_frame(video_path, frame_path):
     """Save the first frame as PNG. Returns False (never raises) when ffmpeg cannot decode it."""
     try:
-        result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", video_path, "-vframes", "1", "-q:v", "2", frame_path],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        with hdr.for_command(video_path) as (colours, folder):
+            result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", os.path.abspath(video_path), *colours, "-vframes", "1", "-q:v", "2", os.path.abspath(frame_path)],
+                                    cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     except OSError as exc:
         print(f"First frame extraction could not start: {exc}")
         return False
@@ -1963,11 +2181,12 @@ def postprocess_download(info, url, processing_options, report, prefix='', namer
                     report({"status": f"{prefix}Burning subtitles into video..."})
                     temp_sub = base + "_subbed" + os.path.splitext(final_path)[1]
                     sub_enc = hwaccel.get_video_encoder_args(codec="h264", quality="high")
-                    ffmpeg_sub = [
-                        imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", final_path,
-                        "-vf", f"subtitles={ffmpeg_filter_path(srt_path)}", *sub_enc, "-c:a", "aac", temp_sub
-                    ]
-                    subprocess.run(ffmpeg_sub, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    with hdr.for_command(final_path, f"subtitles={ffmpeg_filter_path(srt_path)}") as (picture, folder):
+                        ffmpeg_sub = [
+                            imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", os.path.abspath(final_path),
+                            *picture, *sub_enc, "-c:a", "aac", os.path.abspath(temp_sub)
+                        ]
+                        subprocess.run(ffmpeg_sub, check=True, cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                     if os.path.exists(temp_sub):
                         os.replace(temp_sub, final_path)
 
@@ -1989,11 +2208,12 @@ def postprocess_download(info, url, processing_options, report, prefix='', namer
         temp_h264 = base + "_h264_temp.mp4"
         encoding = ["-c", "copy"] if opens_everywhere(final_path) else [
             *hwaccel.get_video_encoder_args(codec="h264", quality="standard"), "-c:a", "aac", "-pix_fmt", "yuv420p"]
-        ffmpeg_h264_cmd = [
-            imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", final_path,
-            *encoding, "-movflags", "+faststart", temp_h264
-        ]
-        subprocess.run(ffmpeg_h264_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        with hdr.for_command(final_path) as (colours, folder):
+            ffmpeg_h264_cmd = [
+                imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", os.path.abspath(final_path),
+                *([] if encoding[1] == "copy" else colours), *encoding, "-movflags", "+faststart", os.path.abspath(temp_h264)
+            ]
+            subprocess.run(ffmpeg_h264_cmd, check=True, cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if os.path.exists(temp_h264) and os.path.getsize(temp_h264) > 0:
             os.replace(temp_h264, final_path)
 
@@ -2020,7 +2240,7 @@ def postprocess_download(info, url, processing_options, report, prefix='', namer
     return final_path, problems
 
 
-GALLERY_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3'}
+GALLERY_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.wav', '.m4a', '.flac'}
 GALLERY_SKIP_FOLDERS = saved_work.INTERNAL_FOLDERS
 
 
@@ -2267,8 +2487,9 @@ def grab_frame():
         return jsonify({"error": "Choose a valid time in the video."}), 400
     with tempfile.TemporaryDirectory(prefix='.frame-', dir=DEFAULT_SAVE_DIR) as working:
         still = os.path.join(working, 'frame.png')
-        result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-y', '-ss', f'{timestamp:.3f}', '-i', path,
-                                 '-frames:v', '1', still], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with hdr.for_command(path) as (colours, folder):
+            result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-y', '-ss', f'{timestamp:.3f}', '-i', os.path.abspath(path),
+                                     *colours, '-frames:v', '1', os.path.abspath(still)], cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if result.returncode or not os.path.isfile(still):
             return jsonify({"error": "The frame could not be saved."}), 500
         target = saved_work.move_into(still, saved_work.export_dir(DEFAULT_SAVE_DIR, 'frames'),
@@ -2545,7 +2766,7 @@ def _run_pip(cmd):
     return process.wait()
 
 
-def run_ai_install_worker(pack=None, smaller=False):
+def run_ai_install_worker(pack=None):
     global ai_installer_state
     from assets import ai_setup
     ai_installer_state["is_installing"] = True
@@ -2569,8 +2790,6 @@ def run_ai_install_worker(pack=None, smaller=False):
             code = _run_pip(cmd)
             if code:
                 break
-        if smaller and not code:  # only now, so that a failed download leaves the old pack as it was
-            code = _run_pip(ai_setup.remove_second_cuda_command(sys.executable))
 
         if code == 0:
             ai_installer_state["status"] = "Verifying AI libraries..."
@@ -2613,11 +2832,22 @@ def api_install_ai_notice():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-@app.route('/api/install_ai/smaller', methods=['GET'])
-def api_smaller_ai_pack():
-    """What making an older NVIDIA pack smaller would free and download; ``null`` when there is nothing to gain."""
-    from assets.ai_setup import smaller_pack
-    return jsonify(smaller=smaller_pack(app.root_path))
+@app.route('/api/install_ai/update', methods=['GET'])
+def api_newer_ai_pack():
+    """The size of an update of the installed AI pack; ``null`` when it is up to date, or being installed now."""
+    from assets.ai_setup import newer_pack
+    return jsonify(update=None if ai_installer_state['is_installing'] else newer_pack(app.root_path))
+
+_PACK_UPDATE_SETTING, _PACK_UPDATE_MINUTES = 'pack_update_after_restart', 10
+
+
+@app.route('/api/install_ai/resume', methods=['GET'])
+def api_resume_ai_update():
+    """The pack whose update waits for this restart. The page cannot remember it: the app's own window ends with the app."""
+    waiting = load_settings(APP_SETTINGS_FILE).get(_PACK_UPDATE_SETTING)
+    fresh = isinstance(waiting, dict) and 0 <= time.time() - float(waiting.get('at') or 0) < _PACK_UPDATE_MINUTES * 60
+    return jsonify(pack=waiting.get('pack') if fresh else None)
+
 
 @app.route('/api/install_ai', methods=['POST'])
 def api_install_ai():
@@ -2630,19 +2860,21 @@ def api_install_ai():
     pack = data.get('pack') or None
     if pack is not None and pack not in load_packs(app.root_path)['packs']:
         return jsonify({"error": f"Unknown AI pack: {pack}"}), 400
-    smaller = data.get('smaller') is True
+    if data.get('update') is True and load_settings(APP_SETTINGS_FILE).get(_PACK_UPDATE_SETTING):
+        save_setting(APP_SETTINGS_FILE, _PACK_UPDATE_SETTING, None)  # it is tried once, not after every restart
     blocked = old_driver(detect_gpu()) if pack == 'gpu' else None
     if blocked:
         return jsonify({"error": blocked}), 409
-    if smaller and ('torch' in sys.modules or 'onnxruntime' in sys.modules):
-        return jsonify({"error": "The AI pack is in use. Restart the app, then do this first."}), 409
+    if data.get('update') is True and any(name in sys.modules for name in ('torch', 'onnxruntime', 'llama_cpp', 'numba')):
+        # Windows does not let go of their files before the app ends. The page restarts it and asks again.
+        return jsonify({"error": "The AI pack is in use. Restart the app, then do this first.", "restart": True}), 409
     if is_busy():
         return jsonify({"error": "Finish active jobs before installing AI packages."}), 409
     if not _maintenance_lock.acquire(blocking=False):
         return jsonify({"error": _MAINTENANCE_BUSY}), 409
     ai_installer_state["is_installing"] = True
 
-    t = threading.Thread(target=_run_maintenance, args=(run_ai_install_worker, pack, smaller), daemon=True)
+    t = threading.Thread(target=_run_maintenance, args=(run_ai_install_worker, pack), daemon=True)
     t.start()
     return jsonify({"status": "started", "pack": pack})
 
@@ -2659,6 +2891,7 @@ def heartbeat():
         register(str(page['id'])[:64], number, tab=page.get('tab') is True, place=page.get('place'))
         if page.get('page') == 'home' and not page.get('leaving'):
             answer['link'] = take_link_for_page()
+            answer['creators'] = _creators_version
     return jsonify(answer)
 
 @app.route('/api/close_choice', methods=['GET', 'POST'])
@@ -2754,6 +2987,12 @@ def health_check():
 def restart_server():
     if is_busy():
         return jsonify(error='Work is still running. Wait for it to finish before restarting.'), 409
+    pack = (request.get_json(silent=True) or {}).get('update_pack')
+    if pack is not None:
+        from assets.ai_setup import PACK_NAMES
+        if pack not in PACK_NAMES:
+            return jsonify(error=f'Unknown AI pack: {pack}'), 400
+    save_setting(APP_SETTINGS_FILE, _PACK_UPDATE_SETTING, {'pack': pack, 'at': time.time()} if pack else None)
     def restart_task():
         time.sleep(0.5)
         print("Restarting server from UI...", flush=True)
@@ -3084,6 +3323,7 @@ if __name__ == '__main__':
                         ('Open downloads folder', lambda: os.startfile(DEFAULT_SAVE_DIR))], tray_tip)
     shutil.rmtree(_uploads_dir(), ignore_errors=True)  # chosen before the app closed, and never exported
     downloads.start()  # links that were not finished when the app closed
+    watch.start()
     exit_control.own = own_window()
     atexit.register(exit_control.remove_icon)
     if "--no-browser" not in sys.argv:

@@ -1,5 +1,64 @@
 # Changelog
 
+## [v1.4.0] - 2026-12-31
+
+### Download screen
+- **What to do with a link is right under the link box.** Your downloads, with choices such as **Everything**, **Photos only** and **Pick posts**, now comes before your creators, so saving more creators no longer pushes the choices down.
+- Creators you haven't downloaded anything from have smaller cards, without the large empty box.
+- **Several downloads at once.** Links to different sites download side by side, three at a time. **Settings**, **Downloads at the same time** changes that to 1, 2 or 5. Instagram and YouTube still go one link at a time each, with the same pauses, because they block a PC that asks too fast.
+
+### Creators
+- **A screen of their own.** Press **Show all** under Creators on the Download screen. It has all your creators, with search in names and notes, a filter for each site, and sorting. The Download screen keeps four of them, those with new posts first.
+- **The app looks for new posts by itself**, once a day while it is open, and shows them on the creator's card. It downloads nothing until you press **Download**. Choose twice a day, once a week or never on the Creators screen, and leave out one creator with the bell on their card.
+- Only posts that came after your newest download from them, or after its last look, count as new. It asks for one creator at a time with minutes in between, waits while you download from the same site, and leaves a site alone for six hours when it asks for a pause.
+- What was found stays on the card after a restart, until you download or skip it.
+- **Choose several creators** to check, download, remove, or leave out of the automatic checks together.
+- **Notes can be longer and have several lines,** so you remember who everyone is. Click a note to change it.
+- Icons on every card say what they do when you point at them. One is new: it opens that creator's files in the Library.
+- Add a creator by pasting the link of their profile.
+- A click on a creator's picture or name opens their profile in your browser.
+
+### Media Tools
+- **Cut without losing anything.** Choose **Same file, only cut** under Format, and a trim takes a moment, because the picture and sound are not made again. The clip can start a little earlier than you chose, and the app says by how much.
+- **Join several files into one.** Open several files, tick **Join them into one file** and put them in order with the arrows. Pictures are shown for 3 seconds.
+- **Choose what a crop keeps.** Drag the box on the preview, for every shape that cuts the edges off. **Free crop** has no fixed shape.
+- **Rotate and mirror** videos and pictures. The preview shows the result.
+- **Captions, made for clips.** What was called Subtitles has six ready styles now, with big letters, a few words at a time and the spoken word lit up. Choose top, middle or bottom, and see them on the preview.
+- **Check the words first** shows what the app heard, so you can correct a wrong word before you export.
+- **An exact resolution:** 4K, 1080p, 720p, 480p, or your own width and height.
+- **More formats:** WebP for pictures, WebM and MOV (H.264) for videos, M4A and FLAC for sound.
+- **Remove the sound, or change its volume.**
+- **Photos of an iPhone (HEIC) can be opened,** also to join them with videos. They keep their full colours.
+- Click the trim bar to jump to that moment.
+- The Library also shows WAV, M4A and FLAC files.
+- HDR videos from a phone get normal colours here too, also in saved frames and in H.264 copies of downloads.
+
+### Captions Studio
+- **Follow a face with the whole video.** Under **Shape**, next to Fit, tick **Follow a face**, and the crop moves so that the person stays in the picture. You see it in the preview while you edit, and the exported video is the same.
+- Choose who to follow, as in Media Tools: the biggest face, someone you click on, the person on the left or on the right, both people, or two people stacked. For someone you click on, the picture is shown whole until you have clicked.
+- It works in every shape and with several clips. You can cut, move, speed up or reverse them afterwards. A tall video in a wide or square shape is followed up and down.
+- The app looks for faces once for each file. After that you can change who to follow at any time without waiting.
+- Stickers, blurs and hidden faces that follow a face stay on it when the crop moves. With two people stacked, check them where one clip changes into the next.
+- In the exported video, the word in a **Yellow box** or **Green box** no longer has a dark outline that made it hard to read. It looks as in the preview now.
+- **HDR videos from a phone get normal colours.** They used to come out grey and flat. The app converts them when you add them, as a video, a clip, a background or a layer. In a project from an earlier version, add the clip again.
+- **Longer videos with several clips export faster.** On a PC with eight or more processor threads and enough free memory, two or three stretches are drawn at once and then joined.
+- The export of a song with many captions in boxes starts sooner. Preparing 250 of them took about half a minute.
+- Colour filters such as **Golden hour**, **Cool** and **Teal, orange** take less work in the export.
+- The file of an edited video always says how its colours are stored, also when its clips come from different cameras, so every player shows the same.
+- The preview no longer goes blank for a moment at the first change to a video, such as choosing a sound effect.
+- A line of captions breaks at the same word in the exported video as in the preview.
+- A subtitle file that is longer than the video can be opened. Lines that start after the end of the video are left out, and the app says how many.
+- Greek words look the same in the preview and in the exported video with the fonts Reggae One and Noto Sans SC, and with your own fonts that have no Greek.
+
+### AI pack
+- **The app says when a newer AI pack is ready.** A small note on the start screen shows the size and has one **Update** button. The setup screen and **Manage storage** have it too. Nothing is downloaded until you press it, the pack you have keeps working until then, and your models stay. If the update breaks off, **Try again** finishes or repairs it.
+- **Newer parts:** PyTorch 2.16, ONNX Runtime 1.32 and audio-separator 0.49. With NVIDIA cards the update downloads about 2.4 GB. In our tests the words, vocals and cut-outs were the same as before.
+- **Cohere Transcribe 2 works in the installed app.** In 1.3.0 and 1.3.1 it stopped with "Cohere Transcribe 2 needs the AI pack for NVIDIA cards", also when the pack was there.
+
+### Installing this version
+- **1.4.0 needs the installer, once.** It brings a newer Python (3.13.17), OpenCV (5.1), NumPy (2.5) and curl-cffi (0.17), which the update inside the app can't replace. Your downloads, projects, history, settings and AI pack stay.
+- A sticker that is put on a face now uses the same face finder as Follow a face. It also finds faces that are turned to the side or in the dark, which the old one often missed.
+
 ## [v1.3.1] - 2026-12-31
 
 ### Setting up subtitles and translation

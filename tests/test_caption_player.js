@@ -72,6 +72,8 @@ class Node {
     play() { if (this.paused) { this.since = clock; this.paused = false; } return Promise.resolve(); }
     pause() { this.at = this.currentTime; this.paused = true; }
     load() {}
+    prepend(...nodes) { this.append(...nodes); this.children.unshift(...this.children.splice(-nodes.length)); }
+    getContext() { return {drawImage: picture => { this.shows = picture; }}; }
     append(...nodes) { this.children.push(...nodes); for (const node of nodes) node.parent = this; }
     remove() { if (this.parent) this.parent.children = this.parent.children.filter(node => node !== this); }
     get firstChild() { return this.children[0]; }
@@ -198,6 +200,34 @@ for (const {why, clip, asset, better, again, shown} of require('./fixtures/bette
     const better = {file: 'better_a.mp4', begin: 1.5, length: 4}, clip = {asset: 'background', start: 0, duration: 2, source_offset: 2, speed: 1, better};
     const studio = {assets: {background: {file: 'a.mov', view: 'a.mp4', kind: 'video', length: 9}}, settings: {}, tracks: [{kind: 'background', clips: [clip, {...clip, start: 2, source_offset: 6}]}]};
     assert.deepEqual(Player.arrange({studio, duration: 4}).clips.map(({file, second, length}) => [file, second, length]), [['better_a.mp4', .5, 4], ['a.mp4', 6, 9]]);
+}
+
+// The last picture of the finished file stays until the first clip has one, so that the stage is never empty (choosing a sound effect is a first change too).
+{
+    const file = new Node('video'), stage = new Node('div'), other = Player.mount(file, {holder: stage, url: name => '/media/' + name, settings: () => settings});
+    other.show({live: undefined}, '/media/preview.mp4');
+    Object.assign(file, {videoWidth: 270, videoHeight: 480});
+    const before = made.length;
+    other.show(project, null);
+    const still = made.slice(before).find(node => node.tagName === 'CANVAS');
+    assert.deepEqual([still.shows, still.width, still.style.zIndex], [file, 270, '-2']);
+    other.tick();
+    const clip = made.slice(before).find(node => node.tagName === 'VIDEO' && !node.hidden);
+    assert.equal(still.parent.children.includes(still), false, 'the clip is there at once');
+    other.show({live: undefined}, '/media/preview.mp4');
+    file.videoWidth = 270;
+    const again = made.length, play = Object.getOwnPropertyDescriptor(Node.prototype, 'src').set;
+    other.show(project, null);
+    const second = made.slice(again).find(node => node.tagName === 'CANVAS');
+    Object.defineProperty(Node.prototype, 'src', {configurable: true, get() { return this.attrs.src; }, set(value) { play.call(this, value); this.readyState = 0; }});
+    other.tick();
+    assert.ok(second.parent.children.includes(second), 'the clip has no picture yet');
+    for (const node of made.slice(again)) node.readyState = 4;
+    other.tick();
+    assert.equal(second.parent.children.includes(second), false);
+    Object.defineProperty(Node.prototype, 'src', {configurable: true, get() { return this.attrs.src; }, set: play});
+    assert.ok(clip);
+    other.empty();
 }
 
 // Leaving the project lets go of every file.

@@ -30,10 +30,12 @@ def _supports_character(path, modified, character):
     if _is_greek(character):
         # Latin/CJK fonts often include math symbols (μ, π, Δ, Ω) or unaccented Greek
         # without full modern Greek tonos support; keep Greek words in a full Greek font.
-        return (_has_glyph(path, modified, 'α')
-                and _has_glyph(path, modified, 'ά')
-                and _has_glyph(path, modified, 'ώ'))
+        return has_greek(path, modified)
     return True
+
+
+def has_greek(path, modified):
+    return all(_has_glyph(path, modified, letter) for letter in 'αάώ')
 
 
 # Greek for the fonts that have none. Each partner is made to match its English font in weight, in the

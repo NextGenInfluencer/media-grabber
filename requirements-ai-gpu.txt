@@ -1,15 +1,16 @@
-# AI Engine Pack - NVIDIA GPU build (CUDA 13.0; GTX 16 / RTX 20 series or newer with at least 6 GB VRAM).
+# AI Engine Pack - NVIDIA GPU build (CUDA 13.2; GTX 16 / RTX 20 series or newer with at least 6 GB VRAM).
 # Install with the in-app installer or install_ai.bat, which show the download notice first
 # and also install requirements-ai-nodeps.txt.
 -r requirements-ai-common.txt
---extra-index-url https://download.pytorch.org/whl/cu130
+--extra-index-url https://download.pytorch.org/whl/cu132
 --only-binary=torch,torchvision,torchaudio,onnxruntime-gpu,audioop-lts,beartype,einops,julius,librosa,scikit-learn,joblib,decorator,soundfile,pooch,soxr,ml-collections,absl-py,onnx2torch,pydub,resampy,rotary-embedding-torch,samplerate,six,audioread,narwhals,threadpoolctl,cloudpickle,platformdirs,standard-aifc,standard-sunau,standard-chunk,pyyaml
 
-torch==2.11.0+cu130
-torchvision==0.26.0+cu130
-torchaudio==2.11.0+cu130
+torch==2.16.0+cu132
+torchvision==0.29.1+cu132
+# Three signs, because this one is for every CUDA: with two, pip would keep 2.11.0+cu130 of the last pack, which stops with this PyTorch.
+torchaudio===2.11.0
 # Without its [cuda,cudnn] extras: it uses the CUDA 13 files that PyTorch brings (see ai_core/onnx_runtime.py).
-onnxruntime-gpu==1.31.1
+onnxruntime-gpu==1.32.0
 # Runtime dependencies of audio-separator (vocal isolation; package in requirements-ai-nodeps.txt)
 audioop-lts==0.2.2
 pyyaml==6.0.3

@@ -37,7 +37,9 @@ from ai_core.errors import AIUnavailable, ConsentRequired, ModelMissing
 import caption_layers
 import captions_layer_media as layer_media
 import creator_composition as composition_model
+import face_track
 import font_downloads
+import hdr
 import languages
 import media_export
 import my_sounds
@@ -127,6 +129,16 @@ def _whisper_name():
         return asr.whisper_model_name()
     except Exception:
         return None
+
+
+def own_font(family, filename):
+    """What the page needs to show a font of the Fonts folder. Without all Greek letters the export draws Greek in another font, and so does the page."""
+    try:
+        path = CUSTOM_FONT_DIR / filename
+        greek = lyric_fonts.has_greek(str(path), path.stat().st_mtime_ns)
+    except OSError:
+        greek = True
+    return dict(family=family, url=f'/api/captions/fonts/file/{filename}', greek=greek)
 
 
 def refresh_custom_fonts():
@@ -867,6 +879,25 @@ def ass_text(project, skip_unapproved=False, window=None, part=None):
     return base.replace('[Events]','\n'.join(definitions)+'\n[Events]')+'\n'.join(events)+'\n'
 
 
+def line_breaker(style, width, height, locate):
+    """A function that puts line breaks into a caption: (text, font, whether each word is written by itself) to the text as the export shows it.
+
+    The preview asks for the same (``/api/captions/fonts/breaks``), so that a line never breaks at another word there.
+    """
+    sizes,room={},width-2*round(width*(1-style['box_width']/100)/2)
+    def broken(text, font, by_word):
+        def measure(word):
+            if (word,font) not in sizes:
+                sizes[word,font]=_word_size(lyric_fonts.runs(word,font,locate,style.get('greek_match')),locate,height*style['size']/100,height*style['letter_spacing']/100)
+            return sizes[word,font]
+        def reach(end):
+            if not by_word:  # written in one go, where a space has the font of the letters before it
+                return measure(text[:end].replace('\n',' '))[0] if end else 0
+            return sum(measure(part)[0] for part in re.findall(r'[^ \n]+|[ \n]',text[:end]))
+        return lyric_layout.balanced(text,room,reach,lambda word:measure(word)[1:])
+    return broken
+
+
 def _legacy_ass_text(project):
     style = {**DEFAULT_STYLE, **project.get('style', {})}
     width, height = project['width'], project['height']
@@ -947,19 +978,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
                           f"{{{halo_tags}\\1a&HFF&\\blur{glow_blur:g}}}{halo_body}")
         output.append(f"Dialogue: 0,{timestamp(start, True)},{timestamp(end, True)},Default,,0,0,0,,{{{''.join(tags)}}}{body}")
     typewriter = ANIM['typewriter']
-    sizes={}
-    def _in_lines(text, line_in, by_word):
-        if project.get('own_lines') or 'line_height' in project:
-            return text
-        def measure(word):
-            if (word,line_in) not in sizes:
-                sizes[word,line_in]=_word_size(lyric_fonts.runs(word,line_in,locate,style.get('greek_match')),locate,height*style['size']/100,letter_spacing)
-            return sizes[word,line_in]
-        def reach(end):
-            if not by_word:  # written in one go, where a space has the font of the letters before it
-                return measure(text[:end].replace('\n',' '))[0] if end else 0
-            return sum(measure(part)[0] for part in re.findall(r'[^ \n]+|[ \n]',text[:end]))
-        return lyric_layout.balanced(text,width-2*margin,reach,lambda word:measure(word)[1:])
+    broken=line_breaker(style,width,height,locate)
     for cue in project['cues']:
         line_in = line_font(cue['text'], style['font'], project.get('kana', False))
         # A caption without rows is one box in the preview, with lines of 1.15 (static/captions.css).
@@ -968,12 +987,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
         if anim == 'pop_in':
             anim = 'pop'
         use_words = bool((style.get('karaoke') or style.get('cumulative') or style.get('word_pop') or style.get('word_box') or anim == 'typewriter') and cue['words'])
-        # The engine breaks lines again for every moment, by the size the words have then. What pops, zooms or is typed gets fixed lines.
-        # It also shares words over lines in its own way after a line break of the caption's own, which the preview does not know.
-        own_break = '\n' in cue['text'] and not (project.get('own_lines') or 'line_height' in project)
-        fixed = own_break or anim in ('pop', 'zoom_in', 'bounce', 'typewriter') or use_words and bool(style.get('word_pop'))
-        if fixed:
-            cue = {**cue, 'text': _in_lines(cue['text'], line_in, use_words)}
+        # The lines are chosen here, as the preview does. The engine would do it again for every moment, by the size the words have then,
+        # and it measures words a hair differently, so that now and then a word stood on another line than in the preview.
+        chosen_here = not (project.get('own_lines') or 'line_height' in project) and re.search(r'[ \n]', cue['text'])
+        fixed = chosen_here or anim in ('pop', 'zoom_in', 'bounce', 'typewriter') or use_words and bool(style.get('word_pop'))
+        if fixed and not (project.get('own_lines') or 'line_height' in project):
+            cue = {**cue, 'text': broken(cue['text'], line_in, use_words)}
         own_breaks = [r'\q2'] if fixed else []
         if not use_words and anim == 'typewriter' and len(cue['text']) > 1:
             raw_text = cue['text']
@@ -1055,10 +1074,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
                                 pop_tags=rf'\fscx{combined:g}\fscy{combined:g}\t(0,{peak_ms},\fscx{peak_pct:g}\fscy{peak_pct:g})\t({peak_ms},{rem_ms},\fscx{pop_percent}\fscy{pop_percent})'
                             else:
                                 pop_tags=rf'\fscx{combined:g}\fscy{combined:g}\t(0,{round((duration-elapsed)*1000)},\fscx{pop_percent}\fscy{pop_percent})'
+                    if is_box_active:  # the box is the contrast; a dark outline would run the letters together
+                        word_hl += r'&\bord0\shad0'
                     if is_lit and is_pop:
-                        parts.append(sep + r'{\c' + word_hl + '&' + pop_tags + '}' + w_esc + r'{\r}')
+                        parts.append(sep + r'{\c' + word_hl + ('' if is_box_active else '&') + pop_tags + '}' + w_esc + r'{\r}')
                     elif is_lit:
-                        parts.append(sep + r'{\c' + word_hl + '&}' + w_esc + r'{\r}')
+                        parts.append(sep + r'{\c' + word_hl + ('}' if is_box_active else '&}') + w_esc + r'{\r}')
                     elif is_pop:
                         parts.append(sep + '{' + pop_tags + '}' + w_esc + r'{\r}')
                     else:
@@ -1119,6 +1140,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
     return '\n'.join(output) + '\n'
 
 
+def inside_video(cues, duration):
+    """The lines of a subtitle file that show in the video. One that lasts longer than the video ends with it."""
+    kept = [{**cue, 'end': min(cue['end'], duration)} for cue in cues if cue['start'] < duration - 0.05]
+    if cues and not kept:
+        raise ValueError('Every line of this file starts after the end of the video. Check that the file belongs to this video.')
+    return kept
+
+
 def parse_subtitles(text, duration):
     text = text.lstrip('\ufeff').replace('\r', '')
     cues = []
@@ -1154,7 +1183,8 @@ def parse_subtitles(text, duration):
                 cues.append(dict(start=start, end=end, text=content, words=[]))
     if not cues:
         raise ValueError('No timed captions found. Import SRT or LRC, or use Paste lyrics.')
-    return validate_edit(dict(cues=cues), duration)['cues']
+    kept = inside_video(cues, duration)
+    return validate_edit(dict(cues=kept), duration)['cues'], len(cues) - len(kept)
 
 
 def lyric_lines(text):
@@ -1749,6 +1779,9 @@ def render_emoji_sticker(emoji: str, size: int = 256):
     raise ValueError('No colour emoji font is available on this system. Upload a PNG sticker instead.')
 
 
+FACE_SQUARE = 0.95  # the square on a face that stickers are measured by, in parts of the longer side of the found face
+
+
 def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 'head') -> dict[str, Any]:
     """Detect prominent face at or around time_sec using local OpenCV and return normalized coordinates."""
     if not video_path.exists():
@@ -1757,11 +1790,6 @@ def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 
     if not cap.isOpened():
         return dict(found=False, message='Could not open video file for face tracking.')
     try:
-        cascade_path = cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
-        face_cascade = cv2.CascadeClassifier(cascade_path)
-        if face_cascade.empty():
-            return dict(found=False, message='OpenCV face cascade model is unavailable.')
-
         dur_sec = max(0.1, cap.get(cv2.CAP_PROP_FRAME_COUNT) / max(1.0, cap.get(cv2.CAP_PROP_FPS) or 30.0))
         search_times = [
             time_sec,
@@ -1773,7 +1801,7 @@ def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 
             min(dur_sec, time_sec + 1.5),
         ]
 
-        best_face = None
+        best_face, eye_y, finder = None, 0.0, None
         frame_w = 0
         frame_h = 0
         best_time = time_sec
@@ -1784,11 +1812,14 @@ def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 
             if not ret or frame is None:
                 continue
             frame_h, frame_w = frame.shape[:2]
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            faces = face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=3, minSize=(30, 30))
-            if len(faces) > 0:
-                faces = sorted(faces, key=lambda b: b[2] * b[3], reverse=True)
-                best_face = faces[0]
+            shrink = min(1.0, face_track.LONG_SIDE / max(frame_h, frame_w))
+            picture = cv2.resize(frame, (round(frame_w * shrink), round(frame_h * shrink)), interpolation=cv2.INTER_AREA) if shrink < 1 else frame
+            finder = finder or face_track.Finder(picture.shape[1], picture.shape[0])
+            faces = [row / shrink for row in finder.rows(picture)[0] if row[-1] >= face_track.CERTAIN_SCORE]
+            if faces:
+                x, y, wide, high, _, right_eye, _, left_eye = max(faces, key=lambda row: row[2] * row[3])[:8].tolist()
+                side = FACE_SQUARE * max(wide, high)
+                best_face, eye_y = (x + (wide - side) / 2, y + (high - side) / 2, side, side), (right_eye + left_eye) / 2
                 best_time = t
                 break
 
@@ -1802,14 +1833,6 @@ def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 
         norm_w = (fw / frame_w) * 100.0
 
         if target == 'eyes':
-            eye_y = fy + 0.38 * fh
-            eye_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_eye.xml')
-            if not eye_cascade.empty():
-                face_roi = gray[fy:fy + int(fh * 0.65), fx:fx + fw]
-                eyes = eye_cascade.detectMultiScale(face_roi, scaleFactor=1.1, minNeighbors=3, minSize=(15, 15))
-                if len(eyes) >= 1:
-                    avg_ey = sum(e[1] + e[3] / 2.0 for e in eyes) / len(eyes)
-                    eye_y = fy + avg_ey
             target_x = round((face_center_x / frame_w) * 100.0)
             target_y = round((eye_y / frame_h) * 100.0)
             scale = round(max(10.0, min(80.0, norm_w * 1.15)))
@@ -2203,6 +2226,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
         if from_song and request.form.get('visualizer') == 'true':
             data['style'].update(visualizer=True, visualizer_style='waveform')
         def prepare(d, f):
+            nonlocal media, bg_file
             small = "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
             if from_song:
                 # Decode a bounded audio file first: arbitrary metadata durations cannot create runaway renders.
@@ -2213,6 +2237,8 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
                     number(seconds, .1, 1200)
                 finally:
                     (f / 'duration.wav').unlink(missing_ok=True)
+                if bg_file and bg_ext not in composition_model.IMAGES:
+                    bg_file = hdr.settle(bg_file, ffmpeg, lambda seconds: progress_reporter(d, 'Getting your clip ready…', seconds))
                 width, height = shapes[shape]
                 args = ['-i', song_file.name]
                 if bg_file:
@@ -2231,11 +2257,14 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
                         '-map','[small]',*sound,'-c:v','libx264','-preset','veryfast','-crf','24','preview.mp4'], f, progress_reporter(d, 'Preparing preview and waveform…', seconds))
                 d['composition'] = composition
                 d['style']['position'] = 65
+            else:
+                media = hdr.settle(media, ffmpeg, lambda seconds: progress_reporter(d, 'Getting your clip ready…', seconds))
+                d['source'] = media.name
             capture = cv2.VideoCapture(str(media))
             try:
                 fps = capture.get(cv2.CAP_PROP_FPS)
                 d['width'], d['height'] = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-                d['duration'] = capture.get(cv2.CAP_PROP_FRAME_COUNT) / fps if fps else 0
+                d['duration'] = capture.get(cv2.CAP_PROP_FRAME_COUNT) / fps if fps > 0 else 0
             finally:
                 capture.release()
             number(d['duration'], .1, 7200)
@@ -2312,6 +2341,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             d['layer_media'] = {key: {k: v for k, v in entry.items() if k != 'unused_since'} for key, entry in d['layer_media'].items() if key in shown}
             names.update(layer_media.media_files(d))
             names.update(captions_live.better_files(d))
+            names.update(f"faces_{a['file']}.json" for a in [*d['studio']['assets'].values(), *(a['made_of'] for a in d['studio']['assets'].values() if a.get('made_of'))])
             names.update(person_mask.files_of(d))
             try:
                 for name in names:
@@ -2361,7 +2391,8 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
         text = request.get_json().get('text', '')
         if len(text) > 2_000_000:
             raise ValueError('Subtitle file is too large.')
-        return jsonify(cues=parse_subtitles(text, data['duration']))
+        cues, left_out = parse_subtitles(text, data['duration'])
+        return jsonify(cues=cues, left_out=left_out)
 
     @bp.get('/api/captions/<pid>/own-subtitles')
     def own_subtitles_of(pid):
@@ -3216,7 +3247,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
         refresh_custom_fonts()
         return jsonify(
             bundled=list(BUNDLED_FONTS.keys()),
-            custom=[{'family': k, 'filename': v, 'url': f'/api/captions/fonts/file/{v}'} for k, v in dict(CUSTOM_FONTS).items()],
+            custom=[{**own_font(k, v), 'filename': v} for k, v in dict(CUSTOM_FONTS).items()],
             all=sorted(FONTS)
         )
 
@@ -3234,6 +3265,19 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             raise ValueError('Choose a supported font.')
         return jsonify(line_spacing(text, font, asked.get('greek_match') is True))
 
+    @bp.post('/api/captions/fonts/breaks')
+    def font_breaks():
+        """Where the export breaks these captions, for the preview."""
+        asked = request.get_json() or {}
+        texts, font, size = asked.get('texts'), asked.get('font'), number(asked.get('size', 0), 1, 100)
+        width, height = (int(number(asked.get(side, 0), 2, 8192)) for side in ('width', 'height'))
+        if not isinstance(texts, list) or len(texts) > 5000 or any(not isinstance(text, str) or len(text) > 1000 for text in texts) or font not in FONTS:
+            raise ValueError('Choose a supported font.')
+        def locate(name):return lyric_layout.font_file(name,FONT_FILES,CUSTOM_FONT_DIR,CUSTOM_FONTS)
+        broken = line_breaker({**DEFAULT_STYLE, 'size': size, 'greek_match': asked.get('greek_match') is True}, width, height, locate)
+        kana = asked.get('kana') is True
+        return jsonify(texts=[broken(text, line_font(text, font, kana), asked.get('by_word') is True) for text in texts])
+
     @bp.post('/api/captions/fonts/download')
     def download_font():
         family = (request.get_json() or {}).get('family')
@@ -3245,7 +3289,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             with _fonts_changing:
                 CUSTOM_FONTS[family] = filename
                 FONTS.add(family)
-        return jsonify(family=family, url=f'/api/captions/fonts/file/{filename}')
+        return jsonify(own_font(family, filename))
 
     @bp.post('/api/captions/fonts/upload')
     def upload_custom_font():
@@ -3297,9 +3341,8 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             FONTS.add(family_name)
         return jsonify(
             success=True,
-            family=family_name,
             filename=safe_filename,
-            url=f'/api/captions/fonts/file/{safe_filename}'
+            **own_font(family_name, safe_filename)
         )
 
     # Projects voiced by the AI narrator (v5.0.15 to v5.3) can still go back to their original audio.

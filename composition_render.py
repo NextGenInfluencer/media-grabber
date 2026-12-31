@@ -10,8 +10,10 @@ the graph labels stay the same from one render to the next:
 Every value comes from a studio that ``creator_composition.validate`` has already checked, and from
 layers that ``caption_layers.validate`` has already checked.
 """
+import ctypes
 from dataclasses import dataclass, replace
 import math
+import os
 from pathlib import Path
 import re
 
@@ -20,6 +22,7 @@ import numpy as np
 import caption_layers
 import colour_table
 import creator_composition as model
+import crop_follow
 
 BEHIND_SCALE, BEHIND_BLUR = 8, 10  # the blurred copy behind a picture that is shown whole: how much smaller it is blurred, and how far
 XFADE_TRANSITIONS = {'fade', 'dissolve', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'circlecrop',
@@ -76,7 +79,7 @@ class Plan:
     transition_seconds: float  # how long the change from one clip to the next is asked to take
     cut: float = 0  # seconds taken off the end, so that the last clip does not stand still (creator_composition.frozen_end)
     matrix: str | None = None  # how colours are stored, when a picture or a plain colour has to be stored the way its neighbours are read
-    labels: dict | None = None  # for clips whose file does not say how its colours are stored, how players read them: {asset: colour matrix}
+    labels: dict | None = None  # for clips whose file does not say how its colours are stored, how players read them, and how those are stored that are not like the video: {asset: colour matrix}
     reads: str = 'bt601'  # the colour matrix that players read the clips with, for steps that change colours
     window: tuple | None = None  # only the picture from one second to another is wanted (``see_only``)
     lead: float = 0  # the second of the video at which ``segments`` begin; more than 0 only with a window
@@ -85,6 +88,9 @@ class Plan:
     whole: list | None = None  # all clips, where ``segments`` holds only the ones that are seen
     sound_only: bool = False  # no picture is made, so nothing large waits in memory
     sounding: list | None = None  # the clips as they lie on their own files, where ``segments`` shows better copies of some
+    follow: dict | None = None  # whose face the crop follows (crop_follow.active)
+    films: dict | None = None  # the project's own files, where ``assets`` holds others that show the same pictures
+    divider: str = '0x2a2323'  # the line between two people who are stacked
 
     @property
     def length(self):
@@ -137,6 +143,18 @@ class Plan:
                 feeds[-1].again |= runs_out
                 before, reached = reached, max(reached, begin + segment['duration'] * speed)
         return feeds
+
+    def crop(self, asset, source, speed, count, again, until=0):
+        """Where the crop's middle lies on ``count`` pictures of a clip, as ``crop_follow.Crop``, or None when it does not follow anybody."""
+        file, begin = asset.get('film') or (asset.get('file'), 0)
+        crop = crop_follow.of(self.films or self.assets, self.folder, self.follow, file) if self.follow and self.folder and file else None
+        if not crop:
+            return None
+        passed = (np.arange(1 if asset['kind'] == 'image' else max(1, count)) + 0.5) / self.fps
+        if until:
+            passed = np.minimum(passed, until - 0.5 / self.fps)
+        numbers = crop_follow.shown(crop, begin + source, speed, passed, asset.get('length') if not begin else 0, again)
+        return crop._replace(first=0, tracks=[(x[numbers], y[numbers]) for x, y in crop.tracks])
 
     def file(self, asset):
         return model.local_asset(self.folder, asset)
@@ -362,11 +380,37 @@ def _sound_graph(plan, primary_has_audio, has_clip_sound, music_index, extra=())
     return graph
 
 
-def _fit(plan, name=''):
+def _filled(w, h, track, size):
+    """Fill a frame with the part of the picture round the middle that ``track`` gives for each picture. ``size`` is the clip's own."""
+    scale, at = max(w / size[0], h / size[1]), []
+    for middle, side, frame in zip(track, size, (w, h)):
+        edge = crop_follow.corner(middle, side * scale, frame)
+        numbers = np.arange(len(edge))
+        kept = _simpler(numbers, edge, FOLLOWS)
+        at.append(_tree(numbers[kept].tolist(), [round(one, 2) for one in edge[kept].tolist()], 'n'))
+    return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}:'{at[0]}':'{at[1]}':exact=1"
+
+
+def _stacked(plan, name, crop):
+    """One person above the other, each in a half of the frame that follows them."""
+    w, (upper, lower, line) = plan.width, crop_follow.halves(plan.height)
+    tracks, size = (crop.tracks, (crop.width, crop.height)) if crop else ([(np.array([rest]), np.array([0.5])) for rest in crop_follow.RESTS], None)
+    parts = [_filled(w, high, track, size) if size else
+             f'scale={w}:{high}:force_original_aspect_ratio=increase,crop={w}:{high}:iw*{track[0][0]:.4f}-ow/2:(ih-oh)/2' for high, track in zip((upper, lower), tracks)]
+    return (f'split=2[stackone{name}][stacktwo{name}];[stackone{name}]{parts[0]},setsar=1[stackup{name}];[stacktwo{name}]{parts[1]},setsar=1[stackdown{name}];'
+            f'[stackup{name}][stackdown{name}]vstack,drawbox=0:{upper - line // 2}:{w}:{line}:color={plan.divider}:t=fill')
+
+
+def _fit(plan, name='', crop=None):
     """Fill the frame and crop, or fit inside it and pad, with a plain colour or a blurred copy of the picture itself.
 
-    The blurred copy needs names inside the graph, so every clip that is fitted gives its own ``name``.
+    The blurred copy needs names inside the graph, so every clip that is fitted gives its own ``name``. ``crop`` (``Plan.crop``) says
+    where the crop goes when it follows a face.
     """
+    if plan.follow and plan.follow['who'] == crop_follow.STACKED:
+        return _stacked(plan, name, crop)
+    if crop and crop.found:
+        return _filled(plan.width, plan.height, crop.tracks[0], (crop.width, crop.height))
     s, w, h = plan.settings, plan.width, plan.height
     if s['fit'] == 'blur':
         # Blurred small and then made large: it looks the same and takes a fraction of the time. captions_player.js draws it the same way.
@@ -380,11 +424,12 @@ def _fit(plan, name=''):
     return f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)*{s['x']/100}:(oh-ih)*{s['y']/100}:color={s['color']}"
 
 
-def fitted(studio, within):
-    """The filter that fits a clip into the frame, for a small frame of the project's shape that fits in ``within``."""
+def fitted(studio, within, folder=None, clip=None):
+    """The filter that fits one picture of a clip into the frame, for a small frame of the project's shape that fits in ``within``."""
     width, height = model.frame_size(studio['settings'])
     scale = min(within[0] / width, within[1] / height)
-    return _fit(_plan(studio, None, (_even(width * scale), _even(height * scale))))
+    plan = _plan(studio, folder, (_even(width * scale), _even(height * scale)))
+    return _fit(plan, crop=clip and plan.crop(plan.assets[clip['asset']], clip['source_start'], 1.0, 1, False))
 
 
 def _stored(plan):
@@ -396,8 +441,11 @@ def _stored(plan):
 
 
 def _labelled(plan, asset=None):
-    """Say how a clip's colours are stored, and change nothing in it. Clips that all say the same are joined as they are."""
-    matrix = (plan.labels or {}).get(asset) or plan.matrix
+    """Say how a clip's colours are stored, and change nothing in it, or store them as the finished video does when the clip has them in another way."""
+    matrix = (plan.labels or {}).get(plan.assets.get(asset, {}).get('copy_of', asset)) or plan.matrix
+    if plan.reads == 'bt709' and matrix not in (None, 'bt709'):
+        read_as = {'bt2020nc': 'bt2020', 'bt2020c': 'bt2020', 'bt470bg': 'bt470'}.get(matrix, matrix)
+        return f'scale=in_color_matrix={read_as}:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709,'
     return f'setparams=colorspace={matrix},' if matrix else ''
 
 
@@ -431,8 +479,9 @@ def _sequence_picture(plan, first=1):
     for number, segment in enumerate(segments):
         shown = round(segment['duration'] + (overlap if crossfade and number < len(segments) - 1 else 0.0), 3)
         # Counted from the clip's place in the whole video, so that no rounding adds up from clip to clip and the picture stays with the sound.
-        fit = _fit(plan, number)
-        pictures = f"trim=end_frame={_picture_at(segment['start'] + shown, fps) - _picture_at(segment['start'], fps)}"
+        count = _picture_at(segment['start'] + shown, fps) - _picture_at(segment['start'], fps)
+        fit = _fit(plan, number, plan.crop(plan.assets[segment['asset']], segment.get('source_start') or 0, _segment_speed(plan, segment), count, plan.repeats))
+        pictures = f'trim=end_frame={count}'
         if plan.assets.get(segment['asset'], {}).get('kind') == 'image':
             chain = f"[seqinput{number}]{_matched(plan, segment, still=True)}{fit},setsar=1,{_stored(plan)}loop=loop=-1:size=1:start=0,fps={fps},{pictures},setsar=1,format=yuv420p,settb=1/{fps}"
         else:
@@ -479,10 +528,11 @@ def _single_picture(plan, background):
     """One background (a picture, a clip or a plain colour) for the whole video, as an open chain."""
     s, fps, duration = plan.settings, plan.fps, plan.duration
     limit = f",trim=duration={s['background_duration']}" if s['background_duration'] else ''
+    crop = background and plan.crop(background, s['background_start'], s['background_speed'], math.ceil(duration * fps) + 1, s['loop'], s['background_duration'])
     if background and background['kind'] == 'image':
-        return f'[1:v]{_fit(plan)},setsar=1,{_stored(plan)}loop=loop=-1:size=1:start=0,fps={fps}{limit},trim=duration={duration}'
+        return f'[1:v]{_fit(plan, crop=crop)},setsar=1,{_stored(plan)}loop=loop=-1:size=1:start=0,fps={fps}{limit},trim=duration={duration}'
     pts = f"{1.0/s['background_speed']:.4f}*(PTS-STARTPTS)" if _differs(s['background_speed']) else 'PTS-STARTPTS'
-    return f"[1:v]{_labelled(plan, 'background') if background else _stored(plan)}setpts={pts},fps={fps}{limit},tpad=stop_mode=clone:stop_duration={duration},trim=duration={duration},{_fit(plan)},setsar=1"
+    return f"[1:v]{_labelled(plan, 'background') if background else _stored(plan)}setpts={pts},fps={fps}{limit},tpad=stop_mode=clone:stop_duration={duration},trim=duration={duration},{_fit(plan, crop=crop)},setsar=1"
 
 
 def _zoom(plan):
@@ -511,6 +561,8 @@ def _look(plan):
     if colour_table.changes_colours(grade):
         chain += ',' + colour_table.steps(plan.folder, colour_table.apply(colour_table.identity(), grade), plan.reads)
     effects = model.video_fx_chain(s) if plan.bake_fx else []
+    if effects and s['video_filter'] != 'none':
+        effects[0] = colour_table.filter_steps(plan.folder, s['video_filter'], effects[0], plan.reads)
     if grade.get('clarity'):
         effects.insert(1 if effects and s['video_filter'] != 'none' else 0, _clarity(plan, grade['clarity']))
     for effect in effects:
@@ -649,6 +701,7 @@ def _curve(points, value, time):
     return f"if(lt({time},{first['t']}),{first[value]},{sums})" if len(points) > 1 else sums
 
 
+FOLLOWS = 0.4  # how far, in pixels, the way of a crop that follows a face may be made simpler
 LEAVES = 0.04  # how far, in % of the frame, a followed path may be made simpler: less than half a pixel
 
 
@@ -1021,12 +1074,13 @@ def _person(plan, inputs, person):
         entry, second = files.get(file), segment.get('source_start') or 0.0
         found = bool(entry) and (entry['kind'] == 'image' or second >= entry['begin'] - 0.02)
         if found:
-            assets['person:' + file] = dict(kind=entry['kind'], file=entry['mask'], length=entry['length'])
+            film, since = plan.assets[segment['asset']].get('film') or (file, 0)
+            assets['person:' + file] = dict(kind=entry['kind'], file=entry['mask'], length=entry['length'], film=(film, since + (entry['begin'] if entry['kind'] == 'video' else 0)))
         segments.append(dict(asset='person:' + file if found else 'nobody', start=segment['start'], duration=segment['duration'], speed=segment.get('speed') or 1.0,
                              source_start=round(max(0.0, second - entry['begin']), 5) if found and entry['kind'] == 'video' else 0.0, **({'linked': True} if segment.get('linked') else {})))
     # Beside a clip there is nobody, so bars and the blurred copy are black here.
     changes = 'none' if str(s.get('sequence_transition')) in ('fadeblack', 'fadewhite') else s.get('sequence_transition')
-    mask = replace(plan, settings={**s, 'fit': 'fill' if s['fit'] == 'fill' else 'fit', 'color': '#000000', 'sequence_transition': changes}, assets=assets, segments=segments, matrix=None, labels=None,
+    mask = replace(plan, settings={**s, 'fit': 'fill' if s['fit'] == 'fill' else 'fit', 'color': '#000000', 'sequence_transition': changes}, assets=assets, segments=segments, matrix=None, labels=None, divider='black',
                    whole=segments if plan.whole else None, overlap=None if plan.overlap is None else plan.overlap if changes != 'none' else 0.0)
     first = None
     for feed in mask.feeds:
@@ -1047,7 +1101,7 @@ def _person(plan, inputs, person):
     if plan.window:
         picture += f',trim=start={max(0, plan.window[0] - 0.0005):.4f}:end={plan.window[1] - 0.0005:.4f}'
     # The names in this part of the graph are kept apart from those of the clips themselves.
-    return [re.sub(r'\[((?:vseg|seqinput|xf)\d+)\]', r'[person_\1]', line) for line in [*graph, picture + _zoom(plan) + ',scale=in_range=tv:out_range=pc,format=gray[person_mask]']]
+    return [re.sub(r'\[((?:vseg|seqinput|xf|stack[a-z]+)\d+)\]', r'[person_\1]', line) for line in [*graph, picture + _zoom(plan) + ',scale=in_range=tv:out_range=pc,format=gray[person_mask]']]
 
 
 def with_person(picture, overlays, person, mask, size, fps, matrix=None, begins=0):
@@ -1091,7 +1145,7 @@ def _plan(studio, folder, size=None, fps=30, bake_fx=True):
     width, height = size or model.frame_size(s)
     segments, duration, cut = model.timeline(s, studio['assets'])
     plan = Plan(settings=s, assets=studio['assets'], folder=folder, width=width, height=height, fps=fps, bake_fx=bake_fx, duration=duration,
-                segments=segments, cut=cut, transition_seconds=model.finite(float(s.get('sequence_transition_duration') or 0.5), 0.1, 2.0))
+                segments=segments, cut=cut, follow=crop_follow.active(s), films=studio['assets'], transition_seconds=model.finite(float(s.get('sequence_transition_duration') or 0.5), 0.1, 2.0))
     _take_better_copies(plan)
     return plan
 
@@ -1103,7 +1157,7 @@ def _take_better_copies(plan):
         asset = plan.assets[segment['asset']]
         better = model.better_copy(segment, asset, plan.repeats)
         if better and (plan.folder / better['file']).is_file():
-            assets['better:' + better['file']] = {**asset, 'file': better['file'], 'length': better['length']}
+            assets['better:' + better['file']] = {**asset, 'file': better['file'], 'length': better['length'], 'film': (asset['file'], better['begin']), 'copy_of': segment['asset']}
             segment = {**segment, 'asset': 'better:' + better['file'], 'source_start': round(max(0, segment.get('source_start', 0) - better['begin']), 4)}
         segments.append(segment)
     if len(assets) > len(plan.assets):
@@ -1140,10 +1194,12 @@ def sound_args(studio, folder, output, background_has_audio=False, layers=(), la
         _add_picture_inputs(plan, inputs)
     _, extra = add_layers(inputs, layers, layer_media or {}, folder, plan.width, plan.height, plan.fps, picture=False)
     graph = _sound_graph(plan, plan.assets['audio'].get('has_audio') is not False, has_clip_sound, _add_music_input(plan, inputs), extra)
+    looped = [word for index in (_looped(plan) if has_clip_sound else ()) for word in ('-map', f'{index}:v:0')]
+    beside = [*looped, '-c', 'copy', '-f', 'null', '-'] if looped else []  # the pictures only pass by; nothing is decoded
     if not window:
-        return [*inputs.args, '-filter_complex', ';'.join(graph), '-map', '[mix]', '-t', str(plan.duration), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', output]
+        return [*inputs.args, *beside, '-filter_complex', ';'.join(graph), '-map', '[mix]', '-t', str(plan.duration), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', output]
     graph.append(f'[mix]{cut_to(*window)}[part]')
-    return [*inputs.args, '-filter_complex', ';'.join(graph), '-map', '[part]', '-vn', '-c:a', 'pcm_s16le', output]
+    return [*inputs.args, *beside, '-filter_complex', ';'.join(graph), '-map', '[part]', '-vn', '-c:a', 'pcm_s16le', output]
 
 
 def cut_to(start, end):
@@ -1162,10 +1218,22 @@ def _left_late(plan, seconds):
         plan.segments = [dict(first, duration=first['duration'] + seconds), *moved]
 
 
-def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(), layer_media=None, matrix=None, person=None, plain=None, labels=None):
+def _looped(plan):
+    """The numbers of the inputs whose file starts again, and which hold a picture and a sound that is heard.
+
+    FFmpeg starts a file again when the longer of the two ends, but only looks at what is used. Picture and sound are made apart for a part
+    of a video, so each run has to look at the other one too, or they would drift apart with every turn.
+    """
+    if not plan.segments or not plan.settings['background_volume']:
+        return []
+    return [index for index, feed in enumerate(plan.feeds, start=1) if feed.again and plan.assets[feed.asset]['kind'] == 'video' and plan.assets[feed.asset].get('has_audio')]
+
+
+def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(), layer_media=None, matrix=None, person=None, plain=None, labels=None, beside=False):
     """The FFmpeg inputs and the open graph for the picture between two seconds of a composition, and the number of the input that is its ``sound``.
 
     The picture comes out as ``[out]`` at its own time in the video, so that captions can be laid over it, and is the one the whole export shows there.
+    With ``beside`` the graph can also give ``[beside]``, a sound that nobody needs but that has to be written with the picture (``_looped``).
     With ``plain`` one clip follows the other without a change between them, and each clip is left that many seconds late (``_left_late``).
     """
     plan, inputs = _plan(studio, folder, output_size, fps), Inputs()
@@ -1191,21 +1259,53 @@ def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(
     picture += f',trim=start={max(0, window[0] - 0.0005):.4f}:end={window[1] - 0.0005:.4f}'
     mask = _person(plan, inputs, person) if person else []
     graph += with_person(picture + _look(plan), overlays, person, mask, (plan.width, plan.height), fps, matrix if layers else None, window[0])
+    if beside and _looped(plan):
+        # The clips' own sound goes along to the output, or FFmpeg would read the files far ahead of the pictures and keep all of them in memory.
+        graph += _clip_sound(plan)[:-1] + ['[bg_audio_raw]anull[beside]']
     return inputs, ';'.join([*graph, '[bg]null[out]']), number
 
 
 ROOM = 2.5e9  # bytes; about what the clips of one FFmpeg run may take in memory
 
 
-def parts(studio, folder, size, fps=30, person=False):
-    """The stretches of the video, in seconds, that are drawn one after another, so that many clips do not fill the memory. Most videos are one.
+SHORT = 30  # seconds; a shorter video is not worth drawing in stretches at once
+EACH_NEEDS = 3e9  # bytes of free memory for each stretch that is drawn at once, for a frame of 1080 x 1920 (measured: about 1 GB)
+MOST_AT_ONCE = 3
+
+
+def _free_memory():
+    """Bytes of memory that no program uses now, or None where that is not known."""
+    if os.name != 'nt':
+        return None
+    status = (ctypes.c_uint64 * 8)()  # MEMORYSTATUSEX: the first eight bytes hold its own length and the share in use, and the third place the free memory
+    ctypes.cast(status, ctypes.POINTER(ctypes.c_uint32))[0] = ctypes.sizeof(status)
+    return status[2] if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+
+
+def at_once(size, duration):
+    """How many stretches of a video this PC should draw at the same time. One run of FFmpeg keeps only a few of the processor's cores busy."""
+    if duration < SHORT:
+        return 1
+    free = _free_memory()
+    room = MOST_AT_ONCE if free is None else int(free / (EACH_NEEDS * size[0] * size[1] / (1080 * 1920)))
+    return max(1, min(MOST_AT_ONCE, (os.cpu_count() or 1) // 4, room))
+
+
+def parts(studio, folder, size, fps=30, person=False, together=1):
+    """The stretches of the video, in seconds, that are drawn by themselves, so that many clips do not fill the memory. Most videos are one.
 
     FFmpeg keeps some pictures for every clip until the run ends, and more for every change in which two clips are mixed (measured with FFmpeg 9).
+    A longer video gets at least as many stretches as are drawn ``together``, about equally long. A stretch always begins with a clip.
     """
     plan = _plan(studio, folder, size, fps)
     mixed = str(plan.settings.get('sequence_transition') or 'none') in XFADE_TRANSITIONS
-    most = max(4, int(ROOM / (plan.width * plan.height * 1.5 * (20 if mixed else 7) * (2 if person else 1))))
+    most = max(4, int(ROOM / together / (plan.width * plan.height * 1.5 * (20 if mixed else 7) * (2 if person else 1))))
     count = math.ceil(len(plan.segments) / most) or 1
+    if count < together:
+        starts = [segment['start'] for segment in plan.segments[1:]]
+        nearest = {min(starts, key=lambda start: abs(start - plan.duration * number / together)) for number in range(1, together)} if starts else ()
+        borders = [_picture_at(start, fps) / fps for start in sorted(nearest)]
+        return list(zip([0.0, *borders], [*borders, plan.duration]))
     borders = [_picture_at(plan.segments[number * len(plan.segments) // count]['start'], fps) / fps for number in range(1, count)]
     return list(zip([0.0, *borders], [*borders, plan.duration]))
 
@@ -1215,9 +1315,8 @@ def render_args(studio, folder, output, background_has_audio=False, bake_fx=True
     """The FFmpeg arguments that render ``studio`` to ``output`` inside ``folder``.
 
     ``layers`` lie over the picture and its look. The draft that "Update video" makes
-    leaves them out, because the editor shows them live. ``matrix`` is how players will read a video of this
-    size when none of its clips says otherwise (``captions_layer_media.unmarked_matrix``), or None, and
-    ``labels`` how players read each clip that does not say it (``captions_layer_media.unmarked``). ``person`` (person_mask.for_export) puts
+    leaves them out, because the editor shows them live. ``matrix`` is how the video stores its colours, or None, and
+    ``labels`` how those clips store theirs that do it otherwise or do not say it (``captions_layer_media.stored_otherwise``). ``person`` (person_mask.for_export) puts
     the person of the main video over the layers and captions that lie behind them.
     """
     plan, inputs = _plan(studio, folder, output_size, fps, bake_fx), Inputs()

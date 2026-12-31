@@ -74,8 +74,10 @@ def windows(start, end):
 
 
 def main(request):
-    # The folder of this file holds modules with everyday names, such as "models", that no library may pick up.
-    sys.path[0] = request['libraries']
+    # The folder of this file holds modules with everyday names, such as "models", that no library may pick up. It is not
+    # always the first in the list: in the Python that the installer brings, the first one is Python's own library.
+    here = os.path.normcase(os.path.dirname(os.path.abspath(__file__)))
+    sys.path[:] = [request['libraries'], *(folder for folder in sys.path if os.path.normcase(os.path.abspath(folder)) != here)]
     os.environ.update(HF_HUB_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1', USE_HUB_KERNELS='OFF', TRANSFORMERS_VERBOSITY='error')
     import numpy as np
     import torch

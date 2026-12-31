@@ -6,10 +6,10 @@
 --only-binary=torch,torchvision,torchaudio,onnxruntime
 
 # Keep the torch pins identical in requirements-ai-directml.txt.
-torch==2.11.0+cpu; sys_platform != "darwin"
-torch==2.11.0; sys_platform == "darwin"
-torchvision==0.26.0+cpu; sys_platform != "darwin"
-torchvision==0.26.0; sys_platform == "darwin"
+torch==2.16.0+cpu; sys_platform != "darwin"
+torch==2.16.0; sys_platform == "darwin"
+torchvision==0.29.1+cpu; sys_platform != "darwin"
+torchvision==0.29.1; sys_platform == "darwin"
 torchaudio==2.11.0+cpu; sys_platform != "darwin"
 torchaudio==2.11.0; sys_platform == "darwin"
-onnxruntime==1.31.1
+onnxruntime==1.32.0

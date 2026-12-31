@@ -4,7 +4,7 @@
   "description": "Development-only tooling (CI lint and JS tests). Not part of the application or its releases.",
   "scripts": {
     "lint:inline": "node -e \"const {execFileSync}=require('child_process'),fs=require('fs');const py=fs.existsSync('.venv/Scripts/python.exe')?'.venv/Scripts/python.exe':fs.existsSync('.venv/bin/python')?'.venv/bin/python':'python';execFileSync(py,['tools/extract_inline_js.py'],{stdio:'inherit'})\" && eslint build/inline-js",
-    "test:js": "node tests/test_caption_timing.js && node tests/test_caption_undo.js && node tests/test_download_list.js && node tests/test_media_setups.js && node tests/test_library.js && node tests/test_languages.js && node tests/test_stream.js"
+    "test:js": "node tests/test_caption_timing.js && node tests/test_caption_undo.js && node tests/test_download_list.js && node tests/test_creators.js && node tests/test_media_setups.js && node tests/test_library.js && node tests/test_languages.js && node tests/test_stream.js"
   },
   "devDependencies": {
     "eslint": "10.14.0",
