@@ -34,13 +34,13 @@
     </script>
     <link href="/static/vendor/css/fontawesome-6.7.2.min.css" rel="stylesheet">
     <link rel="stylesheet" href="/static/app_shell.css?v=7.5">
-    <link rel="stylesheet" href="/static/app.css?v=6.7">
+    <link rel="stylesheet" href="/static/app.css?v=6.8">
     <link rel="stylesheet" href="/static/library.css?v=7">
-    <link rel="stylesheet" href="/static/creators.css?v=2">
+    <link rel="stylesheet" href="/static/creators.css?v=6">
     <link rel="stylesheet" href="/static/ai_setup.css?v=7">
     <script src="/texts.js"></script>
     <script src="/static/i18n.js?v=1"></script>
-    <script src="/static/app_shell.js?v=7.1" defer></script>
+    <script src="/static/app_shell.js?v=7.3" defer></script>
     <script src="/static/ai_setup.js?v=7" defer></script>
 </head>
 <body class="mg">
@@ -171,7 +171,16 @@
                     </section>
 
                     <!-- Saved creators, below the downloads so that a pasted link's choices stay next to the link box (filled by static/creators.js) -->
-                    <section id="creators" class="creators" aria-labelledby="creatorsTitle" hidden></section>
+                    <section id="creatorsShort" class="creators" aria-labelledby="creatorsTitle" hidden></section>
+                </div>
+            </section>
+
+            <!-- Creators (filled by static/creators.js) -->
+            <section id="section-creators" class="screen hidden">
+                <div class="screen-wide">
+                    <button type="button" class="mg-btn is-small is-quiet creators-back" onclick="window.leaveCreators()"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i>Back to Download</button>
+                    <h1>Creators</h1>
+                    <div id="creatorsPage" class="creators-page"></div>
                 </div>
             </section>
 
@@ -597,6 +606,15 @@
                         </select>
                     </div>
                     <div class="setting">
+                        <div><h2 id="atOnceLabel">Downloads at the same time</h2><p>Links from Instagram always go one at a time, and so do links from YouTube. These sites block a PC that asks too fast.</p></div>
+                        <select id="atOnce" class="mg-select" aria-labelledby="atOnceLabel" onchange="saveAtOnce()">
+                            <option value="1" translate="no">1</option>
+                            <option value="2" translate="no">2</option>
+                            <option value="3" translate="no">3</option>
+                            <option value="5" translate="no">5</option>
+                        </select>
+                    </div>
+                    <div class="setting">
                         <div><h2>Download tools</h2><p>TikTok, Instagram and YouTube change often. If downloads start failing, update these first.</p></div>
                         <button type="button" onclick="openDownloadEnginesModal()" class="mg-btn">Check download tools</button>
                     </div>
@@ -695,8 +713,8 @@
     </div>
 
     <script src="{{ url_for('static', filename='media_stream.js') }}"></script>
-    <script src="/static/library.js?v=8"></script>
-    <script src="/static/creators.js?v=4"></script>
+    <script src="/static/library.js?v=9"></script>
+    <script src="/static/creators.js?v=8"></script>
     <script src="/static/download_list.js?v=1"></script>
     <!-- Scripts -->
     <script>
@@ -863,7 +881,7 @@
             });
         }
 
-        const SCREENS = ['downloader', 'converter', 'cleaner', 'gallery', 'settings'];
+        const SCREENS = ['downloader', 'creators', 'converter', 'cleaner', 'gallery', 'settings'];
 
         function switchTab(tab) {
             // History is a view of Library; old #history links still open it.
@@ -872,11 +890,13 @@
                 tab = 'gallery';
             }
             const targetTab = SCREENS.includes(tab) ? tab : 'downloader';
+            const menuItem = targetTab === 'creators' ? 'downloader' : targetTab;  // opened from Download, and not in the menu
             SCREENS.forEach(name => {
                 document.getElementById('section-' + name).classList.toggle('hidden', name !== targetTab);
                 const item = document.getElementById('tab-' + name);
-                item.classList.toggle('active', name === targetTab);
-                if (name === targetTab) item.setAttribute('aria-current', 'page');
+                if (!item) return;
+                item.classList.toggle('active', name === menuItem);
+                if (name === menuItem) item.setAttribute('aria-current', 'page');
                 else item.removeAttribute('aria-current');
             });
 
@@ -885,7 +905,8 @@
             }
 
             if (targetTab === 'gallery') window.loadGallery?.();
-            if (targetTab === 'settings') loadCloseChoice();
+            if (targetTab === 'creators') window.showCreators?.();
+            if (targetTab === 'settings') { loadCloseChoice(); loadAtOnce(); }
         }
         window.switchTab = switchTab;
         
@@ -2868,6 +2889,22 @@
                 });
                 if (!response.ok) throw new Error(T('The app could not save it.'));
             } catch (e) { showToast(T('Not saved'), e.message); loadCloseChoice(); }
+        }
+
+        async function loadAtOnce() {
+            try { document.getElementById('atOnce').value = (await (await fetch('/api/downloads/at_once')).json()).count; }
+            catch (e) { console.warn('Could not read how many downloads run at the same time', e); }
+        }
+
+        async function saveAtOnce() {
+            try {
+                const response = await fetch('/api/downloads/at_once', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ count: Number(document.getElementById('atOnce').value) })
+                });
+                if (!response.ok) throw new Error(T('The app could not save it.'));
+            } catch (e) { showToast(T('Not saved'), e.message); loadAtOnce(); }
         }
 
         /** Loading this screen again would end the work that is shown on it. */

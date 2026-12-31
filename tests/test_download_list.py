@@ -14,8 +14,10 @@ from unittest.mock import MagicMock, patch
 import app_local
 import download_support as ds
 import ig_gallery_dl
+import job_process
 import profile_download as pd
 from download_list import DownloadList
+from turns import Turns
 
 POST = 'https://www.instagram.com/p/{}/'
 
@@ -88,6 +90,44 @@ class ListTests(unittest.TestCase):
         self.assertEqual([url[-1] for url in self.asked], ['a', 'b', 'c'])
         first = self.list.entries()[0]
         self.assertEqual((first['info'], first['result']['file_path'], first['message']), ({'title': 'c'}, 'a.mp4', ''))
+
+    def test_side_by_side_but_one_at_a_time_for_a_site_that_blocks(self):
+        site = lambda payload: {'slow'} if 'slow' in payload['url'] else set()
+        self.list = self.open(at_once=lambda: 3, alone=site)
+        self.go.clear()
+        self.list.add([{'payload': {'url': f'https://x/{name}'}} for name in ('slow1', 'slow2', 'a', 'a', 'b', 'c')])
+        until(lambda: len(self.asked) == 3)
+        time.sleep(0.1)
+        self.assertEqual(sorted(url[10:] for url in self.asked), ['a', 'b', 'slow1'], 'nothing overtakes without need, and no link runs twice')
+        self.list.stop(next(entry['id'] for entry in self.list.entries() if entry['url'].endswith('slow1')))
+        self.stopped.extend(entry['id'] for entry in self.list.entries() if entry['url'].endswith('slow1'))
+        until(lambda: len(self.asked) == 4)
+        self.assertEqual(self.asked[-1], 'https://x/slow2')
+        self.go.set()
+        self.ended()
+        self.assertEqual(len(self.asked), 6)
+
+    def test_new_tools_wait_until_nothing_else_runs(self):
+        ready, order = threading.Event(), []
+
+        def prepare(report, stopped):
+            order.append([entry['state'] for entry in self.list.entries()].count('running'))
+            ready.wait(10)
+        self.list = self.open(at_once=lambda: 3, prepare=prepare)
+        self.go.clear()
+        self.add('a')
+        until(lambda: self.asked)
+        self.add('b', update_tools=True)
+        self.add('c')
+        time.sleep(0.1)
+        self.assertEqual(self.states(), {'a': 'running', 'b': 'waiting', 'c': 'waiting'})
+        self.go.set()
+        until(lambda: order)
+        time.sleep(0.1)
+        self.assertEqual((order, self.states()['c']), ([1], 'waiting'), 'nothing starts while the tools change')
+        ready.set()
+        self.ended()
+        self.assertEqual([url[-1] for url in self.asked], ['a', 'b', 'c'])
 
     def test_a_restart_loses_nothing_and_runs_nothing_twice(self):
         self.answers['https://x/b'] = {'error': 'Private video', 'tools_may_help': True}
@@ -226,6 +266,36 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(self.post(path).status_code, 200)
         self.assertEqual(self.rows(), [])
 
+    def test_how_many_at_once_is_kept(self):
+        address = '/api/downloads/at_once'
+        self.addCleanup(app_local.save_setting, app_local.APP_SETTINGS_FILE, 'downloads_at_once', 3)
+        self.assertEqual(self.client.get(address).get_json(), {'count': 3})
+        self.assertEqual(self.post('/at_once', {'count': 40}).status_code, 400)
+        self.assertEqual(self.post('/at_once', {'count': 5}).get_json(), {'count': 5})
+        self.assertEqual(app_local.downloads_at_once(), 5)
+
+    def test_sites_side_by_side_and_never_two_questions_to_one_that_blocks(self):
+        together, most, lock = {}, {}, threading.Lock()
+
+        def answer(data):
+            sites = {ds.platform_folder(link) for link in data['url'].split()}
+            with lock:
+                for site in sites:
+                    together[site] = together.get(site, 0) + 1
+                    most[site] = max(most.get(site, 0), together[site])
+                most['all'] = max(most.get('all', 0), sum(together.values()))
+            time.sleep(0.15)
+            with lock:
+                for site in sites:
+                    together[site] -= 1
+            return app_local.jsonify(done=True), 200
+        with patch.object(app_local, 'start_download', side_effect=answer):
+            self.add(*(POST.format(name) for name in 'ABC'), *(f'https://youtu.be/{number}' for number in range(3)),
+                     *(f'https://vimeo.com/{number}' for number in range(4)))
+            self.ended()
+        self.assertEqual((most['Instagram'], most['YouTube']), (1, 1))
+        self.assertEqual(most['all'], 3)
+
     def test_the_other_instagram_links_stop_when_instagram_asks_for_a_pause(self):
         links = [POST.format(name) for name in 'AB']
         with patch.object(app_local, 'gallery_download', side_effect=ds.InstagramPauseError(ds.INSTAGRAM_SLOW_DOWN)) as asked, \
@@ -277,6 +347,51 @@ class RouteTests(unittest.TestCase):
         texts = {file.name: file.read_text(encoding='utf-8') for file in folder.rglob('*.txt')}
         self.assertEqual(texts['v_caption.txt'], 'Hello sea')
         self.assertNotIn('Shazam', texts['v_song.txt'])
+
+
+class TurnTests(unittest.TestCase):
+    def test_first_come_first_served_and_stop_ends_the_waiting(self):
+        turns, order, waited, stop = Turns(), [], [], threading.Event()
+
+        def work(name):
+            with turns.take('site', lambda: waited.append(name)):
+                order.append(name)
+
+        def given_up():
+            with self.assertRaisesRegex(RuntimeError, 'Cancelled'), job_process.cancellation_scope(stop.is_set):
+                with turns.take('site', lambda: waited.append('x')):
+                    order.append('x')
+        threads = [threading.Thread(target=work, args=(name,)) for name in 'ab']
+        threads.insert(1, threading.Thread(target=given_up))
+        with turns.take('site'):
+            for number, thread in enumerate(threads, 1):
+                thread.start()
+                until(lambda number=number: len(waited) == number)
+            with turns.take('another site'):
+                pass
+            stop.set()
+            threads[1].join(5)
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual((order, waited, turns._lines), (['a', 'b'], ['a', 'x', 'b'], {}))
+
+    def test_a_download_waits_for_a_check_of_the_same_site_only(self):
+        said, passed = [], threading.Event()
+
+        def ask(url):
+            with app_local.turn_at(url, said.append):
+                passed.set()
+        with app_local.turns.take('YouTube'):
+            ask('https://www.tiktok.com/@anna/video/7300000000000000001')
+            self.assertTrue(passed.is_set())
+            passed.clear()
+            waiting = threading.Thread(target=ask, args=('https://youtu.be/abc',))
+            waiting.start()
+            until(lambda: said)
+            self.assertFalse(passed.is_set())
+        waiting.join(5)
+        self.assertTrue(passed.is_set())
+        self.assertEqual(said, ['Waiting for something else that is using YouTube...'])
 
 
 class InstagramAnswerTests(unittest.TestCase):

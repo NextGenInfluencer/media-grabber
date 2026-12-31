@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const VALID_TABS = new Set(['downloader', 'converter', 'cleaner', 'gallery', 'history', 'settings']);
+  const VALID_TABS = new Set(['downloader', 'creators', 'converter', 'cleaner', 'gallery', 'history', 'settings']);
 
   function handleHashNavigation() {
     if (window.location.pathname !== '/') return;
@@ -97,8 +97,9 @@
       let response = await tellApp(false);
       if (response.status === 403 && await refreshToken()) response = await tellApp(false);
       if (!response.ok) return;
-      const { link } = await response.json();
+      const { link, creators } = await response.json();
       if (link) window.showDownloadLink?.(link);
+      if (creators !== undefined) window.creatorsVersion?.(creators);
       await copyPreferences();
     } catch { /* the app is restarting or closed */ }
   }

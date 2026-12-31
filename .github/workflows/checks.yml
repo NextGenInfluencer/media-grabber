@@ -74,6 +74,8 @@ jobs:
         run: node tests/test_captions_person.js
       - name: Download list tests (JS)
         run: node tests/test_download_list.js
+      - name: Creator list tests (JS)
+        run: node tests/test_creators.js
       - name: Media Tools setup tests (JS)
         run: node tests/test_media_setups.js
       - name: Crop box tests (JS)
