@@ -30,6 +30,7 @@ import colour_table
 import composition_render
 import creator_composition as composition_model
 import export_size
+import hdr
 import job_process as process
 import person_mask
 from assets import hwaccel
@@ -120,6 +121,14 @@ def register_video_routes(bp, studio):
         else:
             settings['sound'] = old['settings'].get('sound') or []
 
+    def settle_colours(d, assets, added, path):
+        """Give a video that was just added normal colours when it is HDR, and name the new file wherever the old one was named."""
+        settled = hdr.settle(path, ffmpeg, lambda seconds: progress_reporter(d, 'Getting your clip ready…', seconds))
+        for asset in assets.values():
+            if asset['file'] == path.name:
+                asset['file'] = settled.name
+        added[added.index(path)] = settled
+
     def composition_work(pid, assets, settings, added, back=None, keep=False, backwards=()):
         """Change the project's clips and settings, and take its captions and layers along. The editor plays the clips
         themselves, so no video is made here: a file is only read when it is new.
@@ -135,6 +144,8 @@ def register_video_routes(bp, studio):
                     has_audio = 'audio_kbps' in export_size.inspect(f / source)
                     clip_copies.reverse(f, source, begin, length, target, has_audio, ffmpeg, progress_reporter(d, 'Turning your clip round…', length))
                 new_sound = assets['audio']['file'] != d['studio']['assets']['audio']['file']
+                for path in [path for path in added if path.suffix.lower() in composition_model.VIDEOS and path.is_file()]:
+                    settle_colours(d, assets, added, path)
                 waiting = captions_live.note_facts(assets, f)
                 if new_sound or not assets['audio'].get('duration'):
                     assets['audio']['duration'] = sound_length(assets['audio'], f)

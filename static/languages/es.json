@@ -1411,6 +1411,7 @@
     "No supported source media found.": "No se ha encontrado ningún archivo compatible.",
     "No supported video downloaded. Choose a non-live clip under 20 minutes and 80 MB.": "No se ha descargado ningún vídeo compatible. Elige un clip que no sea en directo, de menos de 20 minutos y 80 MB.",
     "No timed captions found. Import SRT or LRC, or use Paste lyrics.": "No se han encontrado subtítulos con tiempos. Importa SRT o LRC, o usa Pegar letra.",
+    "Every line of this file starts after the end of the video. Check that the file belongs to this video.": "Todas las líneas de este archivo empiezan después del final del vídeo. Comprueba que el archivo sea de este vídeo.",
     "No translation": "Sin traducción",
     "No translation yet": "Aún sin traducción",
     "No translator installed yet": "Aún no hay traductor instalado",
@@ -2772,6 +2773,10 @@
     "{count} lines have no word timing yet.": {
       "one": "{count} línea aún no tiene tiempos de palabras.",
       "other": "{count} líneas aún no tienen tiempos de palabras."
+    },
+    "{count} lines start after the end of the video, so they were left out.": {
+      "one": "{count} línea empieza después del final del vídeo, así que se ha dejado fuera.",
+      "other": "{count} líneas empiezan después del final del vídeo, así que se han dejado fuera."
     },
     "{count} lines need you": {
       "one": "{count} línea te necesita",

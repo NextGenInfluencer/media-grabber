@@ -3586,7 +3586,8 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
     });
     $('saveStyle').onclick=act(()=>{if(project){localStorage.setItem('captionStyle',JSON.stringify({...project.style,...($('styleScope').value==='selected'?current()?.style_override||{}:{})}));say(T('Style saved in this browser.'));}});
     $('loadStyle').onclick=act(()=>{const s=JSON.parse(localStorage.getItem('captionStyle')||'null');if(!s)throw Error(T('Save a style first.'));edit(()=>{if($('styleScope').value==='selected'&&current()){const {track_mode,translation_language,hide_duplicate_translation,layout_enabled,...rest}=s;const allowed=['font','rows','size','color','highlight','outline','outline_color','shadow','shadow_color','position','background','background_color','background_opacity','word_box','alignment','horizontal','box_width','line_spacing','letter_spacing','box_padding','box_radius','translation_size','translation_color','translation_gap','animation','glow'];current().style_override=Object.fromEntries(Object.entries(rest).filter(([k])=>allowed.includes(k)));}else project.style={...s,greek_match:true};});refresh();});
-    function injectFontFace(family, url) {
+    /** `greek` is false for a font without all Greek letters. The export draws Greek in the next font then, and so does the page. */
+    function injectFontFace({family, url, greek}) {
         ownFonts.add(family);
         let tag = $('dynamicCustomFonts');
         if (!tag) {
@@ -3594,7 +3595,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             tag.id = 'dynamicCustomFonts';
             document.head.appendChild(tag);
         }
-        const rule = `@font-face { font-family: ${JSON.stringify(family)}; src: url(${JSON.stringify(url)}); font-display: swap; }`;
+        const rule = `@font-face { font-family: ${JSON.stringify(family)}; src: url(${JSON.stringify(url)}); font-display: swap;${greek===false?' unicode-range: U+0-36F, U+400-1EFF, U+2000-10FFFF;':''} }`;
         if (!tag.textContent.includes(`"${family}"`)) {
             tag.textContent += '\n' + rule;
         }
@@ -3625,8 +3626,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
     async function getFont(option) {
         const family=option.value,name=option.dataset.download;
         say(T('Downloading the font {name}…',{name}));
-        const {url}=await api('/api/captions/fonts/download','POST',{family});
-        injectFontFace(family,url);
+        injectFontFace(await api('/api/captions/fonts/download','POST',{family}));
         delete option.dataset.download;option.textContent=name;
         await document.fonts.load(`20px "${family}"`,'爱あ').catch(()=>{});
     }
@@ -3650,7 +3650,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             const res = await api('/api/captions/fonts');
             if (res.custom && Array.isArray(res.custom)) {
                 res.custom.forEach(f => {
-                    injectFontFace(f.family, f.url);
+                    injectFontFace(f);
                     if (!Array.from($('font').options).some(o => o.value === f.family)) {
                         $('font').add(new Option(T('{name} (custom)',{name:f.family}), f.family));
                     }
@@ -3668,7 +3668,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             say(T('Uploading custom font…'));
             const res = await api('/api/captions/fonts/upload', 'POST', fd);
             if (res.family && res.url) {
-                injectFontFace(res.family, res.url);
+                injectFontFace(res);
                 let opt = Array.from($('font').options).find(o => o.value === res.family);
                 if (!opt) {
                     opt = new Option(T('{name} (custom)',{name:res.family}), res.family);
@@ -4250,6 +4250,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         const data=await api(`/api/captions/${project.id}/import`,'POST',{text:await file.text()});
         if(project.cues.length&&!confirm(T('Replace existing captions with this file? You can undo this.')))return;
         edit(()=>{project.cues=data.cues;project.timing='imported';selected=0;});$('getCaptions').hidden=true;$('subtitleFile').value='';
+        if(data.left_out) say(Tn(data.left_out,'{count} line starts after the end of the video, so it was left out.','{count} lines start after the end of the video, so they were left out.'));
     });
     async function job(kind,options) {
         if(!project)return;

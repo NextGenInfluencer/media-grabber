@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -390,7 +391,20 @@ class LongLineTests(unittest.TestCase):
                 self.assertTrue(all(r'\q2' in event for event in events))
         typed = re.findall(r'^Dialogue: 0,.*}(.*)$', ass_text(self.project(text, animation='typewriter')), re.M)
         self.assertTrue(all(typed[-1].startswith(step.removesuffix('\\')) for step in typed))
-        self.assertNotIn(r'\q2', ass_text(self.project(text)), 'a line that rests is broken by the engine, as before')
+
+    def test_every_line_that_can_break_is_broken_here_as_in_the_preview(self):
+        text = 'I will always love you until the very end of time and beyond'
+        event = re.search(r'^Dialogue: 0,.*$', ass_text(self.project(text)), re.M).group()
+        self.assertIn(r'\q2', event)
+        self.assertEqual(event.count(r'\N'), 2)
+        self.assertNotIn(r'\q2', ass_text(self.project('Love')))
+        self.assertNotIn(r'\q2', ass_text({**self.project(text), 'own_lines': True}))
+
+    def test_a_font_without_all_greek_letters_is_named_as_such(self):
+        with tempfile.TemporaryDirectory(dir=tests._isolation.DATA_ROOT) as folder, patch.object(captions, 'CUSTOM_FONT_DIR', Path(folder)):
+            for name, family, greek in (('a.ttf', 'Lobster', False), ('b.ttf', 'Roboto', True)):
+                shutil.copy2(ROOT / 'static' / 'fonts' / captions.FONT_FILES[family], Path(folder) / name)
+                self.assertEqual(captions.own_font('My font', name), dict(family='My font', url='/api/captions/fonts/file/' + name, greek=greek))
 
     def test_a_line_with_a_break_of_its_own_is_broken_as_in_the_preview(self):
         text = 'Night\ntonight know extraordinary remember calling were summer summer everything'

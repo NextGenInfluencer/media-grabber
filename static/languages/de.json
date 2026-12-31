@@ -1411,6 +1411,7 @@
     "No supported source media found.": "Keine unterstützte Datei gefunden.",
     "No supported video downloaded. Choose a non-live clip under 20 minutes and 80 MB.": "Es wurde kein unterstütztes Video heruntergeladen. Wähle einen Clip unter 20 Minuten und 80 MB, keinen Livestream.",
     "No timed captions found. Import SRT or LRC, or use Paste lyrics.": "Keine Untertitel mit Zeiten gefunden. Importiere SRT oder LRC oder nimm „Songtext einfügen“.",
+    "Every line of this file starts after the end of the video. Check that the file belongs to this video.": "Alle Zeilen dieser Datei beginnen erst nach dem Ende des Videos. Prüfe, ob die Datei zu diesem Video gehört.",
     "No translation": "Keine Übersetzung",
     "No translation yet": "Noch keine Übersetzung",
     "No translator installed yet": "Noch kein Übersetzer installiert",
@@ -2772,6 +2773,10 @@
     "{count} lines have no word timing yet.": {
       "one": "{count} Zeile hat noch keine Wortzeiten.",
       "other": "{count} Zeilen haben noch keine Wortzeiten."
+    },
+    "{count} lines start after the end of the video, so they were left out.": {
+      "one": "{count} Zeile beginnt erst nach dem Ende des Videos und wurde weggelassen.",
+      "other": "{count} Zeilen beginnen erst nach dem Ende des Videos und wurden weggelassen."
     },
     "{count} lines need you": {
       "one": "{count} Zeile braucht dich",

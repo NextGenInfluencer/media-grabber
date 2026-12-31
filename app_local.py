@@ -65,6 +65,7 @@ from ai_core import asr
 import creator_composition
 import creators
 import export_size
+import hdr
 import instagram_stories
 import media_setups
 import media_tools
@@ -1832,8 +1833,9 @@ def _resolve_final_path(entry, namer=None):
 def extract_first_frame(video_path, frame_path):
     """Save the first frame as PNG. Returns False (never raises) when ffmpeg cannot decode it."""
     try:
-        result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", video_path, "-vframes", "1", "-q:v", "2", frame_path],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        with hdr.for_command(video_path) as (colours, folder):
+            result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", os.path.abspath(video_path), *colours, "-vframes", "1", "-q:v", "2", os.path.abspath(frame_path)],
+                                    cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     except OSError as exc:
         print(f"First frame extraction could not start: {exc}")
         return False
@@ -1963,11 +1965,12 @@ def postprocess_download(info, url, processing_options, report, prefix='', namer
                     report({"status": f"{prefix}Burning subtitles into video..."})
                     temp_sub = base + "_subbed" + os.path.splitext(final_path)[1]
                     sub_enc = hwaccel.get_video_encoder_args(codec="h264", quality="high")
-                    ffmpeg_sub = [
-                        imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", final_path,
-                        "-vf", f"subtitles={ffmpeg_filter_path(srt_path)}", *sub_enc, "-c:a", "aac", temp_sub
-                    ]
-                    subprocess.run(ffmpeg_sub, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    with hdr.for_command(final_path, f"subtitles={ffmpeg_filter_path(srt_path)}") as (picture, folder):
+                        ffmpeg_sub = [
+                            imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", os.path.abspath(final_path),
+                            *picture, *sub_enc, "-c:a", "aac", os.path.abspath(temp_sub)
+                        ]
+                        subprocess.run(ffmpeg_sub, check=True, cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                     if os.path.exists(temp_sub):
                         os.replace(temp_sub, final_path)
 
@@ -1989,11 +1992,12 @@ def postprocess_download(info, url, processing_options, report, prefix='', namer
         temp_h264 = base + "_h264_temp.mp4"
         encoding = ["-c", "copy"] if opens_everywhere(final_path) else [
             *hwaccel.get_video_encoder_args(codec="h264", quality="standard"), "-c:a", "aac", "-pix_fmt", "yuv420p"]
-        ffmpeg_h264_cmd = [
-            imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", final_path,
-            *encoding, "-movflags", "+faststart", temp_h264
-        ]
-        subprocess.run(ffmpeg_h264_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        with hdr.for_command(final_path) as (colours, folder):
+            ffmpeg_h264_cmd = [
+                imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", os.path.abspath(final_path),
+                *([] if encoding[1] == "copy" else colours), *encoding, "-movflags", "+faststart", os.path.abspath(temp_h264)
+            ]
+            subprocess.run(ffmpeg_h264_cmd, check=True, cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if os.path.exists(temp_h264) and os.path.getsize(temp_h264) > 0:
             os.replace(temp_h264, final_path)
 
@@ -2267,8 +2271,9 @@ def grab_frame():
         return jsonify({"error": "Choose a valid time in the video."}), 400
     with tempfile.TemporaryDirectory(prefix='.frame-', dir=DEFAULT_SAVE_DIR) as working:
         still = os.path.join(working, 'frame.png')
-        result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-y', '-ss', f'{timestamp:.3f}', '-i', path,
-                                 '-frames:v', '1', still], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with hdr.for_command(path) as (colours, folder):
+            result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-y', '-ss', f'{timestamp:.3f}', '-i', os.path.abspath(path),
+                                     *colours, '-frames:v', '1', os.path.abspath(still)], cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if result.returncode or not os.path.isfile(still):
             return jsonify({"error": "The frame could not be saved."}), 500
         target = saved_work.move_into(still, saved_work.export_dir(DEFAULT_SAVE_DIR, 'frames'),

@@ -38,6 +38,7 @@ import caption_layers
 import captions_layer_media as layer_media
 import creator_composition as composition_model
 import font_downloads
+import hdr
 import languages
 import media_export
 import my_sounds
@@ -127,6 +128,16 @@ def _whisper_name():
         return asr.whisper_model_name()
     except Exception:
         return None
+
+
+def own_font(family, filename):
+    """What the page needs to show a font of the Fonts folder. Without all Greek letters the export draws Greek in another font, and so does the page."""
+    try:
+        path = CUSTOM_FONT_DIR / filename
+        greek = lyric_fonts.has_greek(str(path), path.stat().st_mtime_ns)
+    except OSError:
+        greek = True
+    return dict(family=family, url=f'/api/captions/fonts/file/{filename}', greek=greek)
 
 
 def refresh_custom_fonts():
@@ -968,10 +979,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
         if anim == 'pop_in':
             anim = 'pop'
         use_words = bool((style.get('karaoke') or style.get('cumulative') or style.get('word_pop') or style.get('word_box') or anim == 'typewriter') and cue['words'])
-        # The engine breaks lines again for every moment, by the size the words have then. What pops, zooms or is typed gets fixed lines.
-        # It also shares words over lines in its own way after a line break of the caption's own, which the preview does not know.
-        own_break = '\n' in cue['text'] and not (project.get('own_lines') or 'line_height' in project)
-        fixed = own_break or anim in ('pop', 'zoom_in', 'bounce', 'typewriter') or use_words and bool(style.get('word_pop'))
+        # The lines are chosen here, as the preview does. The engine would do it again for every moment, by the size the words have then,
+        # and it measures words a hair differently, so that now and then a word stood on another line than in the preview.
+        chosen_here = not (project.get('own_lines') or 'line_height' in project) and re.search(r'[ \n]', cue['text'])
+        fixed = chosen_here or anim in ('pop', 'zoom_in', 'bounce', 'typewriter') or use_words and bool(style.get('word_pop'))
         if fixed:
             cue = {**cue, 'text': _in_lines(cue['text'], line_in, use_words)}
         own_breaks = [r'\q2'] if fixed else []
@@ -1119,6 +1130,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
     return '\n'.join(output) + '\n'
 
 
+def inside_video(cues, duration):
+    """The lines of a subtitle file that show in the video. One that lasts longer than the video ends with it."""
+    kept = [{**cue, 'end': min(cue['end'], duration)} for cue in cues if cue['start'] < duration - 0.05]
+    if cues and not kept:
+        raise ValueError('Every line of this file starts after the end of the video. Check that the file belongs to this video.')
+    return kept
+
+
 def parse_subtitles(text, duration):
     text = text.lstrip('\ufeff').replace('\r', '')
     cues = []
@@ -1154,7 +1173,8 @@ def parse_subtitles(text, duration):
                 cues.append(dict(start=start, end=end, text=content, words=[]))
     if not cues:
         raise ValueError('No timed captions found. Import SRT or LRC, or use Paste lyrics.')
-    return validate_edit(dict(cues=cues), duration)['cues']
+    kept = inside_video(cues, duration)
+    return validate_edit(dict(cues=kept), duration)['cues'], len(cues) - len(kept)
 
 
 def lyric_lines(text):
@@ -2203,6 +2223,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
         if from_song and request.form.get('visualizer') == 'true':
             data['style'].update(visualizer=True, visualizer_style='waveform')
         def prepare(d, f):
+            nonlocal media, bg_file
             small = "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
             if from_song:
                 # Decode a bounded audio file first: arbitrary metadata durations cannot create runaway renders.
@@ -2213,6 +2234,8 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
                     number(seconds, .1, 1200)
                 finally:
                     (f / 'duration.wav').unlink(missing_ok=True)
+                if bg_file and bg_ext not in composition_model.IMAGES:
+                    bg_file = hdr.settle(bg_file, ffmpeg, lambda seconds: progress_reporter(d, 'Getting your clip ready…', seconds))
                 width, height = shapes[shape]
                 args = ['-i', song_file.name]
                 if bg_file:
@@ -2231,6 +2254,9 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
                         '-map','[small]',*sound,'-c:v','libx264','-preset','veryfast','-crf','24','preview.mp4'], f, progress_reporter(d, 'Preparing preview and waveform…', seconds))
                 d['composition'] = composition
                 d['style']['position'] = 65
+            else:
+                media = hdr.settle(media, ffmpeg, lambda seconds: progress_reporter(d, 'Getting your clip ready…', seconds))
+                d['source'] = media.name
             capture = cv2.VideoCapture(str(media))
             try:
                 fps = capture.get(cv2.CAP_PROP_FPS)
@@ -2361,7 +2387,8 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
         text = request.get_json().get('text', '')
         if len(text) > 2_000_000:
             raise ValueError('Subtitle file is too large.')
-        return jsonify(cues=parse_subtitles(text, data['duration']))
+        cues, left_out = parse_subtitles(text, data['duration'])
+        return jsonify(cues=cues, left_out=left_out)
 
     @bp.get('/api/captions/<pid>/own-subtitles')
     def own_subtitles_of(pid):
@@ -3216,7 +3243,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
         refresh_custom_fonts()
         return jsonify(
             bundled=list(BUNDLED_FONTS.keys()),
-            custom=[{'family': k, 'filename': v, 'url': f'/api/captions/fonts/file/{v}'} for k, v in dict(CUSTOM_FONTS).items()],
+            custom=[{**own_font(k, v), 'filename': v} for k, v in dict(CUSTOM_FONTS).items()],
             all=sorted(FONTS)
         )
 
@@ -3245,7 +3272,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             with _fonts_changing:
                 CUSTOM_FONTS[family] = filename
                 FONTS.add(family)
-        return jsonify(family=family, url=f'/api/captions/fonts/file/{filename}')
+        return jsonify(own_font(family, filename))
 
     @bp.post('/api/captions/fonts/upload')
     def upload_custom_font():
@@ -3297,9 +3324,8 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             FONTS.add(family_name)
         return jsonify(
             success=True,
-            family=family_name,
             filename=safe_filename,
-            url=f'/api/captions/fonts/file/{safe_filename}'
+            **own_font(family_name, safe_filename)
         )
 
     # Projects voiced by the AI narrator (v5.0.15 to v5.3) can still go back to their original audio.

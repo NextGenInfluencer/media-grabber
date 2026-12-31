@@ -1434,6 +1434,7 @@
     "No supported source media found.": "Подходящих файлов не найдено.",
     "No supported video downloaded. Choose a non-live clip under 20 minutes and 80 MB.": "Подходящее видео не скачано. Выберите клип не из прямого эфира, короче 20 минут и меньше 80 МБ.",
     "No timed captions found. Import SRT or LRC, or use Paste lyrics.": "Субтитров со временем не найдено. Импортируйте SRT или LRC или нажмите «Вставить текст».",
+    "Every line of this file starts after the end of the video. Check that the file belongs to this video.": "Все строки этого файла начинаются после конца видео. Проверьте, что файл относится к этому видео.",
     "No translation": "Без перевода",
     "No translation yet": "Перевода пока нет",
     "No translator installed yet": "Переводчик ещё не установлен",
@@ -2834,6 +2835,12 @@
       "few": "{count} строки ещё без времени слов.",
       "many": "{count} строк ещё без времени слов.",
       "other": "{count} строк ещё без времени слов."
+    },
+    "{count} lines start after the end of the video, so they were left out.": {
+      "one": "{count} строка начинается после конца видео, поэтому она пропущена.",
+      "few": "{count} строки начинаются после конца видео, поэтому они пропущены.",
+      "many": "{count} строк начинаются после конца видео, поэтому они пропущены.",
+      "other": "{count} строки начинаются после конца видео, поэтому они пропущены."
     },
     "{count} lines need you": {
       "one": "{count} строка ждёт вас",

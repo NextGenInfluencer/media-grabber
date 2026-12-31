@@ -213,10 +213,20 @@ class CaptionDataTests(unittest.TestCase):
 
     def test_unicode_roundtrip_and_lrc_repeated_lines(self):
         text = '1\n00:00:00,100 --> 00:00:01,500\nΓεια σου\nHello\n'
-        cues = parse_subtitles(text, 4)
-        self.assertEqual(parse_subtitles(srt_text(cues), 4), cues)
-        lrc = parse_subtitles('[00:00.50][00:02.00]Hello\n[00:03.00]\n', 4)
+        cues, _ = parse_subtitles(text, 4)
+        self.assertEqual(parse_subtitles(srt_text(cues), 4), (cues, 0))
+        lrc, _ = parse_subtitles('[00:00.50][00:02.00]Hello\n[00:03.00]\n', 4)
         self.assertEqual([(c['start'], c['end']) for c in lrc], [(.5, 2), (2, 3)])
+
+    def test_a_subtitle_file_that_is_longer_than_the_video(self):
+        rows = [(0, 2, 'one'), (3, 6, 'two'), (6, 8, 'three'), (9, 10, 'four')]
+        text = '\n\n'.join(f'{number}\n00:00:{start:02d},000 --> 00:00:{end:02d},000\n{line}' for number, (start, end, line) in enumerate(rows, 1))
+        cues, left_out = parse_subtitles(text, 4)
+        self.assertEqual(([(cue['start'], cue['end'], cue['text']) for cue in cues], left_out), ([(0, 2, 'one'), (3, 4, 'two')], 2))
+        cues, left_out = parse_subtitles('[00:00.50]one\n[00:05.00]two\n', 4)
+        self.assertEqual(([(cue['start'], cue['end']) for cue in cues], left_out), ([(.5, 4)], 1))
+        with self.assertRaisesRegex(ValueError, 'after the end of the video'):
+            parse_subtitles('1\n00:01:00,000 --> 00:01:02,000\none', 4)
 
     def test_invalid_times_and_overlaps(self):
         for start, end in [(float('nan'), 1), (-1, 1), (2, 1), (0, 5)]:

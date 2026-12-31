@@ -19,6 +19,7 @@ import caption_layers
 import composition_render
 import creator_composition as composition_model
 import export_size
+import hdr
 import job_process as process
 import sound_effects
 
@@ -383,7 +384,9 @@ def register_layer_routes(bp, studio, own_sounds):
                     width, height = settle_picture(target)
                     entry.update(kind='image', width=width, height=height)
                 else:
-                    entry.update(clip_facts(target))
+                    if target.suffix.lower() in CLIPS:
+                        entry['file'] = hdr.settle(target, ffmpeg, lambda seconds: progress_reporter(project, 'Adding your layer…', seconds)).name
+                    entry.update(clip_facts(project_folder / entry['file']))
                     with_new_layer()  # a clip that cannot join is refused before the slow part
                     make_preview(project, project_folder, entry, 'Adding your layer…')
                 project['layers'] = with_new_layer()
