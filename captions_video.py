@@ -577,7 +577,13 @@ def register_video_routes(bp, studio):
                         raise
 
             used, failed, telling = {}, threading.Event(), threading.Lock()
-            draw_all(range(len(windows)), False, together)
+            try:
+                draw_all(range(len(windows)), False, together)
+            except Exception:
+                if together == 1 or wanted():
+                    raise
+                failed.clear()  # several at once can be too much for this PC, so one after the other before giving up
+                draw_all(range(len(windows)), False, 1)
             if len(set(used.values())) > 1:  # the graphics card refused some of them, perhaps only because they came at once
                 draw_all([number for number, name in used.items() if name.startswith('lib')], False, 1)
             if len(set(used.values())) > 1:

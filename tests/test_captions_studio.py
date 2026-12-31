@@ -457,10 +457,19 @@ class RenderingTests(unittest.TestCase):
             self.assertLess(self.client.post(f'/api/captions/{pid}/composition', data=dict(revision=project['revision'], settings=json.dumps(settings), clip_files=files)).status_code, 300)
             project = self.wait(pid)
         real, made = hwaccel.run_render, []
-        with patch.object(composition_render, 'at_once', return_value=2), patch.object(hwaccel, 'run_render', side_effect=lambda command, **more: made.append(command) or real(command, **more)):
-            self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
-            done = self.wait(pid)
-        self.assertEqual(sum('[beside]' in command for command in made), 2, 'picture and sound are read together')
+
+        def run(command, **more):
+            made.append(command)
+            if refuse and '[beside]' in command:
+                return refuse.pop()
+            return real(command, **more)
+        for refuse in ([], [SimpleNamespace(returncode=1, stderr=b'Resource temporarily unavailable')]):  # the second time it is too much for the PC at first
+            made.clear()
+            with patch.object(composition_render, 'at_once', return_value=2), patch.object(hwaccel, 'run_render', side_effect=run):
+                self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
+                done = self.wait(pid)
+            self.assertIn(sum('[beside]' in command for command in made), (2,) if len(made) == 4 else (3, 4), 'picture and sound are read together')
+        self.assertGreater(len(made), 4, 'one after the other when together did not work')
         video = self.root / 'library' / 'Caption Projects' / pid / done['last_render']
         listed = subprocess.run([ff, '-v', 'error', '-i', str(video), '-map', '0:v', '-c', 'copy', '-f', 'framecrc', '-'], capture_output=True, text=True, check=True).stdout
         times = sorted(int(line.split(',')[2]) for line in listed.splitlines() if not line.startswith('#'))
