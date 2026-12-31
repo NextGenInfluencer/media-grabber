@@ -75,8 +75,8 @@ def register_video_routes(bp, studio):
         if asset.get('has_audio') is False:
             cap = cv2.VideoCapture(str(f / asset['file']))
             try:
-                vfps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-                return cap.get(cv2.CAP_PROP_FRAME_COUNT) / vfps
+                rate = cap.get(cv2.CAP_PROP_FPS)  # -1, like the count, when the file cannot be read
+                return max(0.0, cap.get(cv2.CAP_PROP_FRAME_COUNT)) / (rate if rate > 0 else 30.0)
             finally:
                 cap.release()
         probe = 'duration_' + uuid.uuid4().hex[:12] + '.wav'

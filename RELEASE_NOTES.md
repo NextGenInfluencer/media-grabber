@@ -1,6 +1,6 @@
 # Media Grabber 1.4.0
 
-**From 1.3.0 or 1.3.1:** press **Update** in the app. **From 1.2.1 or earlier:** this needs the installer, once. The **Update** button there says "Update failed" and changes nothing. Press **See all releases** in that window, or use the file on this page, download `Media-Grabber-v1.4.0-Setup.exe` and run it. Your downloads, projects, history, settings and AI pack stay.
+**This version needs the installer, once,** because it brings newer versions of the parts inside the app. **From 1.3.0 or 1.3.1:** press **Update** in the app, and it gives you the link to the installer. **From 1.2.1 or earlier:** the **Update** button says "Update failed" and changes nothing. Press **See all releases** in that window, or use the file on this page. Download `Media-Grabber-v1.4.0-Setup.exe` and run it. Your downloads, projects, history, settings and AI pack stay.
 
 ## New in 1.4.0
 
@@ -12,6 +12,8 @@
 - **Media Tools can do much more:** cut a video in a moment without losing quality, join files, crop by dragging a box, rotate and mirror, put captions on clips in a ready style, set an exact resolution, change the volume, and save as WebP, WebM, MOV, M4A or FLAC.
 - **Captions Studio can follow a face.** When a video is cropped to another shape, such as 9:16, the crop moves with the person, and you see it live while you edit.
 - **HDR videos from a phone** come out in normal colours, everywhere in the app.
+- **The app tells you when a newer AI pack is ready,** and one button updates it. The one you have keeps working until then.
+- **Cohere Transcribe 2 works.** In 1.3.0 and 1.3.1 it could not start in the installed app.
 - **Longer videos with several clips export faster** in Captions Studio on a PC with enough memory.
 
 Download posts, reels, shorts, carousels and whole profiles, edit them, add captions with translation, and remove private details. Everything runs on your own PC.

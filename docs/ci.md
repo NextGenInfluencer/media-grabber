@@ -61,6 +61,13 @@ isolation) is installed with `--no-deps`, because its declared dependencies woul
 pinned packages. `requirements-ai.txt` remains as a thin compatibility file that includes the
 CPU pack for older scripts.
 
+When the versions in these files are newer than what is installed, the app offers an update of the
+AI pack (`newer_pack` in `assets/ai_setup.py`). Every pinned package has to be named under `packages`
+in `ai_packs.json`, so that the size of the update is right.
+
+Some versions are held back on purpose: `llama-cpp-python` 0.3.38 stops with an illegal instruction on
+processors without AVX-512, `numpy` has to stay below 2.6 for numba, and `curl-cffi` below 0.18 for yt-dlp.
+
 Sizes and licenses shown in the pre-install notice come from `ai_packs.json` (measured
 for the pinned Windows/Python 3.13 wheels). All packs were resolved together with the
 core lock for Windows x64 / CPython 3.13 before release.

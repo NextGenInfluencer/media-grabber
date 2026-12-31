@@ -177,8 +177,8 @@
 
     // ------------------------------------------------------------------ AI Engine Pack (Python packages)
 
-    /** The bar and the last lines of the installer while the AI pack is being changed. */
-    function packProgress() {
+    /** The bar and the last lines of the installer while the AI pack is being changed. `failed` can add what to do when it did not work. */
+    function packProgress(failed) {
         const bar = h('div', {class: 'ais-progress'}, h('div'));
         const label = h('div', {class: 'ais-row-meta', text: T('Starting…')});
         const log = h('div', {class: 'ais-log'});
@@ -197,30 +197,68 @@
                     const why = await restartApp();
                     if (why) { button.disabled = false; toast(T("Can't restart yet"), why); }
                 }}));
-        }).catch(error => { bar.classList.add('failed'); panel.append(errorNote(error)); });
+        }).catch(error => { bar.classList.add('failed'); panel.append(errorNote(error), ...(failed?.() || [])); });
         return panel;
     }
 
-    /** An NVIDIA pack from version 1.2.1 or earlier can lose its second set of NVIDIA files. Only offered here, and only done when pressed. */
-    async function smallerPackCard() {
-        let offer = null;
-        try { offer = (await api('/api/install_ai/smaller')).smaller; } catch { /* nothing to offer */ }
+    const UPDATE_KEY = 'mg.pack.update', LATER_KEY = 'mg.pack.later';
+    const kept = (store, key, value) => {
+        try {
+            if (value === undefined) return store.getItem(key);
+            if (value === null) store.removeItem(key); else store.setItem(key, value);
+        } catch { /* storage disabled */ }
+        return null;
+    };
+
+    /** What an update of the AI pack would download, or null when the pack is up to date. */
+    async function newerPack() {
+        try { return (await api('/api/install_ai/update')).update; } catch { return null; }
+    }
+
+    /** A newer AI pack is only offered, and only installed when somebody presses Update. */
+    function packUpdateCard(offer, onLater) {
         if (!offer) return null;
-        const panel = h('div', {class: 'ais-card'});
-        const button = h('button', {class: 'ais-btn', type: 'button', text: T('Make it smaller'), disabled: Boolean(offer.blocked)});
-        button.addEventListener('click', async () => {
-            button.disabled = true;
-            try {
-                await api('/api/install_ai', {method: 'POST', body: {accept: true, pack: 'gpu', smaller: true}});
-                panel.replaceChildren(packProgress());
-            } catch (error) { button.disabled = false; panel.append(errorNote(error)); }
-        });
-        panel.append(
-            h('div', {class: 'ais-row-title'}, T('Make the AI pack smaller'), chip(T('frees {size}', {size: bytes(offer.saves_bytes)}))),
-            h('p', {class: 'ais-note', text: T('Your AI pack has some files from NVIDIA twice. This downloads about {size}, puts smaller files in their place and removes the second copy. Nothing works differently afterwards, so you can also leave it as it is.', {size: bytes(offer.download_mb * 1024 ** 2)})}),
-            offer.blocked ? h('p', {class: 'ais-note warn', text: translateMessage(offer.blocked)}) : '',
-            h('div', {class: 'ais-total'}, h('span', {}), button));
-        return panel;
+        return h('div', {class: 'ais-card'},
+            h('div', {class: 'ais-row-title'}, T('A newer AI pack is ready'), chip(bytes(offer.download_mb * 1024 ** 2))),
+            h('p', {class: 'ais-note', text: T('It brings newer parts for subtitles, translation and the other AI tools. Yours keeps working until you press Update, and your models stay.')}),
+            offer.blocked ? h('p', {class: 'ais-note warn', text: translateMessage(offer.blocked)}) : null,
+            h('div', {class: 'ais-total'}, h('span', {class: 'ais-spacer'}),
+                onLater ? h('button', {class: 'ais-btn', type: 'button', text: T('Later'), onclick: onLater}) : null,
+                h('button', {class: 'ais-btn primary', type: 'button', text: T('Update'), disabled: Boolean(offer.blocked), onclick: () => updatePack(offer.pack)})));
+    }
+
+    /** Update the AI pack in a sheet of its own. `again` is set after the restart that lets go of the old files. */
+    async function updatePack(pack, again = false) {
+        document.querySelector('.ais-newer')?.remove();
+        const sheet = openSheet({icon: '⬆️', title: T('AI pack update'), subtitle: T('You can close this window. The update goes on.')});
+        const retry = () => h('button', {class: 'ais-btn primary', type: 'button', text: T('Try again'), onclick: () => updatePack(pack)});
+        try {
+            await api('/api/install_ai', {method: 'POST', body: {accept: true, pack, update: true}});
+        } catch (error) {
+            let problem = error;
+            if (error.data?.restart && !again) {
+                sheet.set(h('p', {class: 'ais-note', text: T('The AI pack is in use, so the app restarts first. Then the update goes on by itself.')}));
+                kept(sessionStorage, UPDATE_KEY, pack);
+                const why = await restartApp();
+                if (!why) return;
+                kept(sessionStorage, UPDATE_KEY, null);
+                problem = new Error(why);
+            }
+            sheet.set(errorNote(problem), retry());
+            return;
+        }
+        sheet.set(packProgress(() => [h('p', {class: 'ais-note', text: T('The update did not finish. Press "Try again" to finish it, or to repair the pack.')}), retry()]));
+    }
+
+    /** Say it once on the start screen, in a corner. "Later" hides it there until the next newer pack; the setup screen still has it. */
+    async function sayNewerPack() {
+        if (window.location.pathname.startsWith('/captions') && !document.body.classList.contains('no-project')) return;  // not over someone's work
+        const offer = await newerPack();
+        if (!offer || activeSheet || kept(localStorage, LATER_KEY) === offer.version) return;
+        const card = packUpdateCard(offer, () => { kept(localStorage, LATER_KEY, offer.version); card.remove(); });
+        card.classList.add('ais-newer');
+        card.setAttribute('role', 'status');
+        document.body.append(card);
     }
 
     /** Restart, wait until the app is back, and open the same page again. Returns the reason when it can't restart now. */
@@ -406,12 +444,12 @@
         const inStudio = window.location.pathname.startsWith('/captions');
         const sheet = openSheet({icon: '✨', title: T('Set up subtitles & translation'), subtitle: T('Everything runs on your own computer.'),
             onClose: () => { runChanged = null; onClose?.(); }});
-        let plan = null, restart = false, picked = new Map(), agreed = false, open = false, restarting = false, refused = '';
+        let plan = null, newer = null, restart = false, picked = new Map(), agreed = false, open = false, restarting = false, refused = '';
         const shown = () => (plan.focus && !MAIN.includes(plan.focus) ? plan.goals.filter(goal => goal.id === plan.focus) : plan.goals);
         const isPicked = goal => !goal.ready && !(goal.pack && plan.pack.blocked) && (goal.needed || (picked.get(goal.id) ?? (goal.id === 'translate' || goal.id === plan.focus)));
 
         async function load() {
-            try { [plan, restart] = await Promise.all([loadPlan(wanted), packWaits()]); } catch (error) {
+            try { [plan, restart, newer] = await Promise.all([loadPlan(wanted), packWaits(), newerPack()]); } catch (error) {
                 if (!sheet.closed) { sheet.set(errorNote(error)); sheet.footer(h('span', {class: 'ais-spacer'}), button(T('Try again'), load, true)); }
                 return;
             }
@@ -552,7 +590,7 @@
                 h('button', {class: 'ais-textlink', type: 'button', text: T('Read them'), onclick: () => { details.open = true; details.scrollIntoView({block: 'start'}); }}),
                 asks.length ? h('label', {class: 'ais-check'}, h('input', {type: 'checkbox', checked: agreed, onchange: event => { agreed = event.target.checked; draw(); }}), ncBadge(),
                     h('span', {text: T('I accept this license and will use the model for personal, non-commercial purposes only.')})) : null) : null;
-            sheet.set(top || needsDriver, only && only.ready ? null : list, details);
+            sheet.set(top || needsDriver, run || restart ? null : packUpdateCard(newer), only && only.ready ? null : list, details);
             sheet.footer(agree, run || only ? null : button(T('Manage storage'), () => window.openAIStorage()), h('span', {class: 'ais-spacer'}), action);
             sheet.body.scrollTop = scrolled;
             if (focused) sheet.body.querySelector(`[data-goal="${focused}"]`)?.focus();
@@ -574,7 +612,7 @@
         const load = async () => {
             let data;
             try { data = await api('/api/ai/storage'); } catch (error) { sheet.set(errorNote(error)); return; }
-            const smaller = await smallerPackCard();
+            const newer = packUpdateCard(await newerPack());
             const installed = data.installed || [];
             const reclaim = data.reclaimable || [];
             const reclaimTotal = reclaim.reduce((acc, entry) => acc + (entry.size_bytes || 0), 0);
@@ -595,7 +633,7 @@
                 }
                 load();
             };
-            sheet.set(
+            sheet.set(newer,
                 h('div', {class: 'ais-section'}, h('h3', {text: T('Installed')}),
                     installed.length ? h('div', {class: 'ais-card'}, installed.map(item => h('div', {class: 'ais-row'},
                         h('div', {class: 'ais-row-main'},
@@ -609,7 +647,6 @@
                         : emptyState('📦', T('No AI models installed'), T('Set up subtitles and translation to pick models for this PC. Everything else works without them.'),
                             h('button', {class: 'ais-btn primary', type: 'button', text: T('Set up'), onclick: () => window.openAISetup()}))),
                 h('div', {class: 'ais-section'}, h('h3', {text: T('Reclaim space')}),
-                    smaller,
                     reclaim.length ? h('div', {class: 'ais-card'},
                         reclaim.map(entry => h('div', {class: 'ais-row'}, h('div', {class: 'ais-row-main'},
                             h('div', {class: 'ais-row-title'}, translateMessage(entry.reason), chip(bytes(entry.size_bytes))),
@@ -757,6 +794,10 @@
             history.replaceState(null, '', window.location.pathname + window.location.search);  // once, not after every restart
             window.openAISetup();
         }
+        const pack = kept(sessionStorage, UPDATE_KEY);
+        kept(sessionStorage, UPDATE_KEY, null);  // once, not after every restart
+        if (pack) updatePack(pack, true);
+        else if (!left.length) sayNewerPack();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();

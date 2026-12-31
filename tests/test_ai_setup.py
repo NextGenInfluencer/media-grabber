@@ -79,13 +79,13 @@ class RuntimeChecks(unittest.TestCase):
 
     def test_gpu_pack_uses_one_set_of_nvidia_files(self):
         gpu_reqs = (ROOT / 'requirements-ai-gpu.txt').read_text(encoding='utf-8')
-        self.assertIn('\nonnxruntime-gpu==1.31.1\n', gpu_reqs, 'its extras would bring the NVIDIA files a second time')
-        self.assertIn('whl/cu130', gpu_reqs, 'ONNX Runtime needs the CUDA 13 files of PyTorch')
+        self.assertIn('\nonnxruntime-gpu==1.32.0\n', gpu_reqs, 'its extras would bring the NVIDIA files a second time')
+        self.assertIn('whl/cu132', gpu_reqs, 'ONNX Runtime needs the CUDA 13 files of PyTorch')
         self.assertNotIn('cu126', gpu_reqs)
         self.assertIn('librosa==1.0.0', gpu_reqs)
         self.assertIn('onnx2torch==1.5.15', gpu_reqs)
         nodeps_reqs = (ROOT / 'requirements-ai-nodeps.txt').read_text(encoding='utf-8')
-        self.assertIn('audio-separator==0.48.0', nodeps_reqs)
+        self.assertIn('audio-separator==0.49.2', nodeps_reqs)
         packs = ai_setup.load_packs(ROOT)
         self.assertTrue(any(item['id'] == 'audio-separator' and 'gpu' in item['packs'] for item in packs['items']))
 
@@ -143,19 +143,42 @@ class RuntimeChecks(unittest.TestCase):
         with patch.object(ai_setup.shutil, 'which', return_value=None):
             self.assertEqual(ai_setup._nvidia_limits(), {})
 
-    def test_an_older_pack_can_become_smaller(self):
-        with patch.object(ai_setup, '_files_size', return_value=0):
-            self.assertIsNone(ai_setup.smaller_pack(ROOT), 'the second set is not there')
-        with patch.object(ai_setup, '_files_size', return_value=100):
-            with patch.object(ai_setup, 'detect_gpu', return_value={**NVIDIA_12GB, 'driver': 621.47, 'capability': 8.6}):
-                offer = ai_setup.smaller_pack(ROOT)
-            self.assertEqual((offer['saves_bytes'], offer['blocked']), (100 * len(ai_setup.SECOND_CUDA), None))
-            self.assertGreater(offer['download_mb'], 1000)
-            with patch.object(ai_setup, 'detect_gpu', return_value={'vendor': 'nvidia', 'name': 'GTX 1080', 'vram_gb': 8.0}):
-                self.assertIsNone(ai_setup.smaller_pack(ROOT), 'the old pack is the only one for this card')
-        self.assertGreater(ai_setup._files_size('flask'), 1000)
-        self.assertEqual(ai_setup._files_size('no-such-package'), 0)
-        self.assertIn('nvidia-cublas', ai_setup.remove_second_cuda_command('python.exe'))
+    def test_an_older_pack_is_offered_the_newer_parts(self):
+        here = ai_setup._pins(ROOT, 'requirements-ai-gpu.txt') | ai_setup._pins(ROOT, 'requirements-ai-nodeps.txt')
+        self.assertEqual({here['torch'][-6:], here['onnx'][:2]}, {'+cu132', '1.'}, 'the files that a file includes count too')
+        card = {**NVIDIA_12GB, 'driver': 621.47, 'capability': 8.6}
+
+        def offer(changed=(), gpu=card, there=True, free=10 ** 12):
+            def version(name):
+                found = {**here, **dict(changed)}.get(name)
+                if found is None:
+                    raise ai_setup.importlib.metadata.PackageNotFoundError(name)
+                return found
+            with patch.object(ai_setup.importlib.metadata, 'version', version), patch.object(ai_setup, 'detect_gpu', return_value=gpu), \
+                    patch.object(ai_setup, 'installed_features', return_value={'torch': there}), \
+                    patch.object(ai_setup.shutil, 'disk_usage', return_value=SimpleNamespace(free=free)):
+                return ai_setup.newer_pack(ROOT)
+        self.assertIsNone(offer(), 'up to date')
+        self.assertIsNone(offer({'torch': '2.17.0'}), 'a newer one is left alone')
+        self.assertIsNone(offer({'torch': '2.11.0'}, there=False), 'no pack: the setup screen offers all of it')
+        old = offer({'torch': '2.11.0+cu130', 'onnxruntime-gpu': '1.31.1'})
+        sizes = {item['id']: item['approx_mb'] for item in ai_setup.load_packs(ROOT)['items']}
+        self.assertEqual((old['pack'], old['download_mb'], old['blocked']), ('gpu', sizes['torch-cuda'] + sizes['onnxruntime-gpu'], None), 'only what is older is downloaded')
+        self.assertEqual(old['version'], offer({'onnx': '1.23.2'})['version'], '"Later" is about the new pack, not about what is here')
+        self.assertTrue(offer({'audio-separator': None}), 'an update that broke off is offered again')
+        self.assertIn('Update the driver', offer({'onnx': '1.0'}, {**card, 'driver': 566.0})['blocked'])
+        self.assertIn('free space', offer({'onnx': '1.0'}, free=10 ** 9)['blocked'])
+        self.assertIsNone(offer({'torch': '2.11.0'}, {'vendor': 'nvidia', 'name': 'GTX 1080', 'vram_gb': 8.0}), 'the old pack is the only one for this card')
+        for other, name in (('onnxruntime-directml', 'directml'), ('onnxruntime', 'cpu')):
+            there = {'onnxruntime-gpu': None, other: '1.0', 'onnx': '1.0', 'torch': here['torch']}
+            self.assertEqual(offer(there)['pack'], name, 'the kind of pack stays the same')
+
+    def test_every_part_of_a_pack_has_a_size(self):
+        packs = ai_setup.load_packs(ROOT)
+        for name, pack in packs['packs'].items():
+            pins = ai_setup._pins(ROOT, pack['requirements']) | ai_setup._pins(ROOT, packs['nodeps_requirements'])
+            sized = {package for item in packs['items'] if name in item['packs'] for package in item.get('packages', ())}
+            self.assertEqual(set(pins) - sized - {'audio-separator'}, set(), name)
 
     def test_notice_itemizes_sizes_licenses_and_reason(self):
         with patch.object(ai_setup, 'detect_gpu', return_value=NVIDIA_12GB):
@@ -204,7 +227,7 @@ class RuntimeChecks(unittest.TestCase):
 
     def test_core_requirements_include_ytdlp_tls_impersonation(self):
         core = (ROOT / 'requirements.txt').read_text(encoding='utf-8')
-        self.assertIn('curl-cffi==0.16.3', core)
+        self.assertIn('curl-cffi==0.17.0', core)
         self.assertIn('cffi==2.1.1', core)
         self.assertIn('pycparser==3.12', core)
         from yt_dlp.networking import _curlcffi
@@ -279,20 +302,18 @@ class InstallerChecks(unittest.TestCase):
             if failure:
                 self.assertIn('Missing DLL', self.app.ai_installer_state['error'])
 
-    def test_making_the_pack_smaller_removes_the_second_set_last(self):
-        for code, calls in ((0, 3), (1, 1)):
-            with patch.object(self.app.subprocess, 'Popen', side_effect=self.pip_process('fixture\n', code)) as popen, \
-                    patch.object(ai_setup, 'verify_runtime'):
-                self.app.run_ai_install_worker('gpu', True)
-            self.assertEqual(popen.call_count, calls, 'nothing is removed when the new files did not arrive')
-        with patch.object(ai_setup, 'smaller_pack', return_value={'saves_bytes': 5}):
-            self.assertEqual(self.client.get('/api/install_ai/smaller', headers=self.headers).json, {'smaller': {'saves_bytes': 5}})
-        body = {'accept': True, 'pack': 'gpu', 'smaller': True}
+    def test_an_update_waits_until_the_old_files_are_free(self):
+        with patch.object(ai_setup, 'newer_pack', return_value={'download_mb': 5}):
+            self.assertEqual(self.client.get('/api/install_ai/update', headers=self.headers).json, {'update': {'download_mb': 5}})
+            with patch.dict(self.app.ai_installer_state, is_installing=True):
+                self.assertEqual(self.client.get('/api/install_ai/update', headers=self.headers).json, {'update': None})
+        body = {'accept': True, 'pack': 'gpu', 'update': True}
         with patch.object(self.app, 'run_ai_install_worker') as worker:
             with patch.object(ai_setup, 'detect_gpu', return_value={**NVIDIA_12GB, 'driver': 566.0}):
                 self.assertIn('Update the driver', self.client.post('/api/install_ai', json=body, headers=self.headers).json['error'])
             with patch.object(ai_setup, 'detect_gpu', return_value=NVIDIA_12GB), patch.dict('sys.modules', torch=MagicMock()):
-                self.assertIn('Restart the app', self.client.post('/api/install_ai', json=body, headers=self.headers).json['error'])
+                answer = self.client.post('/api/install_ai', json=body, headers=self.headers)
+                self.assertEqual((answer.status_code, answer.json['restart']), (409, True))
         worker.assert_not_called()
 
     def test_missing_requirements_and_pip_failure_never_report_complete(self):

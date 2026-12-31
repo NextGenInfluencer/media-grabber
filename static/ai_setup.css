@@ -24,7 +24,7 @@
 .ais-body { padding: 16px 22px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .ais-foot { display: flex; align-items: center; gap: 10px; padding: 12px 22px; border-top: 1px solid rgba(255, 255, 255, .07);
   background: rgba(255, 255, 255, .02); }
-.ais-foot .ais-spacer { flex: 1; }
+.ais-foot .ais-spacer, .ais-total .ais-spacer { flex: 1; }
 .ais-section { display: flex; flex-direction: column; gap: 8px; }
 .ais-section > h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--mg-muted); }
 .ais-card { padding: 12px 14px; border-radius: 10px; background: var(--mg-ground); }
@@ -102,6 +102,13 @@
 @keyframes ais-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ais-rise { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes ais-spin { to { transform: rotate(360deg); } }
+/* A newer AI pack, said in a corner of the start screen */
+.ais-newer {
+  position: fixed; right: 24px; bottom: 24px; z-index: 9000; width: min(380px, calc(100vw - 48px)); display: grid; gap: 8px;
+  background: var(--mg-panel); color: var(--mg-text); font-family: var(--mg-font); border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
+}
+.ais-newer .ais-total { gap: 8px; }
+
 @media (max-width: 640px) { .translation-ab { grid-template-columns: 1fr; } .ais-overlay { padding: 10px; } }
 @media (prefers-reduced-motion: reduce) { .ais-overlay, .ais-sheet { animation: none; } }
 

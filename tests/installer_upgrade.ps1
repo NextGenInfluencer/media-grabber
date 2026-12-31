@@ -75,7 +75,9 @@ if ($existing) {
     Assert (-not (Test-Path "$packages\yt_dlp\from_newer_version.py")) 'download tools are not a mix of two versions'
     Assert ((Hashes $aiPack) -eq $packBefore) 'an installed AI pack is kept'
     Assert (@(Get-ChildItem "$packages\imageio_ffmpeg\binaries\ffmpeg-*").Count -eq 1) 'there is one video engine'
-    Assert (@(Get-ChildItem "$packages\imageio_ffmpeg-*.dist-info").Count -eq 1) 'and it is listed once'
+    foreach ($name in 'imageio_ffmpeg', 'numpy', 'opencv_python_headless', 'curl_cffi', 'certifi') {
+        Assert (@(Get-ChildItem "$packages\$name-*.dist-info").Count -eq 1) "$name is there once"
+    }
 }
 Assert (Test-Path "$desktop\$newName.lnk") 'desktop shortcut has the new name'
 Assert (-not (Test-Path "$desktop\$oldName.lnk")) 'old desktop shortcut is gone'
@@ -92,7 +94,7 @@ Assert ($sounds.Count -ge 30 -and $silent.Count -eq 0) "all $($sounds.Count) sou
 $health = Start-App $folder
 Assert ($health.version -eq $version) "the app starts as version $($health.version)"
 Assert ((Invoke-WebRequest 'http://127.0.0.1:5000/' -UseBasicParsing).Content -like "*<title>$newName</title>*") 'the main screen opens'
-$pins = Get-Content "$root\requirements.txt" | Where-Object { $_ -match '^(yt-dlp|gallery-dl)==' }
+$pins = Get-Content "$root\requirements.txt" | Where-Object { $_ -match '^(yt-dlp|gallery-dl|numpy|opencv-python-headless|curl-cffi)==' }
 foreach ($pin in $pins) {
     $name, $wanted = $pin -split '=='
     $found = & "$folder\python_runtime\python.exe" -c "import importlib.metadata as m; print(m.version('$name'))"

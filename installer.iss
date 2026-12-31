@@ -106,6 +106,17 @@ Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\gallery_dl-*
 ; The video engine: its program carries the version in its name, so the old one would stay beside the new one.
 Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\imageio_ffmpeg"
 Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\imageio_ffmpeg-*.dist-info"
+; Libraries that this version brings in a newer version: without this, files of both would be mixed, also in their folders.
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\numpy"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\numpy.libs"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\numpy-*.dist-info"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\cv2"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\opencv_python_headless-*.dist-info"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\curl_cffi"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\curl_cffi.libs"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\curl_cffi-*.dist-info"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\certifi"
+Type: filesandordirs; Name: "{app}\python_runtime\Lib\site-packages\certifi-*.dist-info"
 ; Shortcuts under the old name
 Type: files; Name: "{autodesktop}\{#OldAppName}.lnk"; Tasks: desktopicon
 Type: filesandordirs; Name: "{autoprograms}\{#OldAppName}"

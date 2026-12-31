@@ -13,7 +13,7 @@
 openai-whisper==20250625
 stable-ts==2.19.1
 # Audio model support
-onnx==1.23.2
+onnx==1.24.0
 scipy==1.18.1
 tqdm>=4.66
 # Built-in llama.cpp engine (CPU wheel; used by laptop profiles)
@@ -21,7 +21,7 @@ llama-cpp-python==0.3.36
 # Hardware / memory detection
 psutil==7.2.2
 
-# Vocal isolation (audio-separator==0.48.0) is installed in the GPU pack: its binary-wheel
+# Vocal isolation (audio-separator==0.49.2) is installed in the GPU pack: its binary-wheel
 # runtime dependencies are pinned in requirements-ai-gpu.txt and the package itself is installed
 # from requirements-ai-nodeps.txt so its onnx-weekly / diffq-fixed metadata does not override onnx.
 

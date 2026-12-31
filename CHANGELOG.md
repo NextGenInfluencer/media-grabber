@@ -49,6 +49,15 @@
 - A subtitle file that is longer than the video can be opened. Lines that start after the end of the video are left out, and the app says how many.
 - Greek words look the same in the preview and in the exported video with the fonts Reggae One and Noto Sans SC, and with your own fonts that have no Greek.
 
+### AI pack
+- **The app says when a newer AI pack is ready.** A small note on the start screen shows the size and has one **Update** button. The setup screen and **Manage storage** have it too. Nothing is downloaded until you press it, the pack you have keeps working until then, and your models stay. If the update breaks off, **Try again** finishes or repairs it.
+- **Newer parts:** PyTorch 2.16, ONNX Runtime 1.32 and audio-separator 0.49. With NVIDIA cards the update downloads about 2.4 GB. In our tests the words, vocals and cut-outs were the same as before.
+- **Cohere Transcribe 2 works in the installed app.** In 1.3.0 and 1.3.1 it stopped with "Cohere Transcribe 2 needs the AI pack for NVIDIA cards", also when the pack was there.
+
+### Installing this version
+- **1.4.0 needs the installer, once.** It brings a newer Python (3.13.17), OpenCV (5.1), NumPy (2.5) and curl-cffi (0.17), which the update inside the app can't replace. Your downloads, projects, history, settings and AI pack stay.
+- A sticker that is put on a face now uses the same face finder as Follow a face. It also finds faces that are turned to the side or in the dark, which the old one often missed.
+
 ## [v1.3.1] - 2026-12-31
 
 ### Setting up subtitles and translation

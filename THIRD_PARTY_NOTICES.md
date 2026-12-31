@@ -72,7 +72,7 @@ before installing (`ai_packs.json`). Nothing in the pack is downloaded silently.
 |---|---|
 | openai-whisper | MIT |
 | stable-ts | MIT |
-| PyTorch, torchvision, torchaudio | BSD-3-Clause. The CUDA build includes NVIDIA CUDA runtime libraries under the NVIDIA CUDA Toolkit EULA |
+| PyTorch, torchvision, torchaudio | BSD-3-Clause. The CUDA build brings NVIDIA CUDA and cuDNN runtime libraries as packages of their own, under NVIDIA's own licenses (such as the NVIDIA CUDA Toolkit EULA) |
 | ONNX Runtime (CPU, DirectML, CUDA builds) | MIT (the CUDA build uses the NVIDIA libraries that come with PyTorch) |
 | onnx | Apache-2.0 |
 | SciPy | BSD-3-Clause |

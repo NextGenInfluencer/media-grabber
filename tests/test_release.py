@@ -39,7 +39,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotIn(path.lower(), shipped)
             self.assertFalse(_is_protected(path), path)
         for name in re.findall(r'Type: filesandordirs; Name: "\{app\}\\([^"]+)"', section):
-            self.assertRegex(name, r'^python_runtime\\Lib\\site-packages\\(yt_dlp|yt_dlp_ejs|gallery_dl|imageio_ffmpeg)(-\*\.dist-info)?$')
+            self.assertRegex(name, r'^python_runtime\\Lib\\site-packages\\(yt_dlp|yt_dlp_ejs|gallery_dl|imageio_ffmpeg|numpy|cv2|opencv_python_headless|curl_cffi|certifi)(\.libs|-\*\.dist-info)?$')
 
     def test_a_release_with_other_libraries_points_to_its_installer(self):
         assets = [{'name': 'SHA256SUMS.txt', 'browser_download_url': 'https://github.com/x'},

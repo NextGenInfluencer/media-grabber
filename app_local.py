@@ -2766,7 +2766,7 @@ def _run_pip(cmd):
     return process.wait()
 
 
-def run_ai_install_worker(pack=None, smaller=False):
+def run_ai_install_worker(pack=None):
     global ai_installer_state
     from assets import ai_setup
     ai_installer_state["is_installing"] = True
@@ -2790,8 +2790,6 @@ def run_ai_install_worker(pack=None, smaller=False):
             code = _run_pip(cmd)
             if code:
                 break
-        if smaller and not code:  # only now, so that a failed download leaves the old pack as it was
-            code = _run_pip(ai_setup.remove_second_cuda_command(sys.executable))
 
         if code == 0:
             ai_installer_state["status"] = "Verifying AI libraries..."
@@ -2834,11 +2832,11 @@ def api_install_ai_notice():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-@app.route('/api/install_ai/smaller', methods=['GET'])
-def api_smaller_ai_pack():
-    """What making an older NVIDIA pack smaller would free and download; ``null`` when there is nothing to gain."""
-    from assets.ai_setup import smaller_pack
-    return jsonify(smaller=smaller_pack(app.root_path))
+@app.route('/api/install_ai/update', methods=['GET'])
+def api_newer_ai_pack():
+    """The size of an update of the installed AI pack; ``null`` when it is up to date, or being installed now."""
+    from assets.ai_setup import newer_pack
+    return jsonify(update=None if ai_installer_state['is_installing'] else newer_pack(app.root_path))
 
 @app.route('/api/install_ai', methods=['POST'])
 def api_install_ai():
@@ -2851,19 +2849,19 @@ def api_install_ai():
     pack = data.get('pack') or None
     if pack is not None and pack not in load_packs(app.root_path)['packs']:
         return jsonify({"error": f"Unknown AI pack: {pack}"}), 400
-    smaller = data.get('smaller') is True
     blocked = old_driver(detect_gpu()) if pack == 'gpu' else None
     if blocked:
         return jsonify({"error": blocked}), 409
-    if smaller and ('torch' in sys.modules or 'onnxruntime' in sys.modules):
-        return jsonify({"error": "The AI pack is in use. Restart the app, then do this first."}), 409
+    if data.get('update') is True and any(name in sys.modules for name in ('torch', 'onnxruntime', 'llama_cpp', 'numba')):
+        # Windows does not let go of their files before the app ends. The page restarts it and asks again.
+        return jsonify({"error": "The AI pack is in use. Restart the app, then do this first.", "restart": True}), 409
     if is_busy():
         return jsonify({"error": "Finish active jobs before installing AI packages."}), 409
     if not _maintenance_lock.acquire(blocking=False):
         return jsonify({"error": _MAINTENANCE_BUSY}), 409
     ai_installer_state["is_installing"] = True
 
-    t = threading.Thread(target=_run_maintenance, args=(run_ai_install_worker, pack, smaller), daemon=True)
+    t = threading.Thread(target=_run_maintenance, args=(run_ai_install_worker, pack), daemon=True)
     t.start()
     return jsonify({"status": "started", "pack": pack})
 

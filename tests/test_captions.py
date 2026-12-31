@@ -1297,7 +1297,8 @@ class CaptionWorkflowTests(unittest.TestCase):
         mock_cap.get.side_effect = lambda prop: 300.0 if prop == cv2.CAP_PROP_FRAME_COUNT else 30.0
 
         with patch('captions.cv2.VideoCapture', return_value=mock_cap), \
-             patch('captions.cv2.CascadeClassifier.detectMultiScale', return_value=[(100, 100, 200, 200)]):
+             patch('captions.FACE_SQUARE', 1), \
+             patch('captions.face_track.Finder.rows', return_value=([np.float32([100, 100, 200, 200, 150, 200, 250, 196, *[0] * 6, 0.9])], frame)):
             test_path = Path(self.root / 'library' / 'Caption Projects' / 'dummy.mp4')
             test_path.parent.mkdir(parents=True, exist_ok=True)
             test_path.touch()
@@ -1314,7 +1315,7 @@ class CaptionWorkflowTests(unittest.TestCase):
             self.assertTrue(res_eyes['found'])
             self.assertEqual(res_eyes['target'], 'eyes')
             self.assertEqual(res_eyes['x'], 31)
-            self.assertEqual(res_eyes['y'], 62)
+            self.assertEqual(res_eyes['y'], 41)
 
             # Target: center
             res_center = detect_face_in_video(test_path, 1.0, target='center')

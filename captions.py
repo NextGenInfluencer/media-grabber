@@ -37,6 +37,7 @@ from ai_core.errors import AIUnavailable, ConsentRequired, ModelMissing
 import caption_layers
 import captions_layer_media as layer_media
 import creator_composition as composition_model
+import face_track
 import font_downloads
 import hdr
 import languages
@@ -1778,6 +1779,9 @@ def render_emoji_sticker(emoji: str, size: int = 256):
     raise ValueError('No colour emoji font is available on this system. Upload a PNG sticker instead.')
 
 
+FACE_SQUARE = 0.95  # the square on a face that stickers are measured by, in parts of the longer side of the found face
+
+
 def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 'head') -> dict[str, Any]:
     """Detect prominent face at or around time_sec using local OpenCV and return normalized coordinates."""
     if not video_path.exists():
@@ -1786,11 +1790,6 @@ def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 
     if not cap.isOpened():
         return dict(found=False, message='Could not open video file for face tracking.')
     try:
-        cascade_path = cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
-        face_cascade = cv2.CascadeClassifier(cascade_path)
-        if face_cascade.empty():
-            return dict(found=False, message='OpenCV face cascade model is unavailable.')
-
         dur_sec = max(0.1, cap.get(cv2.CAP_PROP_FRAME_COUNT) / max(1.0, cap.get(cv2.CAP_PROP_FPS) or 30.0))
         search_times = [
             time_sec,
@@ -1802,7 +1801,7 @@ def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 
             min(dur_sec, time_sec + 1.5),
         ]
 
-        best_face = None
+        best_face, eye_y, finder = None, 0.0, None
         frame_w = 0
         frame_h = 0
         best_time = time_sec
@@ -1813,11 +1812,14 @@ def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 
             if not ret or frame is None:
                 continue
             frame_h, frame_w = frame.shape[:2]
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            faces = face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=3, minSize=(30, 30))
-            if len(faces) > 0:
-                faces = sorted(faces, key=lambda b: b[2] * b[3], reverse=True)
-                best_face = faces[0]
+            shrink = min(1.0, face_track.LONG_SIDE / max(frame_h, frame_w))
+            picture = cv2.resize(frame, (round(frame_w * shrink), round(frame_h * shrink)), interpolation=cv2.INTER_AREA) if shrink < 1 else frame
+            finder = finder or face_track.Finder(picture.shape[1], picture.shape[0])
+            faces = [row / shrink for row in finder.rows(picture)[0] if row[-1] >= face_track.CERTAIN_SCORE]
+            if faces:
+                x, y, wide, high, _, right_eye, _, left_eye = max(faces, key=lambda row: row[2] * row[3])[:8].tolist()
+                side = FACE_SQUARE * max(wide, high)
+                best_face, eye_y = (x + (wide - side) / 2, y + (high - side) / 2, side, side), (right_eye + left_eye) / 2
                 best_time = t
                 break
 
@@ -1831,14 +1833,6 @@ def detect_face_in_video(video_path: Path, time_sec: float = 0.0, target: str = 
         norm_w = (fw / frame_w) * 100.0
 
         if target == 'eyes':
-            eye_y = fy + 0.38 * fh
-            eye_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_eye.xml')
-            if not eye_cascade.empty():
-                face_roi = gray[fy:fy + int(fh * 0.65), fx:fx + fw]
-                eyes = eye_cascade.detectMultiScale(face_roi, scaleFactor=1.1, minNeighbors=3, minSize=(15, 15))
-                if len(eyes) >= 1:
-                    avg_ey = sum(e[1] + e[3] / 2.0 for e in eyes) / len(eyes)
-                    eye_y = fy + avg_ey
             target_x = round((face_center_x / frame_w) * 100.0)
             target_y = round((eye_y / frame_h) * 100.0)
             scale = round(max(10.0, min(80.0, norm_w * 1.15)))
@@ -2270,7 +2264,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             try:
                 fps = capture.get(cv2.CAP_PROP_FPS)
                 d['width'], d['height'] = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-                d['duration'] = capture.get(cv2.CAP_PROP_FRAME_COUNT) / fps if fps else 0
+                d['duration'] = capture.get(cv2.CAP_PROP_FRAME_COUNT) / fps if fps > 0 else 0
             finally:
                 capture.release()
             number(d['duration'], .1, 7200)

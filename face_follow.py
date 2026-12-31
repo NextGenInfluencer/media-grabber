@@ -160,7 +160,7 @@ def _probe(path):
         fps, frames = capture.get(cv2.CAP_PROP_FPS), capture.get(cv2.CAP_PROP_FRAME_COUNT)
     finally:
         capture.release()
-    if not width or not height:
+    if width <= 0 or height <= 0:  # OpenCV 5 says -1 where OpenCV 4 said 0
         raise ValueError('The video could not be read.')
     seconds = frames / fps if fps > 0 else 0
     return width, height, fps if 1 <= fps <= 120 else 30.0, seconds
