@@ -1,6 +1,6 @@
 # Changelog
 
-## [v1.4.0] - Unreleased
+## [v1.4.0] - 2026-12-31
 
 ### Download screen
 - **What to do with a link is right under the link box.** Your downloads, with choices such as **Everything**, **Photos only** and **Pick posts**, now comes before your creators, so saving more creators no longer pushes the choices down.
