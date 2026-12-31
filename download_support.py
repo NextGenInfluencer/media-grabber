@@ -269,7 +269,7 @@ def migrate_legacy_cookies() -> bool:
 
 
 class LoginRequiredError(RuntimeError):
-    """The site refused anonymous access; the user must choose Firefox or import cookies.txt."""
+    """The site refused anonymous access; the user must choose a login."""
 
     def __init__(self, site: str = 'Instagram', message: str | None = None):
         super().__init__(message or f'{site} shows this only to someone who is logged in. Choose a login under "Login for private posts", then try again.')
@@ -442,9 +442,9 @@ def friendly_download_error(message: str, url: str = '') -> str:
     return message
 
 
-def background_login() -> str:
+def background_login(link: str) -> str:
     """The login for a download that starts without the page, such as a copied link."""
-    if site_logins.any_connected():
+    if any(host_matches(link, site.domain) and site_logins.is_connected(key) for key, site in site_logins.SITES.items()):
         return site_logins.CONNECTED
     return COOKIES_FILE if cookie_status().get('valid') else ANONYMOUS
 
@@ -468,6 +468,8 @@ def _missing_instagram_login(browser: str | None) -> LoginRequiredError | None:
         return None
     if signed_in:
         return None
+    if browser == site_logins.CONNECTED:
+        return LoginRequiredError()
     source = 'Your cookies.txt has no current Instagram sign-in. Export it again' if browser == COOKIES_FILE \
         else 'Firefox is not signed in to Instagram. Sign in to instagram.com in Firefox'
     return LoginRequiredError(message=f'{source}, then try again.')

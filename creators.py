@@ -359,7 +359,7 @@ def look_up_poster(path: str, link: str, browser=None) -> dict:
         if support.is_youtube_bot_check(str(exc), link):
             raise CreatorError(support.YOUTUBE_BLOCKED) from exc
         if _site_of(link) == 'instagram' and not support._uses_login_session(browser):
-            raise CreatorError("Instagram didn't show this post without a login. On the Download screen, choose Firefox "
+            raise CreatorError("Instagram didn't show this post without a login. On the Download screen, choose one "
                                'under "Login for private posts", then try again.') from exc
         raise CreatorError("Couldn't find out who posted this. The post may be private or deleted.") from exc
     profile = poster(link, info or {})

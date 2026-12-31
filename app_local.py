@@ -982,7 +982,7 @@ def api_login(site):
     if site not in site_logins.SITES:
         abort(404)
     if request.method == 'DELETE':
-        site_logins.disconnect(site)
+        connector.disconnect(site)
     elif not _can_connect():
         return jsonify(error="This needs Microsoft Edge WebView2, a free part of Windows that this PC doesn't have."), 400
     else:
@@ -1796,7 +1796,7 @@ def download_copied_link(text):
         if leads_to_many(link):
             fill_in_link(link)
             return
-        browser = background_login()
+        browser = background_login(link)
         result = {}
         for message in download_messages({'url': link, 'browser': browser, 'processing_options': quick_download.DEFAULT_OPTIONS}):
             result = message or result
@@ -2705,7 +2705,7 @@ def delete_gallery_items():
         return jsonify({'error': f'Could not move file to the recycle bin. File preserved: {e}'}), 500
 
     gone = [path for path in paths if path not in stayed]
-    library_files.put_back(DEFAULT_SAVE_DIR, gone)
+    library_files.put_back(DEFAULT_SAVE_DIR, [file for path in gone for file in with_first_frame(path)])
     fav_set = load_favorites()
     left = fav_set - {os.path.normpath(path).lower() for path in gone}
     if left != fav_set:
@@ -2795,6 +2795,7 @@ def move_gallery_items():
     moved, stayed = library_files.move([(path, moving_to(path, folder, to_creator)) for path in paths])
     if moved:
         library_files.remember_moves(DEFAULT_SAVE_DIR, moved)
+        library_files.forget_places(DEFAULT_SAVE_DIR, moved.values())
         places = {os.path.normcase(os.path.normpath(old)): new for old, new in moved.items()}
         with history_lock:
             rows = load_history()

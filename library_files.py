@@ -9,10 +9,12 @@ import errno
 import os
 import re
 import shutil
+import stat as stat_bits
 import sys
 import threading
 import time
 
+from media_safety import MEDIA_EXTENSIONS
 import own_subtitles
 import saved_work
 from storage_utils import atomic_write_json, read_json_with_backup
@@ -20,11 +22,16 @@ from storage_utils import atomic_write_json, read_json_with_backup
 LIST_FILE = 'library_removed.json'
 MOVES_FILE = 'library_moved.json'
 HELPER = re.compile(r'\.url|_first_frame\.png|_(?:song|caption|transcript|prompt)\.txt|_subtitles\.srt|' + own_subtitles.SUFFIX + r'\.[\w-]+\.vtt')
+FIRST_FRAME = '_first_frame.png'
+VIDEO_EXTENSIONS = ('.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v')
+COPYING = '.moving'
 LET_GO_SECONDS = 0.6  # The page has just closed its videos; the server needs a moment to close the files too.
 
 IN_USE = 'The file is open in the app or in another program.'
 NO_BIN = 'The drive has no Recycle Bin, so the file was kept.'
 BIN_OFF = 'The Recycle Bin is turned off for this drive, so the file was kept.'
+TOO_LONG = 'The path of the file is too long for the Recycle Bin, so the file was kept.'
+LONGEST_PATH = 259  # Windows deletes a file with a longer path for good, and reports no error.
 TOO_LARGE = 'The file is larger than the Recycle Bin, so it was kept.'
 FAILED = 'Windows could not move the file to the Recycle Bin.'
 GONE = 'The file was moved or deleted.'
@@ -65,6 +72,8 @@ def _bin_of(drive):
 def _bin_problem(path, bins):
     if sys.platform != 'win32':
         return None
+    if len(os.path.abspath(path).encode('utf-16-le', 'surrogatepass')) // 2 > LONGEST_PATH:
+        return TOO_LONG
     drive = os.path.splitdrive(os.path.realpath(path))[0] + '\\'
     if drive not in bins:
         bins[drive] = _bin_of(drive)
@@ -184,6 +193,16 @@ def put_back(save_dir, paths):
             _save(save_dir, left)
 
 
+def forget_places(save_dir, paths):
+    """Forget what was taken off the list at these places when another file is there now."""
+    with _lock:
+        rows = _load(save_dir)
+        now = {_key(path): _identity(stat) for path in paths if (stat := _stat(path))}
+        left = [row for row in rows if _key(row['path']) not in now or row.get('file') == now[_key(row['path'])]]
+        if len(left) != len(rows):
+            _save(save_dir, left)
+
+
 # --- To another folder ------------------------------------------------------------------------
 
 def _helpers(path):
@@ -209,6 +228,30 @@ def _free_name(folder, stem, endings):
     return name
 
 
+def _shares_name(path):
+    """Whether another media file here has the same name, such as ``Song.mp4`` beside ``Song.mp3``."""
+    folder, name = os.path.split(path)
+    stem = os.path.splitext(name)[0]
+    return any(other != name and os.path.splitext(other)[0] == stem and os.path.splitext(other)[1].lower() in MEDIA_EXTENSIONS
+               for other in os.listdir(folder))
+
+
+def _delete(path):
+    """Delete a file that is safe in another place, also when it is read-only."""
+    try:
+        os.remove(path)
+    except PermissionError:
+        mode = os.stat(path).st_mode
+        if mode & stat_bits.S_IWRITE:
+            raise
+        os.chmod(path, stat_bits.S_IWRITE)
+        try:
+            os.remove(path)
+        except OSError:
+            os.chmod(path, mode)
+            raise
+
+
 def _carry(source, target):
     """Move one file to a name that is free. Never replaces a file, and never leaves half a copy."""
     try:
@@ -219,13 +262,20 @@ def _carry(source, target):
     except OSError as exc:
         if exc.errno != errno.EXDEV and getattr(exc, 'winerror', None) != 17:
             raise
-    try:  # Another drive.
-        shutil.copy2(source, target)
-        os.remove(source)
+    copy = target + COPYING  # Another drive. Under this name half a copy never looks like the file.
+    try:
+        shutil.copy2(source, copy)
+        os.rename(copy, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            _delete(copy)
+        raise
+    try:
+        _delete(source)
     except BaseException:
         if os.path.exists(source):
             with contextlib.suppress(OSError):
-                os.remove(target)
+                _delete(target)
         raise
 
 
@@ -253,7 +303,7 @@ def move(files):
                 stem, extension = os.path.splitext(os.path.basename(path))
                 name = _free_name(folder, stem, [extension])
                 target = os.path.join(folder, name + extension)
-                helpers = _helpers(path)
+                helpers, shared = _helpers(path), _shares_name(path)
                 _carry(path, target)
                 moved[path] = target
             except OSError as exc:
@@ -262,9 +312,15 @@ def move(files):
                 stayed[path] = DRIVE_FULL if full else NOT_MOVED
                 continue
             for helper, suffix in helpers:
+                if shared and suffix == FIRST_FRAME and extension.lower() not in VIDEO_EXTENSIONS:
+                    continue  # It shows the video that stays here.
                 try:
                     new = saved_work.details_path(target, suffix)
-                    if not os.path.lexists(new):
+                    if os.path.lexists(new):
+                        continue
+                    if shared and suffix != FIRST_FRAME:
+                        shutil.copy2(helper, new)  # The other file still needs its own.
+                    else:
                         _carry(helper, new)
                         moved[helper] = new
                 except OSError as exc:  # The file itself is where it should be.

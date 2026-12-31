@@ -19,8 +19,8 @@ when.
 - **Connected accounts.** **Connect Instagram** and **Connect TikTok** open the site's own login page in a window of
   Microsoft Edge WebView2. The app runs no script in that page and never sees your password. When you are signed in,
   it keeps that site's cookies in `%LOCALAPPDATA%\MediaGrabberLogins` and deletes everything else from the window.
-  Whoever has these cookies can use your account, so never share that folder. **Disconnect** deletes them, and so does
-  uninstalling the app. To end the login at the site too, log out there in the list of your devices.
+  Whoever has these cookies can use your account, so never share that folder. **Disconnect** deletes them. Press it
+  before you uninstall the app: only an uninstaller from the 1.4.1 installer or later deletes them by itself. To end the login at the site too, log out there in the list of your devices.
 
 ## When the app connects to the internet
 

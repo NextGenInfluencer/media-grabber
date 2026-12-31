@@ -75,6 +75,12 @@ class FileTests(LoginCase):
         logins.save('instagram', [*INSTAGRAM, cookie('bad', 'a\tb'), cookie('worse', 'a\nb'), cookie('')])
         self.assertEqual(len(logins._lines()), 3)
 
+    def test_a_damaged_line_is_left_out(self):
+        logins.save('instagram', INSTAGRAM)
+        logins.path().write_text(logins.path().read_text(encoding='utf-8') + '.tiktok.com\tTRUE\t/\tTRUE\tsoon\tsessionid\tx\n', encoding='utf-8')
+        self.assertTrue(logins.is_connected('instagram'))
+        self.assertFalse(logins.is_connected('tiktok'))
+
     def test_the_login_is_kept_outside_documents(self):
         with patch.dict(os.environ, {'LOCALAPPDATA': str(self.data)}):
             self.assertTrue(logins.folder().is_relative_to(self.data / 'cookies'))
@@ -104,10 +110,13 @@ class ToolTests(LoginCase):
     def test_without_a_connected_site_it_is_like_no_login(self):
         self.assertEqual(ds.cookie_options('connected'), ({}, []))
         self.assertFalse(ds._uses_login_session('connected'))
-        self.assertEqual(ds.background_login(), 'none')
+        self.assertEqual(ds.background_login('https://www.tiktok.com/@a'), 'none')
         logins.save('tiktok', TIKTOK)
         self.assertFalse(ds._uses_login_session('connected'))   # it says whether Instagram has one
-        self.assertEqual(ds.background_login(), 'connected')
+        self.assertEqual(ds.background_login('https://vm.tiktok.com/x/'), 'connected')
+        self.assertEqual(ds.background_login('https://www.instagram.com/p/x/'), 'none')
+        ds.import_cookie_bytes(b'# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\ta\tb\n')
+        self.assertEqual(ds.background_login('https://youtu.be/x'), 'cookies.txt')   # the login of another site is no reason to skip it
         logins.save('instagram', INSTAGRAM)
         self.assertTrue(ds._uses_login_session('connected'))
 
@@ -146,6 +155,17 @@ class ConnectorTests(LoginCase):
             self.finish(TIKTOK)
         self.assertEqual(self.connector.state()['last']['outcome'], 'failed')
         self.assertNotIn('SECRET', str(said.call_args_list))
+
+    def test_disconnect_takes_what_a_window_left_behind(self):
+        logins.save('instagram', INSTAGRAM)
+        left = logins.folder() / 'window-abc'
+        left.mkdir()
+        self.connector.open('tiktok')
+        self.connector.disconnect('instagram')
+        self.assertTrue(left.exists())    # it may be the window that is open now
+        self.finish(None)
+        self.connector.disconnect('instagram')
+        self.assertFalse(left.exists())
 
     def test_what_a_window_left_behind_goes(self):
         left = logins.folder() / 'window-abc' / 'EBWebView'
@@ -223,6 +243,20 @@ class WindowTests(LoginCase):
             window.open()
             self.assertTrue(self.done.wait(5))
         self.assertIsInstance(self.result[0], OSError)
+
+    def test_a_second_window_of_the_site_cannot_keep_the_browser(self):
+        import subprocess
+        import sys
+        import login_window
+        window = self.window()
+        for seconds, ended_by_itself in ((0, True), (60, False)):
+            process = subprocess.Popen([sys.executable, '-c', f'import time; time.sleep({seconds})'])
+            self.addCleanup(process.kill)
+            window._browser = login_window.win.OpenProcess(login_window.SYNCHRONIZE_AND_TERMINATE, False, process.pid)
+            with patch.object(login_window, 'GRACE', 5000 if ended_by_itself else 100):
+                window._end_browser()
+            self.assertEqual(process.wait(5), 0)
+            self.assertIsNone(window._browser)
 
     def test_only_safe_addresses_and_no_permissions(self):
         import login_window

@@ -57,7 +57,7 @@ def _lines() -> list[str]:
         text = path().read_text(encoding='utf-8')
     except (OSError, UnicodeDecodeError):
         return []
-    return [line for line in text.splitlines() if line.count('\t') == 6]
+    return [line for line in text.splitlines() if line.count('\t') == 6 and _fields(line)[4].isdecimal()]
 
 
 def _belongs(domain: str, site: Site) -> bool:
@@ -171,6 +171,12 @@ class Connector:
             self._window = self._make_window(f'Connect {site.name}', site.login_page, str(folder()),
                                              lambda address, cookies: signed_in(site_id, address, cookies), self._done)
             self._window.open()
+
+    def disconnect(self, site_id: str) -> None:
+        with self._lock:
+            disconnect(site_id)
+            if not self._window:   # what a closed window left behind holds a login too
+                clear_leftovers()
 
     def _done(self, result) -> None:
         with self._lock:

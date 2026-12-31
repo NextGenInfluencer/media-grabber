@@ -7,6 +7,7 @@
   const LOOK_EVERY = 1000;
   const $ = id => document.getElementById(id);
   let looking = null;   // the timer while a login window is open
+  let connected = {};   // site -> whether the app has a login for it
 
   const el = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
 
@@ -24,7 +25,9 @@
     const has = value => [...$('browser').options].some(option => option.value === value);
     const site = has('connected') && siteOf(link);
     const button = (action, text) => `<button type="button" onclick="${action}" class="mg-btn is-small">${text}</button>`;
-    return `<div class="login-actions">${[
+    const refused = site && connected[site] && $('browser').value === 'connected';
+    const why = refused ? `<p class="mg-hint">${T("{site} didn't accept the connected login. It may have run out, or your account can't see this. Connect again to renew it.", { site: SITES[site] })}</p>` : '';
+    return `${why}<div class="login-actions">${[
       site && button(`connectLogin('${site}')`, T('Connect {site}', { site: SITES[site] })),
       has('firefox') && button("chooseLoginSession('firefox')", T('Use my Firefox login')),
       button("chooseLoginSession('cookies.txt', true)", T('Import cookies.txt')),
@@ -45,6 +48,8 @@
   }
 
   function show(state) {
+    connected = Object.fromEntries(Object.entries(state.sites).map(([site, row]) => [site, row.connected]));
+    if (state.waiting) looking ??= setInterval(look, LOOK_EVERY);   // also after the page was loaded again
     $('loginMissing').classList.toggle('hidden', state.available);
     $('loginHelp').classList.toggle('hidden', Object.values(state.sites).some(({ connected }) => connected));   // read once is enough
     $('loginSites').replaceChildren(...Object.entries(state.sites).map(([site, { name, connected }]) => {
@@ -62,7 +67,6 @@
   async function connect(site) {
     try {
       await ask(`/${site}`, 'POST');
-      looking ??= setInterval(look, LOOK_EVERY);
     } catch (error) {
       root.showToast(T('Connect {site}', { site: SITES[site] }), error.message);
     }
@@ -96,9 +100,9 @@
   function showLogins() {
     const chosen = $('browser').value === 'connected';
     $('loginPanel').classList.toggle('hidden', !chosen);
-    if (chosen) ask().catch(error => { $('loginSites').textContent = error.message; });
+    ask().catch(error => { $('loginSites').textContent = error.message; });
   }
 
   Object.assign(root, { connectLogin: connect, loginActionsHtml, showLogins });
-  if (typeof module !== 'undefined') module.exports = { siteOf, loginActionsHtml };
+  if (typeof module !== 'undefined') module.exports = { siteOf, loginActionsHtml, show };
 })(globalThis);

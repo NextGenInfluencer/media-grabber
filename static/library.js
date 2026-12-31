@@ -223,15 +223,22 @@
 
   // ─── Loading ───
   /** Read what is saved. Asked again before the answer is in, the later answer counts for both. */
+  const CREATORS_WAIT = 300; // milliseconds
   function fetchSaved() {
     const request = (async () => {
-      const [gallery, captions, history, creators] = await Promise.allSettled([api('/api/gallery?removed=1'), api('/api/captions'), api('/api/history'), api('/api/creators')]);
+      // With many creators and a long history their list takes long, so the files don't wait for it.
+      const creators = api('/api/creators').then(list => {
+        if (newest !== request) return false;
+        people = new Map(list.map(creator => [creator.id, creator]));
+        return true;
+      }).catch(() => false);
+      const [gallery, captions, history] = await Promise.allSettled([api('/api/gallery?removed=1'), api('/api/captions'), api('/api/history')]);
+      const inTime = await Promise.race([creators, new Promise(done => setTimeout(done, CREATORS_WAIT, null))]);
       if (newest !== request) return newest;
       if (gallery.status === 'rejected') throw gallery.reason;
       const everything = gallery.value.sort((a, b) => b.added - a.added); // Newest in the library first.
       files = everything.filter(item => !item.removed);
       removed = everything.filter(item => item.removed);
-      people = new Map(creators.status === 'fulfilled' ? creators.value.map(creator => [creator.id, creator]) : []);
       projects = captions.status === 'fulfilled' ? captions.value : [];
       entries = history.status === 'fulfilled' ? history.value : [];
       posters = new Map();
@@ -247,7 +254,7 @@
       }
       carousels.forEach(slides => slides.sort(byName));
       ready = true;
-      return undefined;
+      return { later: inTime === null ? creators : null };
     })();
     newest = request;
     return request;
@@ -990,8 +997,9 @@
     async function load() {
       const token = ++loadToken;
       if (!results.childElementCount) results.append(el('p', { class: 'mg-hint' }, T('Loading your files…')));
+      let saved;
       try {
-        await fetchSaved();
+        saved = await fetchSaved();
       } catch (error) {
         if (token === loadToken) results.replaceChildren(empty(T('The library could not be loaded'), error.message, button(T('Try again'), load)));
         return;
@@ -1013,6 +1021,8 @@
       // Nothing of the type that should show first: show the other files instead of an empty screen.
       if (kinds && state.type && !files.some(item => item.type === state.type && inView(item))) state.type = '';
       render();
+      // Now with the pictures and names of the saved creators.
+      saved.later?.then(came => { if (came && token === loadToken) render(); });
     }
 
     return {

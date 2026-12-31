@@ -19,8 +19,11 @@ import win_desktop as win
 LOOK_EVERY = 1  # seconds
 COOKIES_ANSWER = '5c4889f0-5ef6-4c5a-952c-d8f1b92d0574'
 DENY = 2
+GRACE = 3000  # milliseconds that WebView2 gets to end by itself
+SYNCHRONIZE_AND_TERMINATE = 0x100001
 _kept = []  # the handlers of closed windows: WebView2 may still let go of one later, which must not crash the app
 UnregisterClass = win._declare(win.user32, 'UnregisterClassW', ctypes.c_int, ctypes.c_wchar_p, ctypes.c_void_p)
+WaitFor = win._declare(win.kernel32, 'WaitForSingleObject', ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32)
 SetWindowText = win._declare(win.user32, 'SetWindowTextW', ctypes.c_int, ctypes.c_void_p, ctypes.c_wchar_p)
 
 
@@ -41,6 +44,7 @@ class LoginWindow(own.OwnWindow):
         self._start = start[len(self.home):] or '/'
         self._signed_in, self._on_done = signed_in, on_done
         self._result, self._ended, self._asking = None, False, False
+        self._browser = None  # the WebView2 process of this window; no other window shares it
         self._answer = own.Handler(COOKIES_ANSWER, self._cookies, answer=True)
 
     # --- From any thread ---
@@ -75,7 +79,17 @@ class LoginWindow(own.OwnWindow):
 
     def _after(self):
         self._on_done(self._result)
+        self._end_browser()
         remove_folder(self.data_folder)
+
+    def _end_browser(self):
+        """A second window that the site opened, such as "Continue with Google", would keep WebView2 and the login alive."""
+        if self._browser:
+            if WaitFor(self._browser, GRACE):
+                win.TerminateProcess(self._browser, 0)
+                WaitFor(self._browser, GRACE)
+            win.CloseHandle(self._browser)
+            self._browser = None
 
     def _end(self, result):
         if self._ended:
@@ -100,6 +114,7 @@ class LoginWindow(own.OwnWindow):
         own.call(controller, 1)
         self._controller = controller
         self._view = own.get(controller, 25)
+        self._browser = win.OpenProcess(SYNCHRONIZE_AND_TERMINATE, False, own.get(self._view, 37, ctypes.c_uint32))
         settings = own.get(self._view, 3)
         own.put(settings, 6, False)   # no messages from the page
         own.put(settings, 16, False)  # no host objects

@@ -112,6 +112,15 @@ class DeleteTests(LibraryFilesTestCase):
         self.assertTrue(largest is None or largest >= 0)
         self.assertEqual(library_files._bin_of('\\\\nobody\\nothing\\')[0], library_files.NO_BIN)
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows only')
+    def test_a_path_too_long_for_the_bin_stays(self):
+        """Windows deletes these for good and says nothing. A letter such as an emoji counts twice."""
+        folder = str(self.root / 'x')
+        for name, stays in (('a' * (258 - len(folder)), False), ('a' * (259 - len(folder)), True), ('😀' * ((259 - len(folder)) // 2 + 1), True)):
+            with patch.object(library_files, '_bin_of', return_value=(None, None)), patch('os.path.getsize', return_value=1):
+                problem = library_files._bin_problem(os.path.join(folder, name), {})
+            self.assertEqual(problem, library_files.TOO_LONG if stays else None, len(folder) + 1 + len(name))
+
     def test_only_files_of_the_library(self):
         mine = self.picture('Instagram', 'anna', '1.jpg')
         other = self.outside / 'private.jpg'
@@ -158,6 +167,25 @@ class RemoveTests(LibraryFilesTestCase):
         app_local.add_history_entry('https://www.tiktok.com/@anna/video/1', 'clip', 'anna', path, 'TikTok')
         app_local.invalidate_gallery_cache()
         self.assertEqual(list(self.gallery()), [path])
+
+    def test_a_hidden_video_leaves_nothing_under_hidden(self):
+        video = Path(self.picture('Instagram', 'Ana', 'Reels', 'clip.mp4'))
+        self.picture('Instagram', 'Ana', 'Reels', 'Details', 'clip_first_frame.png')
+        self.client.post('/api/gallery/remove', json={'paths': [str(video)]}, headers=self.headers)
+        self.assertEqual(len(library_files._load(str(self.root))), 2)
+        self.client.post('/api/gallery/delete', json={'paths': [str(video)]}, headers=self.headers)
+        self.assertEqual(library_files._load(str(self.root)), [])
+
+    def test_a_file_moved_to_an_old_hidden_place_shows(self):
+        place = Path(self.picture('Instagram', 'Ana', 'Photos', 'a.jpg'))
+        self.client.post('/api/gallery/remove', json={'paths': [str(place)]}, headers=self.headers)
+        kept = self.outside / 'still open.jpg'
+        os.replace(place, kept)   # taken away outside the app; its file number stays in use
+        other = Path(self.picture('Instagram', 'Ben', 'Photos', 'a.jpg', content=b'other'))
+        answer = self.client.post('/api/gallery/move', json={'paths': [str(other)], 'folder': str(place.parents[1])}, headers=self.headers).json
+        self.assertEqual(answer['moved'], [str(other)])
+        self.assertTrue(place.exists())
+        self.assertFalse(library_files.removed(str(self.root))(str(place), os.stat(place)))
 
     def test_creator_cards_leave_removed_files_out(self):
         creators.save_creator('https://www.tiktok.com/@anna')
@@ -217,9 +245,15 @@ class MoveTests(LibraryFilesTestCase):
         secret.write_bytes(b'x')
         self.assertEqual(self.post('/api/open_folder', path=str(secret)).status_code, 403)
 
+    @staticmethod
+    def fail_once(tries):
+        for error in tries:
+            raise error
+
     def test_to_another_drive(self):
         path, target = self.picture('TikTok', 'anna', 'clip.mp4'), self.outside / 'clip.mp4'
-        with patch.object(library_files.os, 'rename', side_effect=OSError(errno.EXDEV, 'other drive')):
+        real, tries = os.rename, iter([OSError(errno.EXDEV, 'other drive')])
+        with patch.object(library_files.os, 'rename', side_effect=lambda old, new: self.fail_once(tries) or real(old, new)):
             library_files._carry(path, str(target))
         self.assertEqual((os.path.exists(path), target.read_bytes()), (False, b'x'))
         path = self.picture('TikTok', 'anna', 'two.mp4')
@@ -229,6 +263,46 @@ class MoveTests(LibraryFilesTestCase):
             self.assertEqual(library_files.move([(path, str(self.outside))]), ({}, {path: library_files.DRIVE_FULL}))
         self.assertTrue(os.path.isfile(path))
         self.assertEqual(os.listdir(self.outside), ['clip.mp4'])
+
+    def test_a_read_only_file_to_another_drive(self):
+        source = Path(self.picture('My picks', 'a.jpg', content=b'abc'))
+        os.chmod(source, 0o444)
+        target = self.outside / 'a.jpg'
+        real = os.rename
+
+        def other_drive(old, new):
+            if str(old) == str(source) and str(new) != str(source):
+                raise OSError(errno.EXDEV, 'another drive')
+            real(old, new)
+
+        with patch('os.rename', other_drive):
+            library_files._carry(str(source), str(target))
+        self.assertFalse(source.exists())
+        self.assertEqual([file.name for file in self.outside.iterdir()], ['a.jpg'])
+        os.chmod(target, 0o666)
+        self.assertEqual(target.read_bytes(), b'abc')
+
+    def test_half_a_copy_never_looks_like_the_file(self):
+        source, seen = Path(self.picture('My picks', 'a.jpg', content=b'abc')), []
+
+        def full(old, new):
+            Path(new).write_bytes(b'a')
+            seen.append(os.path.basename(new))
+            raise OSError(errno.ENOSPC, 'full')
+
+        with patch('os.rename', side_effect=OSError(errno.EXDEV, 'another drive')), patch('shutil.copy2', full), self.assertRaises(OSError):
+            library_files._carry(str(source), str(self.outside / 'a.jpg'))
+        self.assertEqual(seen, ['a.jpg.moving'])
+        self.assertEqual(list(self.outside.iterdir()), [])
+        self.assertTrue(source.exists())
+
+    def test_a_song_leaves_the_video_its_link_and_first_frame(self):
+        song, video = Path(self.picture('YouTube', 'Song.mp3')), Path(self.picture('YouTube', 'Song.mp4'))
+        link, frame = Path(self.picture('YouTube', 'Details', 'Song.url')), Path(self.picture('YouTube', 'Details', 'Song_first_frame.png'))
+        moved, stayed = library_files.move([(str(song), str(self.outside))])
+        self.assertEqual((list(moved), stayed), ([str(song)], {}))
+        self.assertTrue(video.exists() and link.exists() and frame.exists())
+        self.assertEqual([file.name for file in (self.outside / 'Details').iterdir()], ['Song.url'])
 
     def test_folders_that_are_not_for_files(self):
         path = self.picture('TikTok', 'anna', 'clip.mp4')
