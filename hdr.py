@@ -20,6 +20,7 @@ import numpy as np
 import export_size
 
 HLG, PQ = 'arib-std-b67', 'smpte2084'  # as FFmpeg names them
+TABLES = {HLG: 'hdr_hlg.cube', PQ: 'hdr_pq.cube'}
 SIZE = 65        # steps from dark to light in each colour of the table
 WHITE = 203      # nits: a white sheet of paper in an HDR video (ITU-R BT.2408)
 BRIGHTEST = 1000  # nits: phones do not go further; what is brighter becomes white
@@ -101,7 +102,7 @@ def steps(path, folder) -> list[str]:
 
 
 def _steps(kind, folder):
-    name = f"hdr_{'hlg' if kind == HLG else 'pq'}.cube"
+    name = TABLES[kind]
     if not (Path(folder) / name).is_file():
         part = Path(folder) / f'.working_{uuid.uuid4().hex[:12]}.cube'
         part.write_text(_table(kind), encoding='ascii')
@@ -136,7 +137,7 @@ def settle(path, run_ffmpeg, reporter=None):
     table = None
     try:
         chain = _steps(kind, path.parent)
-        table = path.parent / f"hdr_{'hlg' if kind == HLG else 'pq'}.cube"
+        table = path.parent / TABLES[kind]
         sound = re.search(r' Audio: (\w+)', text)
         # The first sound only: a phone can add one that no other program reads.
         heard = ['-c:a', 'copy'] if sound and sound[1] in SOUNDS_THAT_STAY else ['-c:a', 'aac', '-b:a', '256k']

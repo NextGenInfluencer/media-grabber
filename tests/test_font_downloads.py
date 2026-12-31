@@ -81,7 +81,7 @@ class PickTests(unittest.TestCase):
             self.assertIn('<option value="Long Cang" data-made-for="zh" data-download="Long Cang" translate="no">Long Cang (5.2 MB)</option>', page)
             for _ in range(2):
                 reply = self.client.post('/api/captions/fonts/download', json={'family': 'Long Cang'}, headers=self.headers)
-                self.assertEqual(reply.get_json(), {'family': 'Long Cang', 'url': '/api/captions/fonts/file/LongCang-Regular.ttf'})
+                self.assertEqual(reply.get_json(), {'family': 'Long Cang', 'greek': False, 'url': '/api/captions/fonts/file/LongCang-Regular.ttf'})
             fetch.assert_called_once()
             self.assertIn('Long Cang', captions.FONTS)
             self.assertIn('data-made-for="zh" translate="no">Long Cang</option>', self.client.get('/captions').get_data(as_text=True))

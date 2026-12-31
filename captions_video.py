@@ -719,7 +719,7 @@ def register_video_routes(bp, studio):
                             # The whole sound is quick to work out; of the picture only these seconds are drawn, at their own time.
                             ffmpeg(composition_render.sound_args(studio,f,heard,has_audio,d['layers'],d['layer_media'],window), f)
                             seen, drawing, number = composition_render.check_args(studio, f, heard, window, **look)
-                            args = [*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{subtitles},setpts=PTS-STARTPTS,{scale_vf},{ONE_MARK}[out]',
+                            args = [*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + ';[composed]' + ','.join([subtitles, 'setpts=PTS-STARTPTS', scale_vf, ONE_MARK]) + '[out]',
                                     '-map', '[out]', '-map', f'{number}:a:0', '-t', f'{clip:.3f}', '-r', str(fps)]
                         else:
                             windows = composition_render.parts(studio, f, size, fps, bool(person), composition_render.at_once(size))
@@ -727,7 +727,7 @@ def register_video_routes(bp, studio):
                             # Keep inputs, graph and maps; apply the chosen encoder below.
                             args = whole[:hwaccel.encoder_position(whole)]
                             gi = args.index('-filter_complex')+1
-                            args[gi] = args[gi].replace('[out]', '[composed]') + f';[composed]{subtitles},{scale_vf},{ONE_MARK}[out]'
+                            args[gi] = args[gi].replace('[out]', '[composed]') + ';[composed]' + ','.join([subtitles, scale_vf, ONE_MARK]) + '[out]'
 
                     def encoder(force_cpu=False):
                         try:
