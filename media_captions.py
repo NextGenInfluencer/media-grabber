@@ -197,13 +197,19 @@ def srt(lines) -> str:
     return segments_to_srt(lines, format_srt_timestamp)
 
 
-def drawn(lines, look, place, width, height, work_dir) -> str:
+def drawn(lines, look, place, width, height, work_dir, say=lambda text: None) -> str:
     """The FFmpeg filter that draws the captions on a picture of this shape. FFmpeg has to run in ``work_dir``."""
     import captions
     cues = short(lines)
     duration = cues[-1]['end'] + 1 if cues else 1
     style = {**LOOKS[look], 'position': PLACES[place][0 if height > width else 1], 'greek_match': True}
-    cues = [fitted(cue, style, int(width), int(height)) for cue in cues]
+    told = 0
+    for number, cue in enumerate(cues):  # takes a while when somebody talks for half an hour
+        check_cancelled()
+        cues[number] = fitted(cue, style, int(width), int(height))
+        if (percent := 100 * (number + 1) // len(cues)) >= told + 5:
+            told = percent
+            say(f'Preparing the captions... {percent}%')
     project = captions.validate_edit({'cues': cues, 'style': style}, duration) | {'width': int(width), 'height': int(height), 'duration': duration}
     captions.gather_fonts(Path(work_dir))
     name = f'{uuid.uuid4().hex}.ass'

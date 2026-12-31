@@ -143,7 +143,9 @@ class ExportTests(unittest.TestCase):
         lines = [media_captions.timed({'start': n, 'end': n + 1, 'text': text, 'words': []}) for n, text in enumerate(words)]
         for look in media_captions.LOOKS:
             with self.subTest(look), tempfile.TemporaryDirectory() as folder:
-                shown = media_captions.drawn(lines, look, 'bottom', 540, 960, folder)
+                told = []
+                shown = media_captions.drawn(lines, look, 'bottom', 540, 960, folder, told.append)
+                self.assertEqual(told[-1], 'Preparing the captions... 100%')
                 raw = subprocess.run([FFMPEG, '-v', 'error', '-f', 'lavfi', '-i', f'color=0x406040:s=540x960:r=25:d={len(words)}', '-vf', f'{shown},format=gray', '-f', 'rawvideo', '-'],
                                      cwd=folder, capture_output=True, check=True).stdout
                 pictures = np.frombuffer(raw, np.uint8).reshape(-1, 960, 540).astype(int)

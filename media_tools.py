@@ -285,7 +285,7 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
                 with open(subtitles, 'w', encoding='utf-8') as file:
                     file.write(media_captions.srt(lines))
             if lines and choices.burn_subtitles:
-                (words if sharper_video else filters).append(media_captions.drawn(lines, choices.look, choices.place, wanted['width'], wanted['height'], work_dir))
+                (words if sharper_video else filters).append(media_captions.drawn(lines, choices.look, choices.place, wanted['width'], wanted['height'], work_dir, say))
         if output_format in {'mp4', 'mp4_hevc', 'mov_prores', 'mov', 'mkv', 'avi', 'webm'}:
             filters.append('scale=trunc(iw/2)*2:trunc(ih/2)*2')
         target = wanted['target']
