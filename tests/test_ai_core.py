@@ -450,7 +450,7 @@ class InstallTests(IsolatedAIMixin, unittest.TestCase):
             self.assertEqual(models.live_size(catalog.get('qwen3:14b'))[1], 'catalog')
 
     def test_companions_install_first(self):
-        self.assertEqual(models._closure('qwen3:14b'), ['engine-ollama', 'qwen3:14b'])
+        self.assertEqual(models.closure('qwen3:14b'), ['engine-ollama', 'qwen3:14b'])
 
     def test_disk_space_is_checked_before_download(self):
         self.use_catalog([_fake_item('tiny', self.DATA)])

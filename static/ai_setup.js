@@ -1,6 +1,6 @@
 /* AI Setup, AI Engines and Downloads & Storage sheets, plus first-use notices.
- * Shared by every page. Nothing downloads unless the user presses Install in a sheet that
- * shows the live size, source and license first.
+ * Shared by every page. Nothing downloads unless the user presses Download in a sheet that
+ * shows the size and names the parts with their makers and licenses first.
  */
 (() => {
     'use strict';
@@ -77,7 +77,9 @@
     const localChip = local => chip(local === false ? T('Cloud') : T('Local'), local === false ? 'cloud' : 'local');
     const ncBadge = () => chip(T('Personal / non-commercial use only'), 'nc');
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-    const toast = (title, message) => (typeof window.showToast === 'function' ? window.showToast(title, message) : null);
+    /** Captions Studio has no toasts: it says it above the preview. */
+    const toast = (title, message) => (typeof window.showToast === 'function' ? window.showToast(title, message)
+        : window.dispatchEvent(new CustomEvent('ai-setup-says', {detail: message ? `${title}. ${message}` : title})));
 
     function emptyState(icon, title, text, action) {
         return h('div', {class: 'ais-empty'}, h('div', {class: 'ais-empty-icon', text: icon}), h('h4', {text: title}), h('p', {text}), action || null);
@@ -117,6 +119,7 @@
                 onClose?.();
                 previousFocus?.focus?.();
             },
+            title(text) { document.getElementById(titleId).textContent = text; },
             get closed() { return closed; },
         };
         function onKey(event) {
@@ -174,65 +177,27 @@
 
     // ------------------------------------------------------------------ AI Engine Pack (Python packages)
 
-    async function enginePackStatus() {
-        try { return await api('/api/ai_status'); } catch { return null; }
-    }
-
-    function enginePackPanel(status, onDone) {
-        const panel = h('div', {class: 'ais-card'});
-        const render = async () => {
-            if (status?.is_installing) return renderProgress();
-            let notice;
-            try { notice = await api('/api/install_ai/notice'); } catch (error) { panel.replaceChildren(errorNote(error)); return; }
-            const install = h('button', {class: 'ais-btn primary', type: 'button', text: T('Install AI Engine Pack (~{size})', {size: bytes(notice.approx_download_mb * 1024 ** 2)}),
-                disabled: notice.enough_disk === false || Boolean(notice.blocked)});
-            install.addEventListener('click', async () => {
-                install.disabled = true;
-                try {
-                    await api('/api/install_ai', {method: 'POST', body: {accept: true, pack: notice.pack}});
-                    status = {...(status || {}), is_installing: true};
-                    renderProgress();
-                } catch (error) { install.disabled = false; panel.append(errorNote(error)); }
-            });
-            panel.replaceChildren(
-                h('div', {class: 'ais-row-title'}, translateMessage(notice.label), localChip(true)),
-                h('p', {class: 'ais-note', text: `${translateMessage(notice.summary)} ${translateMessage(notice.reason)}`}),
-                h('div', {}, notice.items.map(item => h('div', {class: 'ais-row'},
-                    h('div', {class: 'ais-row-main'},
-                        h('div', {class: 'ais-row-title'}, translateMessage(item.name), chip(`~${bytes(item.approx_mb * 1024 ** 2)}`)),
-                        h('div', {class: 'ais-row-meta'}, translateMessage(item.purpose), ' · ', link(item.license_url, item.license), ' · ', link(item.source, T('source'))))))),
-                h('div', {class: 'ais-total'}, h('span', {text: T('Disk needed ~{size} · free {free}', {size: bytes(notice.approx_disk_mb * 1024 ** 2), free: bytes(notice.disk_free_mb === null ? null : notice.disk_free_mb * 1024 ** 2)})}), install),
-                notice.blocked ? h('p', {class: 'ais-note warn', text: translateMessage(notice.blocked)}) : null,
-                notice.enough_disk === false ? h('p', {class: 'ais-note warn', text: T('Not enough free disk space for this pack.')}) : null,
-                h('p', {class: 'ais-note', text: translateMessage(notice.note)}));
-        };
-        const renderProgress = async () => {
-            const bar = h('div', {class: 'ais-progress'}, h('div'));
-            const label = h('div', {class: 'ais-row-meta', text: T('Starting…')});
-            const log = h('div', {class: 'ais-log'});
-            panel.replaceChildren(h('div', {class: 'ais-row-title', text: T('Installing the AI Engine Pack')}), bar, label, log);
-            for (;;) {
-                const current = await enginePackStatus();
-                if (!current) { await sleep(2000); continue; }
-                bar.firstChild.style.width = `${current.install_progress || 5}%`;
-                label.textContent = translateMessage(current.install_status || '');
-                log.textContent = (current.install_log || []).map(translateMessage).join('\n');
-                if (!current.is_installing) {
-                    if (current.install_error) {
-                        bar.classList.add('failed');
-                        panel.append(h('p', {class: 'ais-note error', text: translateMessage(current.install_error)}));
-                    } else {
-                        bar.classList.add('done');
-                        panel.append(h('p', {class: 'ais-note', text: T('Installed and verified. Restart the app to load the new AI libraries.')}),
-                            h('button', {class: 'ais-btn primary', type: 'button', text: T('Restart now'), onclick: restartApp}));
-                        onDone?.();
-                    }
-                    return;
-                }
-                await sleep(1500);
-            }
-        };
-        render();
+    /** The bar and the last lines of the installer while the AI pack is being changed. */
+    function packProgress() {
+        const bar = h('div', {class: 'ais-progress'}, h('div'));
+        const label = h('div', {class: 'ais-row-meta', text: T('Starting…')});
+        const log = h('div', {class: 'ais-log'});
+        const panel = h('div', {}, h('div', {class: 'ais-row-title', text: T('Installing the AI Engine Pack')}), bar, label, log);
+        follow('/api/ai_status', current => {
+            bar.firstChild.style.width = `${current.install_progress || 5}%`;
+            label.textContent = translateMessage(current.install_status || '');
+            log.textContent = (current.install_log || []).map(translateMessage).join('\n');
+            return !current.is_installing;
+        }).then(last => { if (last.install_error) throw new Error(last.install_error); }).then(() => {
+            bar.classList.add('done');
+            panel.append(h('p', {class: 'ais-note', text: T('Installed and verified. Restart the app to load the new AI libraries.')}),
+                h('button', {class: 'ais-btn primary', type: 'button', text: T('Restart now'), onclick: async event => {
+                    const button = event.target;
+                    button.disabled = true;
+                    const why = await restartApp();
+                    if (why) { button.disabled = false; toast(T("Can't restart yet"), why); }
+                }}));
+        }).catch(error => { bar.classList.add('failed'); panel.append(errorNote(error)); });
         return panel;
     }
 
@@ -247,174 +212,357 @@
             button.disabled = true;
             try {
                 await api('/api/install_ai', {method: 'POST', body: {accept: true, pack: 'gpu', smaller: true}});
-                panel.replaceChildren(enginePackPanel({is_installing: true}));
+                panel.replaceChildren(packProgress());
             } catch (error) { button.disabled = false; panel.append(errorNote(error)); }
         });
         panel.append(
             h('div', {class: 'ais-row-title'}, T('Make the AI pack smaller'), chip(T('frees {size}', {size: bytes(offer.saves_bytes)}))),
             h('p', {class: 'ais-note', text: T('Your AI pack has some files from NVIDIA twice. This downloads about {size}, puts smaller files in their place and removes the second copy. Nothing works differently afterwards, so you can also leave it as it is.', {size: bytes(offer.download_mb * 1024 ** 2)})}),
-            offer.blocked ? h('p', {class: 'ais-note warn', text: translateMessage(offer.blocked)}) : null,
+            offer.blocked ? h('p', {class: 'ais-note warn', text: translateMessage(offer.blocked)}) : '',
             h('div', {class: 'ais-total'}, h('span', {}), button));
         return panel;
     }
 
+    /** Restart, wait until the app is back, and open the same page again. Returns the reason when it can't restart now. */
     async function restartApp() {
-        try { await api('/api/restart', {method: 'POST'}); } catch { /* server going down */ }
-        toast(T('Restarting'), T('The app will reload in a few seconds.'));
-        setTimeout(() => window.location.reload(), 6000);
-    }
-
-    // ------------------------------------------------------------------ AI Setup wizard
-
-    function hardwareCard(profile, onProfile) {
-        const hw = profile.hardware || {};
-        const select = h('select', {class: 'ais-select', 'aria-label': T('Hardware profile')},
-            h('option', {value: '', text: T('Automatic ({profile})', {profile: PROFILE_LABELS[profile.detected_profile] || profile.detected_profile})}),
-            (profile.profiles || []).map(name => h('option', {value: name, text: PROFILE_LABELS[name] || name})));
-        select.value = profile.override || '';
-        select.addEventListener('change', () => onProfile(select.value || null));
-        return h('div', {class: 'ais-section'}, h('h3', {text: T('1 · This PC')}),
-            h('div', {class: 'ais-card'},
-                h('div', {class: 'ais-grid'},
-                    h('div', {class: 'ais-stat'}, h('span', {text: T('Graphics')}), h('strong', {text: hw.gpu_name ? `${hw.gpu_name}${hw.vram_gb ? ` · ${Math.round(hw.vram_gb)} GB` : ''}` : T('No dedicated GPU')})),
-                    h('div', {class: 'ais-stat'}, h('span', {text: T('Memory')}), h('strong', {text: hw.ram_gb ? `${Math.round(hw.ram_gb)} GB RAM` : T('Unknown')})),
-                    h('div', {class: 'ais-stat'}, h('span', {text: T('Free disk')}), h('strong', {text: hw.disk_free_gb ? `${Math.round(hw.disk_free_gb)} GB` : T('Unknown')})),
-                    h('div', {class: 'ais-stat'}, h('span', {text: T('Profile')}), h('strong', {text: PROFILE_LABELS[profile.profile] || profile.profile}))),
-                h('div', {class: 'ais-row', style: 'margin-top:10px;align-items:center'},
-                    h('span', {class: 'ais-row-meta', text: T('Recommended models follow this profile. Override it if detection is wrong.')}), h('span', {class: 'ais-spacer', style: 'flex:1'}), select)));
-    }
-
-    function itemRow(itemId, state) {
-        const box = h('input', {type: 'checkbox', 'aria-label': T('Install {name}', {name: itemId})});
-        const ncBox = h('input', {type: 'checkbox'});
-        const title = h('div', {class: 'ais-row-title', text: itemId});
-        const meta = h('div', {class: 'ais-row-meta', text: T('Reading live size from the source…')});
-        const extra = h('div');
-        const bar = h('div', {class: 'ais-progress', hidden: true}, h('div'));
-        const status = h('div', {class: 'ais-row-meta'});
-        const cancel = h('button', {class: 'ais-btn small', type: 'button', text: T('Cancel'), hidden: true});
-        const row = h('div', {class: 'ais-row'}, box, h('div', {class: 'ais-row-main'}, title, meta, extra, bar, status), cancel);
-        const entry = {id: itemId, row, box, ncBox, notice: null, bar, status, cancel,
-            get selected() { return box.checked && !box.disabled; },
-            get ready() { return !entry.notice?.non_commercial || entry.notice.license_accepted || ncBox.checked; }};
-        api(`/api/ai/notice/${encodeURIComponent(itemId)}`).then(notice => {
-            entry.notice = notice;
-            // A model whose own libraries are missing can be installed again: only the missing part downloads.
-            const complete = notice.installed && !notice.companions?.some(c => !c.installed);
-            // DOM replaceChildren() stringifies null, so drop absent badges first.
-            title.replaceChildren(...[translateMessage(notice.name), localChip(notice.local), complete ? chip(T('Installed'), 'ok') : null,
-                notice.non_commercial ? ncBadge() : null].filter(Boolean));
-            const parts = [];
-            if (notice.features?.length) parts.push(T('Unlocks: {features}', {features: notice.features.map(translateMessage).join(', ')}));
-            parts.push(complete ? T('Already on this PC') : [T('Download {size}', {size: bytes(notice.download_bytes)}), eta(notice.eta_download_seconds)].filter(Boolean).join(' · '));
-            if (notice.vram_gb) parts.push(`${notice.vram_gb} GB VRAM`);
-            else if (notice.ram_gb) parts.push(`${notice.ram_gb} GB RAM`);
-            meta.replaceChildren(parts.join(' · '));
-            const source = notice.source || {};
-            extra.replaceChildren(h('div', {class: 'ais-row-meta'},
-                T('By'), ' ', link(source.url, source.publisher || T('source')), ` · ${T('License')} `, link(notice.license?.url, notice.license?.name || T('see source')),
-                notice.companions?.some(c => !c.installed) ? ` · ${T('includes {names}', {names: notice.companions.filter(c => !c.installed).map(c => c.license?.name ? T('{name} (license: {license})', {name: c.name, license: c.license.name}) : c.name).join(', ')})}` : ''));
-            if (notice.non_commercial && !notice.license_accepted) {
-                extra.append(h('label', {class: 'ais-check'}, ncBox,
-                    h('span', {text: T('I accept this license and will use the model for personal, non-commercial purposes only.')})));
-                ncBox.addEventListener('change', state.refresh);
+        const before = await api('/api/health_check').then(health => health.started_at).catch(() => null);
+        try { await api('/api/restart', {method: 'POST'}); } catch (error) {
+            if (error.status) return error.message;
+        }
+        toast(T('Restarting'), T('The app comes back in a few seconds.'));
+        for (let tries = 0; tries < 40; tries++) {
+            await sleep(1500);
+            try { if ((await api('/api/health_check')).started_at !== before) break; } catch (error) {
+                if (error.status && error.status !== 503) break;  // the new app is there, and does not know this page yet
             }
-            if (!notice.disk_ok && !complete) extra.append(h('p', {class: 'ais-note warn', text: T('Not enough free disk space for this download.')}));
-            box.checked = !complete;
-            box.disabled = complete;
-            state.refresh();
-        }).catch(error => {
-            meta.replaceChildren(translateMessage(error.message));
-            box.disabled = true;
-            state.refresh();
-        });
-        box.addEventListener('change', state.refresh);
-        return entry;
+        }
+        window.location.reload();
+        return '';
     }
 
-    async function installEntry(entry) {
-        entry.bar.hidden = false;
-        entry.box.disabled = true;
-        entry.status.textContent = T('Starting…');
-        const started = await api('/api/ai/install', {method: 'POST', body: {item_id: entry.id, accept_license: true}});
-        entry.cancel.hidden = false;
-        entry.cancel.onclick = () => api(`/api/ai/jobs/${started.job_id}/cancel`, {method: 'POST'}).catch(() => {});
-        for (;;) {
-            const job = await api(`/api/ai/jobs/${started.job_id}`);
-            entry.bar.firstChild.style.width = `${Math.round((job.progress || 0) * 100)}%`;
-            const amount = job.bytes_total ? ` · ${T('{done} of {total}', {done: bytes(job.bytes_done), total: bytes(job.bytes_total)})}` : '';
-            entry.status.textContent = `${translateMessage(job.message || job.state)}${amount}`;
-            if (!['queued', 'running'].includes(job.state)) {
-                entry.cancel.hidden = true;
-                if (job.state === 'done') {
-                    entry.bar.classList.add('done');
-                    entry.bar.firstChild.style.width = '100%';
-                    entry.status.textContent = T('Installed and verified');
-                    return true;
-                }
-                entry.bar.classList.add('failed');
-                entry.status.textContent = translateMessage(job.error || job.message) || T('Install stopped.');
-                return false;
-            }
+    // ------------------------------------------------------------------ setting up: what is downloaded
+
+    const RUN_KEY = 'mg.setup';
+    let run = null;             // the downloads that go on now: {parts, stopping}. A part is {id, pack, bytes, state, share, said}
+    let failures = new Map();   // part id -> what went wrong the last time
+    let runChanged = null;      // the open setup sheet listens here
+
+    /** The page can change while something downloads, for example from Home to Captions Studio. The next one goes on with it. */
+    function keepRun(parts) {
+        try {
+            if (parts?.length) sessionStorage.setItem(RUN_KEY, JSON.stringify(parts.map(({id, pack, bytes}) => ({id, pack, bytes}))));
+            else sessionStorage.removeItem(RUN_KEY);
+        } catch { /* without storage it only goes on while this page is open */ }
+    }
+    function keptRun() {
+        try { return JSON.parse(sessionStorage.getItem(RUN_KEY)) || []; } catch { return []; }
+    }
+
+    /** Ask again and again until `finished(answer)`. A lost connection for a moment is no failure. */
+    async function follow(url, finished) {
+        for (let lost = 0; ;) {
+            try {
+                const answer = await api(url);
+                lost = 0;
+                if (finished(answer)) return answer;
+            } catch (error) { if (error.status || ++lost > 10) throw error; }
+            runChanged?.();
             await sleep(1000);
         }
     }
 
-    // ``pack: false`` is for an item that runs without the AI Engine Pack. ``onClose`` runs when the sheet closes.
-    window.openAISetup = async function openAISetup(itemId, {pack: needsPack = true, onClose} = {}) {
-        const target = typeof itemId === 'string' && !['ai_setup', 'ai_pack'].includes(itemId) ? itemId : null;
-        const sheet = openSheet({icon: '✨', title: target ? T('Set up a local model') : T('Set up subtitles & translation'),
-            subtitle: T('Everything runs on your computer. Sizes, sources and licenses are shown before anything downloads.'), onClose});
-        const load = async () => {
-            let profile, pack;
-            try { [profile, pack] = await Promise.all([api('/api/ai/profile'), enginePackStatus()]); } catch (error) {
-                sheet.set(errorNote(error)); return;
+    async function installPack(part) {
+        const now = await api('/api/ai_status');
+        if (!now.is_installing) {
+            if (now.all_installed) return;
+            const notice = await api('/api/install_ai/notice');
+            await api('/api/install_ai', {method: 'POST', body: {accept: true, pack: notice.pack}});
+        }
+        const last = await follow('/api/ai_status', status => {
+            part.share = (status.install_progress || 0) / 100;
+            part.said = status.is_installing ? translateMessage(status.install_status || '') : '';
+            return !status.is_installing;
+        });
+        if (last.install_error) throw new Error(translateMessage(last.install_error));
+    }
+
+    async function installItem(part) {
+        const {job_id: id} = await api('/api/ai/install', {method: 'POST', body: {item_id: part.id, accept_license: true}});
+        part.cancel = () => api(`/api/ai/jobs/${id}/cancel`, {method: 'POST'}).catch(() => {});
+        if (run.stopping) part.cancel();
+        const job = await follow(`/api/ai/jobs/${id}`, status => {
+            part.share = status.progress || 0;
+            part.said = translateMessage(status.message || '');
+            return !['queued', 'running'].includes(status.state);
+        });
+        if (job.state !== 'done') throw Object.assign(new Error(translateMessage(job.error || job.message) || T('Install stopped.')), {stopped: job.state === 'cancelled'});
+    }
+
+    /** Download the parts one after the other. One that fails does not keep the others from being tried. */
+    async function startRun(parts) {
+        if (run) return;
+        failures = new Map();
+        run = {parts: parts.map(part => ({...part, state: 'waiting', share: 0, said: ''})), stopping: false};
+        for (const part of run.parts) {
+            if (run.stopping) break;
+            keepRun(run.parts.filter(one => one.state === 'waiting'));
+            part.state = 'busy';
+            runChanged?.();
+            try {
+                await (part.pack ? installPack(part) : installItem(part));
+                Object.assign(part, {state: 'done', share: 1});
+            } catch (error) {
+                part.state = 'failed';
+                if (!error.stopped) failures.set(part.id, error.message);
             }
-            const state = {entries: [], installing: false, refresh: () => {}};
-            const total = h('strong', {text: '—'});
-            const disk = h('span', {class: 'ais-row-meta'});
-            const install = h('button', {class: 'ais-btn primary', type: 'button', text: T('Install selected')});
-            state.refresh = () => {
-                const selected = state.entries.filter(e => e.selected);
-                const sum = selected.reduce((acc, e) => acc + (e.notice?.download_bytes || 0), 0);
-                total.textContent = selected.length ? bytes(sum) : T('Nothing selected');
-                const free = state.entries.find(e => e.notice)?.notice.disk_free_bytes;
-                disk.textContent = free ? T('Free on the models drive: {size}', {size: bytes(free)}) : '';
-                install.disabled = state.installing || !selected.length || selected.some(e => !e.ready || !e.notice);
-            };
-            const ids = target ? [target] : (profile.bundle || []).map(item => item.id);
-            state.entries = ids.map(id => itemRow(id, state));
-            install.addEventListener('click', async () => {
-                state.installing = true;
-                state.refresh();
-                for (const entry of state.entries.filter(e => e.selected)) {
-                    try { await installEntry(entry); } catch (error) { entry.status.textContent = translateMessage(error.message); entry.bar.classList.add('failed'); }
-                }
-                state.installing = false;
-                toast(T('Installs finished'), T('Check each row for its result.'));
-                refreshBadges();
-            });
-            const packMissing = needsPack && pack && !pack.all_installed;
-            const checklist = state.entries.length
-                ? h('div', {class: 'ais-card'}, state.entries.map(e => e.row))
-                : emptyState('🌿', T('Essentials profile'), T('This profile uses no local models. Downloads, editing and captions work without AI.'));
-            sheet.set(
-                packMissing ? h('div', {class: 'ais-section'}, h('h3', {text: T('AI Engine Pack (required first)')}),
-                    enginePackPanel(pack, refreshBadges)) : null,
-                target ? null : hardwareCard(profile, async value => {
-                    try { await api('/api/ai/profile', {method: 'POST', body: {profile: value}}); } catch (error) { toast(T('Profile'), error.message); }
+        }
+        keepRun(null);
+        const stopped = run.stopping;
+        run = null;
+        if (!runChanged && !stopped) toast(failures.size ? T('Something did not download') : T('Downloads finished'), failures.size ? T('Open the setup again to see what is missing.') : '');
+        runChanged?.();
+        refreshBadges();
+        window.dispatchEvent(new Event('ai-setup-changed'));
+    }
+
+    function stopRun() {
+        run.stopping = true;
+        run.parts.find(part => part.state === 'busy')?.cancel?.();
+        runChanged?.();
+    }
+
+    // ------------------------------------------------------------------ setting up: the screen
+
+    /** What people can do, in their words. The model names are in the details. */
+    const GOALS = {
+        words: {title: T('Get the words of a song or video'), about: T('The app listens, writes the captions and times every word.')},
+        translate: {title: T('Translate the words'), about: T('Into the language you choose, line by line.')},
+        second: {title: T('A second opinion on a translation'), about: T('Another translator, for a line you are not sure about.')},
+        person: {title: T('Put words behind a person'), about: T('Finds the person in your video, so that words can lie behind them.')},
+        background: {title: T('Remove a background'), about: T('From the pictures and clips you put on top of your video.')},
+        sharper: {title: T('Make pictures and videos larger and sharper'), about: T('In Media Tools, under Upscale.')},
+    };
+    const MAIN = ['words', 'translate'];
+    const goalText = goal => GOALS[goal.id] || {title: translateMessage(goal.title), about: translateMessage(goal.about || '')};
+    const loadPlan = hint => api(`/api/ai/setup${hint ? `?hint=${encodeURIComponent(hint)}` : ''}`);
+
+    /** Is the thing that a message with this hint asked for on this PC by now? */
+    window.aiSetupReady = async function aiSetupReady(hint) {
+        try {
+            const plan = await loadPlan(hint);
+            return Boolean(plan.goals.find(goal => goal.id === plan.focus)?.ready) && !(await packWaits());
+        } catch { return false; }
+    };
+    /** The AI pack was installed since the app started, so it works from the next start on. */
+    async function packWaits() {
+        const status = await api('/api/ai_status');
+        return !status.is_installing && status.install_status === 'complete';
+    }
+
+    function hardwareCard(plan, onProfile) {
+        const hw = plan.hardware || {};
+        const select = h('select', {class: 'ais-select', 'aria-label': T('Kind of PC')},
+            h('option', {value: '', text: T('Automatic ({profile})', {profile: PROFILE_LABELS[plan.detected_profile] || plan.detected_profile})}),
+            plan.profiles.map(name => h('option', {value: name, text: PROFILE_LABELS[name] || name})));
+        select.value = plan.override || '';
+        select.addEventListener('change', () => onProfile(select.value || null));
+        const stat = (name, value) => h('div', {class: 'ais-stat'}, h('span', {text: name}), h('strong', {text: value}));
+        return h('div', {class: 'ais-section'}, h('h3', {text: T('This PC')}),
+            h('div', {class: 'ais-card'},
+                h('div', {class: 'ais-grid'},
+                    stat(T('Graphics'), hw.gpu_name ? `${hw.gpu_name}${hw.vram_gb ? ` · ${Math.round(hw.vram_gb)} GB` : ''}` : T('No dedicated GPU')),
+                    stat(T('Memory'), hw.ram_gb ? `${Math.round(hw.ram_gb)} GB RAM` : T('Unknown')),
+                    stat(T('Free disk'), bytes(plan.free_bytes))),
+                h('label', {class: 'ais-pick'}, h('span', {class: 'ais-row-meta', text: T('The models are picked for this kind of PC. Change it only if it is wrong.')}), select)));
+    }
+
+    /** Every part with its maker, license and size: what somebody agrees to before a download, and can look up afterwards. */
+    function partsCard(plan, goals) {
+        const row = (name, size, about, maker, license, there) => h('div', {class: 'ais-row'}, h('div', {class: 'ais-row-main'},
+            h('div', {class: 'ais-row-title'}, name, chip(size), there ? chip(T('Installed'), 'ok') : null),
+            about ? h('div', {class: 'ais-row-meta', text: about}) : null,
+            h('div', {class: 'ais-row-meta'}, maker, ` · ${T('License')} `, license)));
+        const seen = new Set(), rows = [];
+        for (const goal of goals) for (const item of goal.items) {
+            if (seen.has(item.id)) continue;
+            seen.add(item.id);
+            rows.push(row(translateMessage(item.name), bytes(item.size_bytes), translateMessage(item.purpose || ''), [T('By'), ' ', link(item.source?.url, item.source?.publisher || T('source'))],
+                link(item.license?.url, item.license?.name || T('see source')), item.installed));
+        }
+        const pack = goals.some(goal => goal.pack) ? h('div', {class: 'ais-section'}, h('h3', {text: translateMessage(plan.pack.name)}),
+            h('div', {class: 'ais-card'}, h('p', {class: 'ais-note', text: `${translateMessage(plan.pack.summary)} ${translateMessage(plan.pack.reason)}`}),
+                plan.pack.items.map(item => row(translateMessage(item.name), `~${bytes(item.approx_mb * 1024 ** 2)}`, translateMessage(item.purpose), link(item.source, T('source')), link(item.license_url, item.license), plan.pack.installed)))) : null;
+        return [rows.length ? h('div', {class: 'ais-section'}, h('h3', {text: T('Models and programs')}), h('div', {class: 'ais-card'}, rows)) : null, pack,
+            h('p', {class: 'ais-note', text: T('Each file is pinned to an exact version and verified (SHA-256) before use. Downloads can be cancelled and resume later.')})];
+    }
+
+    const HERO_SIGNS = {ready: '✓', choose: '↓', restart: '↻', failed: '!', blocked: '!', off: '–'};
+
+    // ``onClose`` runs when the sheet closes. ``hint`` is what a message asked for: a model, 'ai_pack' or nothing in particular.
+    window.openAISetup = async function openAISetup(hint, {onClose} = {}) {
+        if (hint === 'engines') return window.openAIEngines();
+        if (hint === 'storage') return window.openAIStorage();
+        const wanted = typeof hint === 'string' ? hint : null;
+        const inStudio = window.location.pathname.startsWith('/captions');
+        const sheet = openSheet({icon: '✨', title: T('Set up subtitles & translation'), subtitle: T('Everything runs on your own computer.'),
+            onClose: () => { runChanged = null; onClose?.(); }});
+        let plan = null, restart = false, picked = new Map(), agreed = false, open = false, restarting = false, refused = '';
+        const shown = () => (plan.focus && !MAIN.includes(plan.focus) ? plan.goals.filter(goal => goal.id === plan.focus) : plan.goals);
+        const isPicked = goal => !goal.ready && !(goal.pack && plan.pack.blocked) && (goal.needed || (picked.get(goal.id) ?? (goal.id === 'translate' || goal.id === plan.focus)));
+
+        async function load() {
+            try { [plan, restart] = await Promise.all([loadPlan(wanted), packWaits()]); } catch (error) {
+                if (!sheet.closed) { sheet.set(errorNote(error)); sheet.footer(h('span', {class: 'ais-spacer'}), button(T('Try again'), load, true)); }
+                return;
+            }
+            draw();
+        }
+        const button = (text, onclick, main = false, disabled = false) => h('button', {class: `ais-btn${main ? ' primary' : ''}`, type: 'button', text, onclick, disabled});
+
+        /** What the picked goals still need, each part once, and the AI pack first. */
+        function partsOf(goals) {
+            const parts = new Map();
+            if (!plan.pack.installed && goals.some(goal => goal.pack)) parts.set('pack', {id: 'pack', pack: true, bytes: plan.pack.download_bytes});
+            for (const goal of goals) for (const item of goal.items) if (!item.installed) parts.set(item.id, {id: item.id, bytes: item.size_bytes});
+            return [...parts.values()];
+        }
+        const sizeOf = parts => parts.reduce((sum, part) => sum + part.bytes, 0);
+        /** What this goal adds to the picked ones above it, so that the sizes in the list add up. */
+        function ownParts(goal) {
+            const goals = shown(), above = new Set(partsOf(goals.slice(0, goals.indexOf(goal)).filter(isPicked)).map(part => part.id));
+            return partsOf([goal]).filter(part => !above.has(part.id));
+        }
+        /** Everything the app picks by itself is there, so the rest are things to add, not boxes that look forgotten. */
+        const nothingOpen = () => shown().every(goal => goal.ready || !(goal.needed || goal.id === 'translate' || goal.id === plan.focus));
+        function download(parts) {
+            failures = new Map();
+            startRun(parts);
+            draw();
+        }
+        /** Does the download that goes on now bring everything this goal still needs? */
+        const loads = goal => partsOf([goal]).length > 0 && partsOf([goal]).every(part => run.parts.some(one => one.id === part.id));
+        /** What is still missing on the drives, or 0. */
+        function tooLittle(goals) {
+            const pack = !plan.pack.installed && goals.some(goal => goal.pack) ? plan.pack.disk_bytes : 0;
+            const files = sizeOf(partsOf(goals).filter(part => !part.pack));
+            const lacks = (need, free) => (need && free !== null ? Math.max(0, need + plan.spare_bytes - free) : 0);
+            return plan.one_drive ? lacks(files + pack, plan.free_bytes) : Math.max(lacks(files, plan.free_bytes), lacks(pack, plan.pack.free_bytes));
+        }
+
+        function hero(kind, title, text, extra) {
+            return h('div', {class: `ais-hero ${kind}`, role: 'status'}, h('div', {class: 'ais-hero-sign', 'aria-hidden': 'true'}, kind === 'busy' ? h('span', {class: 'ais-spinner'}) : HERO_SIGNS[kind]),
+                h('div', {class: 'ais-hero-text'}, h('h3', {text: title}), text ? h('p', {text}) : null, extra || null));
+        }
+
+        function goalRow(goal) {
+            const {title, about} = goalText(goal);
+            const parts = run && loads(goal) ? run.parts.filter(part => (part.pack ? ownParts(goal).some(one => one.pack) : goal.items.some(item => item.id === part.id))) : [];
+            const failed = !run && (goal.items.map(item => failures.get(item.id)).find(Boolean) || (goal.pack && failures.get('pack')));
+            const blocked = !goal.ready && goal.pack && plan.pack.blocked;
+            const now = parts.find(part => part.state === 'busy'), left = parts.some(part => ['waiting', 'busy'].includes(part.state));
+            const there = goal.ready || (parts.length > 0 && parts.every(part => part.state === 'done'));
+            const free = !there && !goal.needed && !run && !blocked && shown().length > 1, choice = free && !nothingOpen();
+            const box = choice ? h('input', {type: 'checkbox', checked: isPicked(goal), onchange: event => { picked.set(goal.id, event.target.checked); draw(); }, 'data-goal': goal.id}) : null;
+            const size = there ? chip(T('Ready'), 'local')
+                : free && !choice ? h('button', {class: 'ais-btn small', type: 'button', text: T('Add ({size})', {size: bytes(sizeOf(ownParts(goal)))}), 'aria-label': `${title}: ${T('Add ({size})', {size: bytes(sizeOf(ownParts(goal)))})}`,
+                    disabled: tooLittle([goal]) > 0, onclick: () => download(partsOf([goal]))})
+                : h('span', {class: 'ais-goal-size', text: bytes(sizeOf(ownParts(goal)))});
+            const total = sizeOf(parts), done = parts.reduce((sum, part) => sum + part.bytes * part.share, 0);
+            const row = h(choice ? 'label' : 'div', {class: `ais-goal${there ? ' ready' : ''}`},
+                h('span', {class: 'ais-goal-sign'}, box || h('span', {'aria-hidden': 'true', text: there ? '✓' : failed || blocked ? '!' : free ? '+' : '↓'})),
+                h('span', {class: 'ais-goal-main'},
+                    h('span', {class: 'ais-goal-title'}, title, there || shown().length < 2 || free && !choice ? null : chip(goal.needed ? T('Needed') : T('Optional'), goal.needed ? 'needed' : '')),
+                    about ? h('span', {class: 'ais-row-meta', text: about}) : null,
+                    !there && goal.id !== 'words' && ownParts(goal).some(part => part.pack) ? h('span', {class: 'ais-row-meta', text: T('With the AI pack, which the subtitles use too.')}) : null,
+                    left ? h('span', {class: 'ais-progress'}, h('div', {style: `width:${Math.round(100 * done / Math.max(1, total))}%`})) : null,
+                    left ? h('span', {class: 'ais-row-meta', text: now ? T('{done} of {total}', {done: bytes(done), total: bytes(total)}) : T('Waiting')}) : null,
+                    failed ? h('span', {class: 'ais-note error', text: failed}) : null),
+                size);
+            return row;
+        }
+
+        function busyHero() {
+            const total = sizeOf(run.parts), done = run.parts.reduce((sum, part) => sum + part.bytes * part.share, 0);
+            const now = run.parts.find(part => part.state === 'busy');
+            const percent = Math.round(100 * done / Math.max(1, total));
+            return hero('busy', run.stopping ? T('Stopping…') : T('Downloading: {percent}%', {percent}), T('You can close this window and go on working. Keep the app open until it is done.'),
+                [h('div', {class: 'ais-progress', role: 'progressbar', 'aria-label': T('Downloads'), 'aria-valuenow': percent, 'aria-valuemin': 0, 'aria-valuemax': 100}, h('div', {style: `width:${percent}%`})),
+                    now?.said ? h('p', {class: 'ais-hero-now', text: now.said}) : null]);
+        }
+
+        function draw() {
+            if (sheet.closed || !plan) return;
+            const goals = shown(), chosen = goals.filter(isPicked), parts = partsOf(chosen), words = plan.goals.find(goal => goal.id === 'words');
+            const only = goals.length === 1 ? goals[0] : null, blocked = plan.pack.blocked && goals.some(goal => goal.pack && !goal.ready);
+            const lacks = tooLittle(chosen);
+            const needsDriver = blocked && !(words?.ready && parts.length) ? hero('blocked', T('Your graphics card needs a newer driver first'), translateMessage(plan.pack.blocked)) : null;
+            const asks = chosen.flatMap(goal => goal.items).filter(item => item.asks && !item.installed);
+            if (only) sheet.title(goalText(only).title);
+            const listed = run ? goals.filter(goal => goal.ready || loads(goal)) : goals;
+            const main = listed.filter(goal => MAIN.includes(goal.id) || only), extras = listed.filter(goal => !main.includes(goal));
+            const list = [
+                h('div', {class: 'ais-goals'}, main.map(goalRow)),
+                extras.length ? h('div', {class: 'ais-section'}, h('h3', {text: T('Extras, only if you want them')}), h('div', {class: 'ais-goals'}, extras.map(goalRow))) : null];
+            const details = h('details', {class: 'ais-details', open}, h('summary', {text: T('Details: models, licenses and this PC')}),
+                h('div', {class: 'ais-details-in'}, partsCard(plan, goals), only || run ? null : hardwareCard(plan, async value => {
+                    try { await api('/api/ai/profile', {method: 'POST', body: {profile: value}}); } catch (error) { toast(T('Kind of PC'), error.message); }
+                    picked = new Map();
                     load();
-                }),
-                h('div', {class: 'ais-section'}, h('h3', {text: target ? T('Model') : T('2 · Recommended for {profile}', {profile: PROFILE_LABELS[profile.profile] || profile.profile})}), checklist),
-                state.entries.length ? h('div', {class: 'ais-section'}, h('h3', {text: target ? T('Install') : T('3 · Install')}),
-                    h('div', {class: 'ais-card'}, h('div', {class: 'ais-total'}, h('span', {}, `${T('Total download')} `, total), disk),
-                        h('p', {class: 'ais-note', text: T('Each file is pinned to an exact version and verified (SHA-256) before use. Downloads can be cancelled and resume later.')}))) : null);
-            state.refresh();
-            sheet.footer(
-                h('button', {class: 'ais-btn', type: 'button', text: T('Downloads & Storage'), onclick: () => window.openAIStorage()}),
-                h('span', {class: 'ais-spacer'}),
-                h('button', {class: 'ais-btn', type: 'button', text: T('Close'), onclick: () => sheet.close()}),
-                state.entries.length ? install : null);
+                })));
+            details.addEventListener('toggle', () => { open = details.open; });
+            const back = inStudio && !only ? T('Back to my video') : T('Done');
+            const focused = document.activeElement?.dataset?.goal, scrolled = sheet.body.scrollTop;
+            let top, action;
+
+            if (run) {
+                top = busyHero();
+                const stoppable = !run.stopping && !run.parts.some(part => part.pack && part.state === 'busy');
+                action = [stoppable ? button(T('Stop'), stopRun) : null, button(T('Close and go on working'), () => sheet.close(), true)];
+            } else if (!words && !only) {
+                top = hero('off', T('Subtitles and translation are switched off'), T('You chose a PC without AI. Downloads, editing and your own captions work without it.'));
+                action = [button(T('Close'), () => sheet.close()), button(T('Switch them on'), async () => {
+                    try { await api('/api/ai/profile', {method: 'POST', body: {profile: null}}); } catch (error) { toast(T('Kind of PC'), error.message); }
+                    load();
+                }, true)];
+            } else if (lacks) {
+                top = hero('blocked', T('There is not enough free space'), chosen.some(goal => !goal.needed) && !only ? T('Make {size} free, or tick less.', {size: bytes(lacks)}) : T('Make {size} free, then check again.', {size: bytes(lacks)}));
+                action = [button(T('Not now'), () => sheet.close()), button(T('Check again'), load, true)];
+            } else if (needsDriver && !parts.length) {
+                action = [button(T('Close'), () => sheet.close()), button(T('Check again'), load, true)];
+            } else if (parts.length) {
+                const text = only ? T('Press the button and wait until it is done.') : T('The right parts for this PC are already picked. Press the button and wait until it is done.');
+                top = needsDriver || (failures.size ? hero('failed', T('Something did not download'), T('What is finished stays. Try again, and it goes on from where it was.'))
+                    : hero('choose', !only && words.ready ? T('Subtitles are ready. This adds more.') : T('One download, and it works'), text));
+                action = [button(T('Not now'), () => sheet.close()), button(failures.size ? T('Try again ({size})', {size: bytes(sizeOf(parts))}) : T('Download ({size})', {size: bytes(sizeOf(parts))}), () => download(parts), true, asks.length > 0 && !agreed)];
+            } else if (restart) {
+                top = hero('restart', refused ? T("Can't restart yet") : T('Almost done: restart the app once'), refused || T('Everything is downloaded. Your work is saved, and the app opens again where you are now.'));
+                action = [button(T('Later'), () => sheet.close(), false, restarting), button(restarting ? T('Restarting…') : T('Restart now'), async () => {
+                    restarting = true; draw();
+                    refused = await restartApp();
+                    if (refused) { restarting = false; draw(); }
+                }, true, restarting)];
+            } else {
+                const both = goals.filter(goal => MAIN.includes(goal.id)).every(goal => goal.ready);
+                top = only ? hero('ready', T('This is ready'), T('You can use it right away.'))
+                    : hero('ready', both ? T('Everything is ready') : T('Subtitles are ready'), both ? T('There is nothing you have to do here.') : T('Tick translation below if you want it too.'));
+                action = [button(back, () => sheet.close(), true)];
+            }
+            const agree = !run && (parts.length || extras.some(goal => !goal.ready)) ? h('div', {class: 'ais-agree'},
+                h('span', {text: T('With the download you accept the licenses of its parts.')}), ' ',
+                h('button', {class: 'ais-textlink', type: 'button', text: T('Read them'), onclick: () => { details.open = true; details.scrollIntoView({block: 'start'}); }}),
+                asks.length ? h('label', {class: 'ais-check'}, h('input', {type: 'checkbox', checked: agreed, onchange: event => { agreed = event.target.checked; draw(); }}), ncBadge(),
+                    h('span', {text: T('I accept this license and will use the model for personal, non-commercial purposes only.')})) : null) : null;
+            sheet.set(top || needsDriver, only && only.ready ? null : list, details);
+            sheet.footer(agree, run || only ? null : button(T('Manage storage'), () => window.openAIStorage()), h('span', {class: 'ais-spacer'}), action);
+            sheet.body.scrollTop = scrolled;
+            if (focused) sheet.body.querySelector(`[data-goal="${focused}"]`)?.focus();
+        }
+
+        let running = Boolean(run);
+        runChanged = () => {
+            const ended = running && !run;
+            running = Boolean(run);
+            if (ended) load(); else draw();
         };
         await load();
     };
@@ -603,7 +751,12 @@
 
     function start() {
         refreshBadges();
-        if (window.location.hash === '#ai-setup') window.openAISetup();
+        const left = keptRun();
+        if (left.length) startRun(left);
+        if (window.location.hash === '#ai-setup') {
+            history.replaceState(null, '', window.location.pathname + window.location.search);  // once, not after every restart
+            window.openAISetup();
+        }
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
