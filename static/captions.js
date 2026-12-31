@@ -3630,7 +3630,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             tag.id = 'dynamicCustomFonts';
             document.head.appendChild(tag);
         }
-        const rule = `@font-face { font-family: ${JSON.stringify(family)}; src: url(${JSON.stringify(url)}); font-display: swap;${greek===false?' unicode-range: U+0-36F, U+400-1EFF, U+2000-10FFFF;':''} }`;
+        const rule = `@font-face { font-family: ${JSON.stringify(family)}; src: url(${JSON.stringify(url)}); font-display: swap;${greek===false?'unicode-range:U+0-36F,U+400-1EFF,U+2000-10FFFF;':''} }`;
         if (!tag.textContent.includes(`"${family}"`)) {
             tag.textContent += '\n' + rule;
         }

@@ -9,6 +9,7 @@
 - **Media Tools can do much more:** cut a video in a moment without losing quality, join files, crop by dragging a box, rotate and mirror, put captions on clips in a ready style, set an exact resolution, change the volume, and save as WebP, WebM, MOV, M4A or FLAC.
 - **Captions Studio can follow a face.** When a video is cropped to another shape, such as 9:16, the crop moves with the person, and you see it live while you edit.
 - **HDR videos from a phone** come out in normal colours, everywhere in the app.
+- **Longer videos with several clips export faster** in Captions Studio on a PC with enough memory.
 
 Download posts, reels, shorts, carousels and whole profiles, edit them, add captions with translation, and remove private details. Everything runs on your own PC.
 

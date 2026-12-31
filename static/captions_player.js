@@ -160,7 +160,7 @@ const CaptionPlayer = (() => {
         const EVENTS = ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'ended', 'timeupdate'], listeners = new Map();
         const holder = host.holder, seats = [], pictures = new Map(), voices = [];
         let heldFile = null, live = false, plan = {clips: [], sound: [], total: 0, repeats: false}, time = 0, rolling = false, rate = 1;
-        let last = 0, waiting = 0, seeking = false, told = 0, shown = null, looked = null, effects = null, frame = null, behind = null, shade = null, curtain = null, context = null;
+        let last = 0, waiting = 0, seeking = false, told = 0, shown = null, kept = null, looked = null, effects = null, frame = null, behind = null, shade = null, curtain = null, context = null;
         const matrices = {}, painters = new Map(), cutters = new Map(), tables = new Map();
         let over = null;  // where the person is shown once more, over the words that lie behind them
         const stacks = new Map();  // two people, one above the other: the canvas that shows both parts of a clip
@@ -185,6 +185,17 @@ const CaptionPlayer = (() => {
             for (const filter of drawing.children) matrices[filter.id] = filter.firstChild;
             holder.append(drawing, effects, shade, curtain);
             if (host.person) { over = make('div', 'clipFrame'); host.person.append(over); }
+        }
+
+        /** Leave the last picture of the finished file under the clips until the first of them is there, so that the stage is never empty in between. */
+        function keepPicture() {
+            if (!(element.readyState >= 2) || !element.videoWidth) return;
+            kept?.remove();
+            kept = make('canvas', 'clip');
+            kept.width = element.videoWidth; kept.height = element.videoHeight;
+            kept.getContext('2d').drawImage(element, 0, 0);
+            style(kept, {zIndex: '-2', objectFit: 'contain'});
+            frame.prepend(kept);
         }
 
         /** The CSS that applies a colour matrix, or '' when there is none. */
@@ -361,6 +372,7 @@ const CaptionPlayer = (() => {
             const seen = layColours(settings, drawn, fitOf, height);
             stackUp(follows?.stacked ? seen || [...drawn] : [], cropOf, size, sharp(height));
             drawBehind(settings, seen || [...drawn], width, height);
+            if (kept && order && [...drawn.keys()].every(ready)) { kept.remove(); kept = null; }
             if (order === 1) shown = [...drawn.keys()][0];
             else if (!order) shown = null;
             drawLook(settings, width, cover, Boolean(seen));
@@ -628,8 +640,9 @@ const CaptionPlayer = (() => {
                 if (!live) {
                     const going = !element.paused;
                     element.pause();
-                    element.removeAttribute?.('src'); element.load?.();
                     if (!frame) build();
+                    keepPicture();
+                    element.removeAttribute?.('src'); element.load?.();
                     live = true; rate = Number(element.playbackRate) || 1;
                     rolling = going; last = now(); waiting = 0;  // what was playing goes on
                 }
@@ -650,6 +663,7 @@ const CaptionPlayer = (() => {
                 for (const seat of [...seats, ...voices]) { seat.node.removeAttribute('src'); seat.node.load?.(); seat.node.remove(); }
                 for (const node of [...painters.keys()]) drop(node);
                 for (const node of pictures.values()) node.remove();
+                kept?.remove(); kept = null;
                 seats.length = voices.length = 0; pictures.clear();
                 live = false; time = 0; shown = looked = null;
                 if (host.person) host.person.hidden = true;
