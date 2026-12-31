@@ -33,6 +33,8 @@ from flask import Flask, Response, abort, jsonify, render_template, request, ses
 from media_safety import MEDIA_EXTENSIONS, contained_path, safe_media_name, crop_filter
 import creator_composition
 import export_size
+import media_captions
+import media_join  # noqa: F401  (used by the functions taken from app_local.py)
 import media_tools
 import saved_work
 import hwaccel
@@ -53,11 +55,11 @@ class MediaTests(unittest.TestCase):
         cls.app = Flask('regression', template_folder=str(ROOT / 'templates'), static_folder=str(ROOT / 'static'))
         cls.app.secret_key = 'test-key-only'
         cls.ns = dict(globals(), app=cls.app, DEFAULT_SAVE_DIR=str(cls.save), record_export=lambda path, kind: None, APP_VERSION='test', _approved_media_roots=set(), _approved_preview_files=set(), invalidate_gallery_cache=lambda: None, increment_active_job=lambda: None, decrement_active_job=lambda: None)
-        heard = patch.object(media_tools.asr, 'transcribe', lambda *args, **kwargs: {'segments': [{'start': 0, 'end': 0.5, 'text': 'test caption'}]})
+        heard = patch.object(media_captions.asr, 'transcribe', lambda *args, **kwargs: {'segments': [{'start': 0, 'end': 0.5, 'text': 'test caption'}]})
         heard.start()
         cls.addClassCleanup(heard.stop)
         cls.ns['cancel_flags'] = {}
-        names = {'keep_going', 'tracked_cleaner', 'batch_clean_upload', 'convert_media', '_files_to_export', '_uploads_dir', '_log_export_error', 'is_saved_media', 'is_safe_path', 'preview_file', 'serve_media', 'delete_gallery_item', 'protect_local_service', 'secure_local_response', 'index'}
+        names = {'keep_going', 'tracked_cleaner', 'batch_clean_upload', 'convert_media', '_tools_stream', '_files_to_export', '_uploads_dir', '_log_export_error', 'is_saved_media', 'is_safe_path', 'preview_file', 'serve_media', 'delete_gallery_item', 'protect_local_service', 'secure_local_response', 'index'}
         tree = ast.parse((ROOT / 'app_local.py').read_text(encoding='utf-8'))
         selected = ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[])
         exec(compile(selected, str(ROOT / 'app_local.py'), 'exec'), cls.ns)
@@ -162,7 +164,7 @@ class MediaTests(unittest.TestCase):
     def test_missing_subtitle_engine_is_failure(self):
         def missing(*args, **kwargs):
             raise ModelMissing('No speech model is installed.', setup_hint='whisper-base')
-        with patch.object(media_tools.asr, 'transcribe', missing), patch('traceback.print_exc'):
+        with patch.object(media_captions.asr, 'transcribe', missing), patch('traceback.print_exc'):
             _, events = self.convert(format='mp4', export_subtitles='true')
         self.assertIn('error', events[-1])
         self.assertIn('No speech model', events[-1]['error'])
