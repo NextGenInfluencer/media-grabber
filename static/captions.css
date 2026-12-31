@@ -528,8 +528,11 @@ body:not(.has-lines) .lyricsOffer{display:none}
 #editor .romBlock{background:#c9b6ff;color:#1f1440}
 .offRow,#rowTabs button[hidden],#rowTabs[hidden]{display:none!important}
 /* What a layer can follow: the faces in the picture, to be clicked, and the moments to check on the timeline */
-#followSpots{position:absolute;inset:0;z-index:8;cursor:crosshair;background:#0004}
-#followSpots[hidden]{display:none}
+#followSpots,#cropSpots{position:absolute;inset:0;z-index:8;cursor:crosshair;background:#0004}
+:is(#followSpots,#cropSpots)[hidden]{display:none}
+#stage:has(#cropSpots:not([hidden])) :is(#stageLayers,#stageBehind,#captionBehind){visibility:hidden}
+#cropChoices{display:grid;gap:8px}#cropChoices[hidden]{display:none}#cropChoices .hint{margin:0}
+#cropSpots{background:none;outline:2px dashed var(--go);outline-offset:-2px}
 #followSpots button{position:absolute;transform:translate(-50%,-50%);aspect-ratio:1;min-height:0;padding:0;border-radius:50%;border:3px solid var(--go);background:#ff5a4a22;cursor:pointer}
 #followSpots button:hover{background:#ff5a4a55}
 .trackBlock.layer .doubt{position:absolute;top:0;bottom:0;min-width:5px;background:repeating-linear-gradient(45deg,#ffb020,#ffb020 4px,#7a4b00 4px,#7a4b00 8px);cursor:pointer}

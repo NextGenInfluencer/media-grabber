@@ -506,7 +506,9 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
     if(typeof document==='undefined')return;
     const $ = id => document.getElementById(id);
     /** The main video, whether it is one finished file or its clips played one after another. */
-    const video = CaptionPlayer.mount($('video'), {holder:$('stageClips'), person:$('stagePerson'), behind:()=>CaptionPerson.used(project,styleOf,rowStyle), url:name=>media(name), settings:()=>({...compositionSettings(),own_size:project?.studio?.settings?.own_size})});
+    const video = CaptionPlayer.mount($('video'), {holder:$('stageClips'), person:$('stagePerson'), behind:()=>CaptionPerson.used(project,styleOf,rowStyle), url:name=>media(name), settings:()=>({...compositionSettings(),own_size:project?.studio?.settings?.own_size,...(crop?.picking()?{fit:'fit',follow:'',zoom:0,keyframe_end_x:50,keyframe_end_y:50,x:50,y:50}:{})}),crop:settings=>crop?.now(settings)});
+    /** Following a face with the main video: captions_crop.js. */
+    let crop=null;
     const token = document.querySelector('meta[name="media-token"]').content;
     const copy = value => JSON.parse(JSON.stringify(value));
     /** Greek for the fonts that have none: the same pairs as GREEK_PARTNERS in assets/lyric_fonts.py. */
@@ -917,7 +919,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         })[project.timing] || T('Review timing while listening.');
         sayStatus();
         offerMissingFonts();
-        layerEditor.projectChanged();drawing.projectChanged();syncSoundEffect();
+        layerEditor.projectChanged();drawing.projectChanged();syncSoundEffect();crop.load();crop.draw();
         drawTimeline();drawList();fillSelection();drawDownloads();drawCaption();drawKaraokeSummary();drawComposition();
         document.body?.classList.toggle('has-lines',project.cues.length>0);
         $('reviewLyrics').hidden=!project.lyric_proposal;
@@ -2498,8 +2500,8 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         try {await create(form);$('songDialog').close();} finally {$('createSong').disabled=false;}
     });
     // The audio visualizer lives only in the caption style (one visualizer, previewed live and exported as ASS bars).
-    const compositionKeys=['shape','color','fit','x','y','blur','dim','overlay','opacity','zoom','brightness','contrast','saturation','video_filter','vignette','film_grain','sharpen','chromatic','background_speed','transition_in','transition_out','keyframe_end_x','keyframe_end_y','start','end','offset','volume','fade_in','fade_out','noise_cancel','voice_isolation','audio_effect','background_volume','ducking','loop','background_start','background_duration','sequence_transition','sequence_transition_duration','music_volume','music_start','music_duration','music_offset','music_fade_in','music_fade_out','music_loop','music_ducking','music_audio_effect','music_noise_cancel','music_voice_isolation','rest','grade','volume_line'];
-    const compositionChecks=['loop','ducking','vignette','noise_cancel','voice_isolation','music_loop','music_ducking','music_noise_cancel','music_voice_isolation'], compositionStrings=['shape','color','fit','overlay','video_filter','audio_effect','music_audio_effect','sequence_transition','rest','grade','volume_line'];
+    const compositionKeys=['shape','color','fit','x','y','blur','dim','overlay','opacity','zoom','brightness','contrast','saturation','video_filter','vignette','film_grain','sharpen','chromatic','background_speed','transition_in','transition_out','keyframe_end_x','keyframe_end_y','start','end','offset','volume','fade_in','fade_out','noise_cancel','voice_isolation','audio_effect','background_volume','ducking','loop','background_start','background_duration','sequence_transition','sequence_transition_duration','music_volume','music_start','music_duration','music_offset','music_fade_in','music_fade_out','music_loop','music_ducking','music_audio_effect','music_noise_cancel','music_voice_isolation','rest','grade','volume_line','follow'];
+    const compositionChecks=['loop','ducking','vignette','noise_cancel','voice_isolation','music_loop','music_ducking','music_noise_cancel','music_voice_isolation'], compositionStrings=['shape','color','fit','overlay','video_filter','audio_effect','music_audio_effect','sequence_transition','rest','grade','volume_line','follow'];
     function fillComposition(settings) {
         for(const key of compositionKeys) {
             const input=$('comp_'+key);
@@ -2510,6 +2512,8 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         // A project from before 1.3.0 has none, and the box may still hold those of the project before it.
         $('comp_grade').value=settings.grade||'';
         $('comp_volume_line').value=settings.volume_line||'';
+        $('comp_follow').value=settings.follow||'';
+        crop?.draw();
         colourPanel?.draw();
         syncRangeBadges();
         syncMusicMixerUi();
@@ -2625,6 +2629,14 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         /** The app answered with the project as it is now, perhaps with a job still running. */
         adopt:next=>{project=next;dirty=false;refresh();if(project.state==='busy')poll();},
     });
+    crop=CaptionCrop.mount({
+        api,act,say,project:()=>project,busy:()=>busy||!project,film:()=>video.film,
+        size:()=>{const node=video.node;return node&&(node.tagName==='IMG'?[node.naturalWidth,node.naturalHeight]:[node.videoWidth,node.videoHeight/(node.src.includes('personview_')?2:1)]);},
+        frame:()=>[project?.width||9,project?.height||16],assets:()=>project?.studio?.assets||{},
+        settings:()=>({x:50,y:50}),pause:()=>video.pause(),redraw:()=>drawCaption(),
+        /** Clips can only be looked at whole when they play themselves. */
+        ready:async()=>{if(!video.live&&project?.studio)await applyChanges();},
+    });
     /** Drawing on the preview: captions_drawing.js. A finished drawing becomes a layer. */
     const drawing=CaptionDrawing.mount({project:()=>project,busy:()=>busy,pause:()=>video.pause(),keep:(file,quiet)=>layerEditor.addDrawing(file,quiet),run:work=>work().catch(e=>say(e.message,true))});
     /** The tools under the picture: captions_toolbar.js shows those of what is selected. */
@@ -2650,6 +2662,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         shown:tool=>{
             // The panel starts with every line each time it opens, so that a choice made for one line is never forgotten there.
             if(tool==='style') {$('styleScope').value='all';styleRow=nextRow||'original';nextRow='';fillSelection();}
+            if(tool!=='shape') crop?.letGo();
             if(tool==='draw') drawing.open(); else drawing.close();
             if(tool==='better') betterTools.show();
             if(tool==='points') layout.timeline(true);  // its points are on the timeline
@@ -2779,6 +2792,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         add:file=>layerEditor.addFile(file),addEffect:name=>layerEditor.addEffect(name),addOwnSound:id=>layerEditor.addOwnSound(id),api,fromLibrary,
     });
     video.addEventListener('ended',()=>soundTools.finish());
+    video.addEventListener('seeked',()=>crop.draw());  // what is said about the clip there
     // The preview alone, as large as the screen allows. Esc, or the button again, goes back.
     const alone=()=>document.body.classList.contains('previewAlone');
     function showAlone(on) {
@@ -2802,7 +2816,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
     const liveStyleKeys=Object.fromEntries(['video_filter','vignette','film_grain','sharpen','chromatic','noise_cancel','voice_isolation','audio_effect'].map(k=>[k,true]));
     function syncApplyBar() {
         const pending=compositionPending();
-        $('applyBar').hidden=!pending||applying;
+        $('applyBar').hidden=!pending||applying||project.state==='busy';  // the app is at it already
         return pending;
     }
     function drawComposition() {
@@ -2909,6 +2923,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
     /** Send what has changed. The app answers at once, or, when a new file has to be copied first, with a job. `restore` is a state that undo puts back. */
     async function applyChanges({restore=null}={}) {
         if(!project||busy||applying)return;
+        const was=sourceKey();
         applying=true;$('applyBar').hidden=true;
         const pid=project.id;
         let sent=()=>{};
@@ -2938,6 +2953,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             const line=current()?.id,late=unsaved();
             if(told!==before.generation&&!restore) keepStepsInOrder(step,late);
             project=answer;firstChange=false;
+            if(project.state==='busy'&&!copies) {storeDraft('composition',{source:was,settings:compositionSettings()});storeDraft('composition-submission',{source:was});}
             if(project.state==='busy') {dirty=false;applying=false;sent();sending=null;refresh();poll();return;}
             if(failed) carryOver(late); else {dirty=false;storeDraft('captions',null);}
             const typingIn=document.activeElement,caret=typesWords(typingIn)?[typingIn.selectionStart,typingIn.selectionEnd]:null;
@@ -4409,6 +4425,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         if(typesWords(e.target)||(/INPUT|SELECT/.test(e.target.tagName)&&!forEditor)) return;
         if(!project||document.body.classList.contains('no-project'))return;
         if(e.key==='Escape'&&layerEditor.follow.picking()){e.preventDefault();layerEditor.follow.letGo();return;}
+        if(e.key==='Escape'&&crop.picking()){e.preventDefault();crop.letGo();return;}
         if(e.key==='Escape'&&drawing.active()){e.preventDefault();toolbar.home();return;}
         if(onLayers&&!drawing.active()&&layerKey(e,withCtrl)){e.preventDefault();return;}
         if(e.code==='Space'){if(/BUTTON|SUMMARY/.test(e.target.tagName))e.target.blur();e.preventDefault();$('play').click();}

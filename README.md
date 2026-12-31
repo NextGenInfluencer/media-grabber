@@ -105,6 +105,7 @@ Every change plays in the preview right away.
 - **Keep only the sound** of a video and put other clips and pictures on it.
 - **Change the colours** with 15 filters, light, warmth, curves and colour wheels, or match one clip to another.
 - **Choose a shape:** 9:16, 16:9, 1:1, 3:4 or 4:3, with the whole video over a blurred copy of itself if you like.
+- **Follow a face** when the shape cuts the sides off. The crop moves with the person while you watch. Choose who to follow, keep two people in view, or stack them.
 - **Improve a clip:** a steadier picture, less noise, less flicker or smooth slow motion. You can also freeze it or play it backwards.
 
 ![Demo: trimming a clip, cutting a piece out of the middle and changing the order of the clips](assets/demo_cut.webp)
@@ -169,14 +170,14 @@ Clean one file, many or a whole folder. The cleaned copies are saved separately.
 
 You need Windows 10 or 11 (64-bit). Everything else is included.
 
-1. Download **`Media-Grabber-v1.3.1-Setup.exe`** from the [latest release](https://github.com/NextGenInfluencer/media-grabber/releases/latest) and run it. It doesn't need administrator rights.
+1. Download **`Media-Grabber-v1.4.0-Setup.exe`** from the [latest release](https://github.com/NextGenInfluencer/media-grabber/releases/latest) and run it. It doesn't need administrator rights.
 2. Open **Media Grabber** from your desktop or the Start menu.
 
 The app has its own window, made with Microsoft Edge WebView2, which is part of Windows 11. On a PC without it, the app opens in your browser instead, and **Settings** shows where to get it.
 
 When you close the window, you can exit or keep the app running next to the clock, so downloads go on. You can change this in **Settings**.
 
-**Windows may say "Windows protected your PC"** because the installer isn't signed with a paid certificate. To check your download, run `Get-FileHash .\Media-Grabber-v1.3.1-Setup.exe` in PowerShell and compare the result with the `SHA256SUMS` file on the release page. Then choose **More info** and **Run anyway**. [More about security](SECURITY.md).
+**Windows may say "Windows protected your PC"** because the installer isn't signed with a paid certificate. To check your download, run `Get-FileHash .\Media-Grabber-v1.4.0-Setup.exe` in PowerShell and compare the result with the `SHA256SUMS` file on the release page. Then choose **More info** and **Run anyway**. [More about security](SECURITY.md).
 
 **Already have an earlier version?** Install over it without uninstalling first. Your downloads, projects and history stay. The app tells you when there is a new version. From 1.2.1 or earlier you need this installer once. From 1.3.0 on, the app updates itself.
 

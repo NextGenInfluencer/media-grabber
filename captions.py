@@ -2312,6 +2312,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             d['layer_media'] = {key: {k: v for k, v in entry.items() if k != 'unused_since'} for key, entry in d['layer_media'].items() if key in shown}
             names.update(layer_media.media_files(d))
             names.update(captions_live.better_files(d))
+            names.update(f"faces_{a['file']}.json" for a in [*d['studio']['assets'].values(), *(a['made_of'] for a in d['studio']['assets'].values() if a.get('made_of'))])
             names.update(person_mask.files_of(d))
             try:
                 for name in names:
