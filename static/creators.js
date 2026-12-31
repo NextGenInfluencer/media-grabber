@@ -120,9 +120,7 @@
           el('a', { class: 'creator-name', href: creator.url, target: '_blank', rel: 'noreferrer', title: T('Open the profile') }, label(creator)),
           el('div', { class: 'creator-site' }, siteIcon(creator), creator.site_name),
           noteField(creator))),
-      creator.thumbnails.length
-        ? el('div', { class: 'creator-shots' }, ...creator.thumbnails.map(shot))
-        : el('div', { class: 'creator-shots is-empty' }, el('p', { class: 'mg-hint' }, T('Their latest downloads will show here'))),
+      creator.thumbnails.length ? el('div', { class: 'creator-shots' }, ...creator.thumbnails.map(shot)) : null,
       status,
       el('div', { class: 'creator-foot' }, ...actions(creator, state).filter(Boolean)));
   }
