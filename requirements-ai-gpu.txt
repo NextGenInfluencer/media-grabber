@@ -7,7 +7,8 @@
 
 torch==2.16.0+cu132
 torchvision==0.29.1+cu132
-torchaudio==2.11.0
+# Three signs, because this one is for every CUDA: with two, pip would keep 2.11.0+cu130 of the last pack, which stops with this PyTorch.
+torchaudio===2.11.0
 # Without its [cuda,cudnn] extras: it uses the CUDA 13 files that PyTorch brings (see ai_core/onnx_runtime.py).
 onnxruntime-gpu==1.32.0
 # Runtime dependencies of audio-separator (vocal isolation; package in requirements-ai-nodeps.txt)

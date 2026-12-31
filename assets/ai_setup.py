@@ -240,7 +240,7 @@ def install_commands(python, root, pack):
 
 
 def _pins(root, file):
-    """``{package: version}`` that a requirements file asks for on Windows, with the files it includes."""
+    """``{package: version}`` that a requirements file asks for on Windows, with the files it includes. ``=2.11.0`` has to be exactly that."""
     pins = {}
     for line in (Path(root) / file).read_text(encoding='utf-8').splitlines():
         if line.startswith('-r '):
@@ -251,14 +251,21 @@ def _pins(root, file):
 
 
 def _version(name):
-    """The version of an installed package as numbers, or () when it is not there. ``+cu132`` and the like do not count."""
+    """The version of an installed package, or '' when it is not there."""
     try:
-        return _numbers(importlib.metadata.version(name))
+        return importlib.metadata.version(name)
     except importlib.metadata.PackageNotFoundError:
-        return ()
+        return ''
+
+
+def _is_old(name, wanted):
+    if wanted.startswith('='):
+        return _version(name) != wanted[1:]
+    return _numbers(_version(name)) < _numbers(wanted)
 
 
 def _numbers(version):
+    """A version to compare with others. ``+cu132`` and the like do not count."""
     return tuple(int(part) for part in re.findall(r'\d+', version.split('+')[0]))
 
 
@@ -279,7 +286,7 @@ def newer_pack(root=ROOT):
         return None
     packs = load_packs(root)
     pins = _pins(root, packs['packs'][pack]['requirements']) | _pins(root, packs['nodeps_requirements'])
-    old = {name for name, wanted in pins.items() if _version(name) < _numbers(wanted)}
+    old = {name for name, wanted in pins.items() if _is_old(name, wanted)}
     gpu = detect_gpu() if old and pack == 'gpu' else None
     if not old or (pack == 'gpu' and (not gpu or choose_pack(gpu)[0] != 'gpu')):
         return None  # a card from before the GTX 16 keeps the old pack: the new one does not work with it

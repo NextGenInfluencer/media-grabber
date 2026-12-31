@@ -153,13 +153,14 @@ class RuntimeChecks(unittest.TestCase):
                 found = {**here, **dict(changed)}.get(name)
                 if found is None:
                     raise ai_setup.importlib.metadata.PackageNotFoundError(name)
-                return found
+                return found.removeprefix('=')
             with patch.object(ai_setup.importlib.metadata, 'version', version), patch.object(ai_setup, 'detect_gpu', return_value=gpu), \
                     patch.object(ai_setup, 'installed_features', return_value={'torch': there}), \
                     patch.object(ai_setup.shutil, 'disk_usage', return_value=SimpleNamespace(free=free)):
                 return ai_setup.newer_pack(ROOT)
         self.assertIsNone(offer(), 'up to date')
         self.assertIsNone(offer({'torch': '2.17.0'}), 'a newer one is left alone')
+        self.assertTrue(offer({'torchaudio': '2.11.0+cu130'}), 'the same version for another CUDA does not work with this PyTorch')
         self.assertIsNone(offer({'torch': '2.11.0'}, there=False), 'no pack: the setup screen offers all of it')
         old = offer({'torch': '2.11.0+cu130', 'onnxruntime-gpu': '1.31.1'})
         sizes = {item['id']: item['approx_mb'] for item in ai_setup.load_packs(ROOT)['items']}
