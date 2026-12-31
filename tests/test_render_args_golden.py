@@ -34,7 +34,8 @@ class RenderArgsGoldenTests(unittest.TestCase):
         if 'output_size' in keywords:
             keywords['output_size'] = tuple(keywords['output_size'])
         layers = caption_layers.validate(case['layers'], self.layer_files, clean['end'] - clean['start'] + clean['offset'])
-        with mock.patch('assets.hwaccel.get_video_encoder_args', _stub_encoder):
+        # A filter's table is worked out by FFmpeg and named after what is in it, so the recorded commands name the filter itself.
+        with mock.patch('assets.hwaccel.get_video_encoder_args', _stub_encoder), mock.patch('colour_table.filter_steps', lambda folder, name, chain, matrix: chain):
             return comp.render_args(studio, FIXTURE.parent, 'out.mp4', layers=layers, layer_media=self.layer_files, **keywords)
 
     def test_recorded_projects_render_the_recorded_command(self):

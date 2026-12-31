@@ -362,15 +362,47 @@ class RenderingTests(unittest.TestCase):
             sound = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-i', str(video), '-f', 's16le', '-ac', '1', '-'], capture_output=True, check=True).stdout
             return np.frombuffer(raw, np.uint8).reshape(-1, 720 * 406).astype(int), np.frombuffer(sound, '<i2').astype(int), self.duration(video)
         whole = export()
+
+        def alike(parts):
+            self.assertEqual(len(whole[0]), len(parts[0]))
+            self.assertLess(np.abs(whole[0] - parts[0]).mean(axis=1).max(), 3, 'every picture is where it was')
+            self.assertEqual(len(whole[1]), len(parts[1]))
+            self.assertLess(np.abs(whole[1] - parts[1]).mean(), 60)
+            self.assertAlmostEqual(whole[2], parts[2], delta=0.01)
+            self.assertEqual([path.name for path in folder.glob('.working_*')], [], 'The parts are gone')
+        # Three stretches at the same time, as a strong PC does with a long video. The graphics card refuses one of them at first.
+        real, made = hwaccel.run_render, []
+
+        def refusing(command, **more):
+            result = real(command, **more)
+            part = re.search(r'captioned_[0-9a-f]+_(\d)\.mp4$', command[-1])
+            if part:
+                made.append(int(part[1]))
+                result.video_encoder = 'libx264' if made.count(1) == 1 and part[1] == '1' else 'h264_nvenc'
+            return result
+        with patch.object(composition_render, 'SHORT', 1), patch.object(composition_render, 'at_once', return_value=3), patch.object(hwaccel, 'run_render', side_effect=refusing):
+            alike(export())
+        self.assertEqual(sorted(made), [0, 1, 1, 2])
         with patch.object(composition_render, 'ROOM', 1), patch.object(composition_render, 'sound_args', side_effect=composition_render.sound_args) as sound:
             parts = export()
         self.assertTrue(sound.called, 'it was made in parts')
-        self.assertEqual(len(whole[0]), len(parts[0]))
-        self.assertLess(np.abs(whole[0] - parts[0]).mean(axis=1).max(), 3, 'every picture is where it was')
-        self.assertEqual(len(whole[1]), len(parts[1]))
-        self.assertLess(np.abs(whole[1] - parts[1]).mean(), 60)
-        self.assertAlmostEqual(whole[2], parts[2], delta=0.01)
-        self.assertEqual([path.name for path in folder.glob('.working_*')], [], 'The parts are gone')
+        alike(parts)
+
+        # When one stretch fails, or the person stops the export, the others stop too and nothing stays behind.
+        def failing(command, **more):
+            if re.search(r'captioned_[0-9a-f]+_1\.mp4$', command[-1]):
+                return SimpleNamespace(returncode=1, stderr=b'No space left on device')
+            return real(command, **more)
+        with patch.object(composition_render, 'SHORT', 1), patch.object(composition_render, 'at_once', return_value=3), patch.object(hwaccel, 'run_render', side_effect=failing):
+            self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
+            self.assertEqual(self.wait(pid, 'error')['status'], media_export.NO_SPACE)
+        self.assertEqual([path.name for path in folder.glob('.working_*')], [])
+
+    def test_how_many_stretches_are_drawn_at_once(self):
+        for cores, free, size, wanted in ((16, 12e9, (1080, 1920), 3), (16, 7e9, (1080, 1920), 2), (16, 12e9, (2160, 3840), 1), (4, 12e9, (1080, 1920), 1), (2, 1e9, (1080, 1920), 1), (12, None, (1080, 1920), 3)):
+            with patch.object(composition_render.os, 'cpu_count', return_value=cores), patch.object(composition_render, '_free_memory', return_value=free):
+                self.assertEqual(composition_render.at_once(size), wanted, (cores, free, size))
+        self.assertGreater(composition_render._free_memory() or 1e9, 1e8)
 
     GREEN = 60, 180, 70
 

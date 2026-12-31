@@ -9,9 +9,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import threading
+import time
 import uuid
 
+import imageio_ffmpeg
 import numpy as np
+
+import job_process as process
 
 SIZE = 33  # steps from dark to light in each colour
 LIGHT = np.array([0.2126, 0.7152, 0.0722])
@@ -20,7 +25,8 @@ BANDS = (0, 30, 60, 120, 180, 240, 285, 330)  # the hues whose colours can be ch
 CURVES = ('all', 'red', 'green', 'blue')
 WHEELS = ('low', 'middle', 'high')
 MOST_POINTS = 8
-TABLES_KEPT = 6
+TABLES_KEPT, UNUSED = 6, 86400  # of the tables in a project's folder the newest stay, and those of the last day, in seconds
+SLOW = 'colorbalance'  # a step that takes much longer than a table does
 SPATIAL = {'gblur', 'vignette', 'noise', 'rgbashift', 'unsharp', 'lenscorrection'}  # steps of a filter that are about places, not colours
 
 
@@ -176,7 +182,8 @@ def write(folder, colours) -> str:
     part.write_text(text, encoding='ascii')
     os.replace(part, folder / name)
     for old in sorted(folder.glob('colours_*.cube'), key=lambda path: path.stat().st_mtime)[:-TABLES_KEPT]:
-        old.unlink(missing_ok=True)
+        if old.stat().st_mtime < time.time() - UNUSED:  # an export can need one for every clip
+            old.unlink(missing_ok=True)
     return name
 
 
@@ -198,10 +205,33 @@ def colour_steps(chain) -> str:
     return ','.join(step for step in chain.split(',') if step and step.split('=', 1)[0] not in SPATIAL)
 
 
-_known = {}
+def filter_steps(folder, name, chain, matrix) -> str:
+    """The steps of a filter for a video. The colours of a slow one come from its table, as in the preview, and take about half the work."""
+    if SLOW not in chain or colour_steps(chain) != chain:
+        return chain
+    import creator_composition as model
+    each, number = SIZE ** 3 * 3, list(model.VIDEO_FILTERS).index(name)
+    table = np.frombuffer(filter_tables(_run)[each * number:][:each], 'uint8').reshape(-1, 3) / 255
+    return steps(folder, table, matrix)
 
 
-def filter_tables(run) -> bytes:
+def _run(args, sent):
+    result = process.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', *args], input=sent, capture_output=True)
+    if result.returncode:
+        raise ValueError('The filters could not be read.')
+    return result.stdout
+
+
+_known, _LOCK = {}, threading.RLock()
+
+
+def filter_tables(run=_run) -> bytes:
+    """As ``_filter_tables``; two that ask at the same time get one answer."""
+    with _LOCK:
+        return _filter_tables(run)
+
+
+def _filter_tables(run) -> bytes:
     """The colours of every filter of ``creator_composition.VIDEO_FILTERS``, worked out by FFmpeg itself, one table after another.
 
     ``run(arguments, sent)`` runs FFmpeg and returns what it writes. Each table is SIZE ** 3 colours of three bytes.

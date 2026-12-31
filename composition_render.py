@@ -10,8 +10,10 @@ the graph labels stay the same from one render to the next:
 Every value comes from a studio that ``creator_composition.validate`` has already checked, and from
 layers that ``caption_layers.validate`` has already checked.
 """
+import ctypes
 from dataclasses import dataclass, replace
 import math
+import os
 from pathlib import Path
 import re
 
@@ -556,6 +558,8 @@ def _look(plan):
     if colour_table.changes_colours(grade):
         chain += ',' + colour_table.steps(plan.folder, colour_table.apply(colour_table.identity(), grade), plan.reads)
     effects = model.video_fx_chain(s) if plan.bake_fx else []
+    if effects and s['video_filter'] != 'none':
+        effects[0] = colour_table.filter_steps(plan.folder, s['video_filter'], effects[0], plan.reads)
     if grade.get('clarity'):
         effects.insert(1 if effects and s['video_filter'] != 'none' else 0, _clarity(plan, grade['clarity']))
     for effect in effects:
@@ -1244,15 +1248,42 @@ def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(
 ROOM = 2.5e9  # bytes; about what the clips of one FFmpeg run may take in memory
 
 
-def parts(studio, folder, size, fps=30, person=False):
-    """The stretches of the video, in seconds, that are drawn one after another, so that many clips do not fill the memory. Most videos are one.
+SHORT = 30  # seconds; a shorter video is not worth drawing in stretches at once
+EACH_NEEDS = 3e9  # bytes of free memory for each stretch that is drawn at once, for a frame of 1080 x 1920 (measured: about 1 GB)
+MOST_AT_ONCE = 3
+
+
+def _free_memory():
+    """Bytes of memory that no program uses now, or None where that is not known."""
+    if os.name != 'nt':
+        return None
+    status = (ctypes.c_uint64 * 8)()  # MEMORYSTATUSEX: the first eight bytes hold its own length and the share in use, and the third place the free memory
+    ctypes.cast(status, ctypes.POINTER(ctypes.c_uint32))[0] = ctypes.sizeof(status)
+    return status[2] if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+
+
+def at_once(size):
+    """How many stretches of a video this PC can draw at the same time. One run of FFmpeg keeps only a few of the processor's cores busy."""
+    free = _free_memory()
+    room = MOST_AT_ONCE if free is None else int(free / (EACH_NEEDS * size[0] * size[1] / (1080 * 1920)))
+    return max(1, min(MOST_AT_ONCE, (os.cpu_count() or 1) // 4, room))
+
+
+def parts(studio, folder, size, fps=30, person=False, together=1):
+    """The stretches of the video, in seconds, that are drawn by themselves, so that many clips do not fill the memory. Most videos are one.
 
     FFmpeg keeps some pictures for every clip until the run ends, and more for every change in which two clips are mixed (measured with FFmpeg 9).
+    A longer video gets at least as many stretches as are drawn ``together``, about equally long. A stretch always begins with a clip.
     """
     plan = _plan(studio, folder, size, fps)
     mixed = str(plan.settings.get('sequence_transition') or 'none') in XFADE_TRANSITIONS
-    most = max(4, int(ROOM / (plan.width * plan.height * 1.5 * (20 if mixed else 7) * (2 if person else 1))))
+    most = max(4, int(ROOM / together / (plan.width * plan.height * 1.5 * (20 if mixed else 7) * (2 if person else 1))))
     count = math.ceil(len(plan.segments) / most) or 1
+    if count < together and plan.duration >= SHORT:
+        starts = [segment['start'] for segment in plan.segments[1:]]
+        nearest = {min(starts, key=lambda start: abs(start - plan.duration * number / together)) for number in range(1, together)} if starts else ()
+        borders = [_picture_at(start, fps) / fps for start in sorted(nearest)]
+        return list(zip([0.0, *borders], [*borders, plan.duration]))
     borders = [_picture_at(plan.segments[number * len(plan.segments) // count]['start'], fps) / fps for number in range(1, count)]
     return list(zip([0.0, *borders], [*borders, plan.duration]))
 

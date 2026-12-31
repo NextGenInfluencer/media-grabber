@@ -1,6 +1,7 @@
 """Colour changes: the sums, the settings as text, the filters' tables, and that FFmpeg applies them."""
 import tests._isolation  # Must precede application imports.
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -79,7 +80,25 @@ class ColourTableTests(unittest.TestCase):
             np.testing.assert_allclose(self.exported(folder, clips=[clip]), [0.4, 0.6, 0.5], atol=0.03)
             for number in range(12):
                 colour_table.write(folder, [[number / 20] * 3])
-            self.assertLessEqual(len(list(folder.glob('colours_*.cube'))), colour_table.TABLES_KEPT)
+            self.assertGreater(len(list(folder.glob('colours_*.cube'))), 12, 'an export of many clips needs all of its tables')
+            for table in folder.glob('colours_*.cube'):
+                os.utime(table, (1, 1))
+            colour_table.write(folder, [[1, 1, 1]])
+            self.assertEqual(len(list(folder.glob('colours_*.cube'))), colour_table.TABLES_KEPT)
+
+    def test_a_slow_filter_looks_the_same_from_its_table(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder, slow = Path(name), []
+            source = ['-f', 'lavfi', '-i', 'testsrc2=s=320x568:r=1:d=1,format=gbrp,eq=saturation=0.6,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709']
+            for name, chain in model.VIDEO_FILTERS.items():
+                quick = colour_table.filter_steps(folder, name, chain, 'bt709')
+                if quick == chain:
+                    continue
+                slow.append(name)
+                shown = [np.frombuffer(run_ffmpeg([*source, '-vf', f'{steps},setparams=range=tv:colorspace=bt709,scale=in_color_matrix=bt709:out_range=pc,format=rgb24', '-frames:v', '1', '-f', 'rawvideo', '-'],
+                                                  cwd=folder), 'uint8').astype(int) for steps in (chain, quick)]
+                self.assertLess(np.abs(shown[0] - shown[1]).mean(), 2.5, name)
+            self.assertEqual(slow, ['cyberpunk', 'warm', 'cool', 'teal_orange', 'vaporwave', 'noir'])
 
 
 if __name__ == '__main__':

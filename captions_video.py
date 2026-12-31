@@ -3,6 +3,7 @@
 ``captions.register_captions`` registers them on the Captions Studio blueprint and hands over, as
 ``studio``, the pieces every route shares: the project store, the job runner and FFmpeg.
 """
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import json
 import os
@@ -39,7 +40,6 @@ from assets import hwaccel
 import saved_work
 
 
-TABLES_LOCK = threading.Lock()
 LOOKING = 'Looking for faces...'
 FINDING = 'Cutting out the person…'
 
@@ -493,14 +493,7 @@ def register_video_routes(bp, studio):
     @bp.get('/api/captions/colour-tables')
     def colour_tables():
         """What every filter does to every colour, for the preview. ``X-Filters`` names them in their order."""
-        def run(args, sent):
-            result = process.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', *args], input=sent, capture_output=True)
-            if result.returncode:
-                raise ValueError('The filters could not be read.')
-            return result.stdout
-        with TABLES_LOCK:
-            tables = colour_table.filter_tables(run)
-        return Response(tables, mimetype='application/octet-stream', headers={'X-Filters': ','.join(composition_model.VIDEO_FILTERS)})
+        return Response(colour_table.filter_tables(), mimetype='application/octet-stream', headers={'X-Filters': ','.join(composition_model.VIDEO_FILTERS)})
 
     @bp.get('/api/captions/<pid>/loudness')
     def loudness(pid):
@@ -561,8 +554,9 @@ def register_video_routes(bp, studio):
             export_saved(saved)
 
     def export_parts(windows, studio, f, output, look, after, has_audio, bitrate, encoder, progress):
-        """Export a video with very many clips in parts, which are then joined without encoding them again.
+        """Export a long video, or one with very many clips, in parts, which are then joined without encoding them again.
 
+        Several parts are drawn at once where the PC can do it, because FFmpeg keeps only a few cores busy with one.
         Returns the encoder, or None when the parts did not come out alike and cannot be joined.
         """
         heard, listed = f / (output.stem + '.wav'), f / (output.stem + '.txt')
@@ -570,22 +564,45 @@ def register_video_routes(bp, studio):
         try:
             ffmpeg(composition_render.sound_args(studio, f, heard.name, has_audio, look['layers'], look['layer_media'], (0, windows[-1][1])), f)
             after += f',{one_colour_mark(studio, f, heard.name, look)},setpts=PTS-STARTPTS'
-            for force_cpu in (False, True):
-                encoders, kinds = set(), set()
-                for (begin, end), file in zip(windows, files):
+            done, wanted, together = [0.0] * len(windows), process.cancellation_check(), composition_render.at_once(look['output_size'])
+
+            def draw(number, force_cpu):
+                begin, end = windows[number]
+
+                def reached(seconds):
+                    with telling:
+                        done[number] = min(seconds, end - begin)
+                        progress(sum(done))
+                with process.cancellation_scope(lambda: wanted() or failed.is_set()):
                     seen, drawing, _ = composition_render.check_args(studio, f, heard.name, (begin, end), **look)
-                    used = ffmpeg([*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{after}[out]', '-map', '[out]',
-                                   '-frames:v', str(round((end - begin) * look['fps'])), '-r', str(look['fps']), *encoder(force_cpu), '-pix_fmt', 'yuv420p', '-video_track_timescale', '90000', file.name],
-                                  f, progress=lambda seconds, begin=begin: progress(begin + seconds))
-                    encoders.add(used)
-                    kinds.add(re.sub(r'\d+ kb/s.*', '', layer_media.video_line(file)[1]))
-                if len(encoders) == 1:
-                    break  # otherwise the graphics card gave up in between, and the processor makes all of them
-            if len(encoders) > 1 or len(kinds) > 1:
+                    return ffmpeg([*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{after}[out]', '-map', '[out]',
+                                   '-frames:v', str(round((end - begin) * look['fps'])), '-r', str(look['fps']), *encoder(force_cpu), '-pix_fmt', 'yuv420p', '-video_track_timescale', '90000', files[number].name],
+                                  f, progress=reached)
+
+            def draw_all(numbers, force_cpu, together):
+                """The encoder that made each of these parts. When one fails the others stop too."""
+                with ThreadPoolExecutor(together) as pool:
+                    waiting = {pool.submit(draw, number, force_cpu): number for number in numbers}
+                    try:
+                        for one in as_completed(waiting):
+                            used[waiting[one]] = one.result()
+                    except BaseException:
+                        failed.set()
+                        for one in waiting:
+                            one.cancel()
+                        raise
+
+            used, failed, telling = {}, threading.Event(), threading.Lock()
+            draw_all(range(len(windows)), False, together)
+            if len(set(used.values())) > 1:  # the graphics card refused some of them, perhaps only because they came at once
+                draw_all([number for number, name in used.items() if name.startswith('lib')], False, 1)
+            if len(set(used.values())) > 1:
+                draw_all(range(len(windows)), True, 1)
+            if len(set(used.values())) > 1 or len({re.sub(r'\d+ kb/s.*', '', layer_media.video_line(file)[1]) for file in files}) > 1:
                 return None
             listed.write_text(''.join(f"file '{file.name}'\n" for file in files), encoding='utf-8')
             ffmpeg(['-f', 'concat', '-safe', '0', '-i', listed.name, '-i', heard.name, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-c:a', 'aac', '-b:a', bitrate, '-movflags', '+faststart', output.name], f)
-            return used
+            return used[0]
         finally:
             for file in (heard, listed, *files):
                 file.unlink(missing_ok=True)
@@ -722,7 +739,7 @@ def register_video_routes(bp, studio):
                             args = [*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{subtitles},setpts=PTS-STARTPTS,{scale_vf}[out]',
                                     '-map', '[out]', '-map', f'{number}:a:0', '-t', f'{clip:.3f}', '-r', str(fps)]
                         else:
-                            windows = composition_render.parts(studio, f, size, fps, bool(person))
+                            windows = composition_render.parts(studio, f, size, fps, bool(person), composition_render.at_once(size))
                             whole = composition_model.render_args(studio,f,temporary.name,has_audio,True,**look)
                             # Keep inputs, graph and maps; apply the chosen encoder below.
                             args = whole[:hwaccel.encoder_position(whole)]
