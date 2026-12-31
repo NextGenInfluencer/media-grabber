@@ -1265,8 +1265,10 @@ def _free_memory():
     return status[2] if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
 
 
-def at_once(size):
-    """How many stretches of a video this PC can draw at the same time. One run of FFmpeg keeps only a few of the processor's cores busy."""
+def at_once(size, duration):
+    """How many stretches of a video this PC should draw at the same time. One run of FFmpeg keeps only a few of the processor's cores busy."""
+    if duration < SHORT:
+        return 1
     free = _free_memory()
     room = MOST_AT_ONCE if free is None else int(free / (EACH_NEEDS * size[0] * size[1] / (1080 * 1920)))
     return max(1, min(MOST_AT_ONCE, (os.cpu_count() or 1) // 4, room))
@@ -1282,7 +1284,7 @@ def parts(studio, folder, size, fps=30, person=False, together=1):
     mixed = str(plan.settings.get('sequence_transition') or 'none') in XFADE_TRANSITIONS
     most = max(4, int(ROOM / together / (plan.width * plan.height * 1.5 * (20 if mixed else 7) * (2 if person else 1))))
     count = math.ceil(len(plan.segments) / most) or 1
-    if count < together and plan.duration >= SHORT:
+    if count < together:
         starts = [segment['start'] for segment in plan.segments[1:]]
         nearest = {min(starts, key=lambda start: abs(start - plan.duration * number / together)) for number in range(1, together)} if starts else ()
         borders = [_picture_at(start, fps) / fps for start in sorted(nearest)]

@@ -380,7 +380,7 @@ class RenderingTests(unittest.TestCase):
                 made.append(int(part[1]))
                 result.video_encoder = 'libx264' if made.count(1) == 1 and part[1] == '1' else 'h264_nvenc'
             return result
-        with patch.object(composition_render, 'SHORT', 1), patch.object(composition_render, 'at_once', return_value=3), patch.object(hwaccel, 'run_render', side_effect=refusing):
+        with patch.object(composition_render, 'at_once', return_value=3), patch.object(hwaccel, 'run_render', side_effect=refusing):
             alike(export())
         self.assertEqual(sorted(made), [0, 1, 1, 2])
         with patch.object(composition_render, 'ROOM', 1), patch.object(composition_render, 'sound_args', side_effect=composition_render.sound_args) as sound:
@@ -393,7 +393,7 @@ class RenderingTests(unittest.TestCase):
             if re.search(r'captioned_[0-9a-f]+_1\.mp4$', command[-1]):
                 return SimpleNamespace(returncode=1, stderr=b'No space left on device')
             return real(command, **more)
-        with patch.object(composition_render, 'SHORT', 1), patch.object(composition_render, 'at_once', return_value=3), patch.object(hwaccel, 'run_render', side_effect=failing):
+        with patch.object(composition_render, 'at_once', return_value=3), patch.object(hwaccel, 'run_render', side_effect=failing):
             self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
             self.assertEqual(self.wait(pid, 'error')['status'], media_export.NO_SPACE)
         self.assertEqual([path.name for path in folder.glob('.working_*')], [])
@@ -401,7 +401,8 @@ class RenderingTests(unittest.TestCase):
     def test_how_many_stretches_are_drawn_at_once(self):
         for cores, free, size, wanted in ((16, 12e9, (1080, 1920), 3), (16, 7e9, (1080, 1920), 2), (16, 12e9, (2160, 3840), 1), (4, 12e9, (1080, 1920), 1), (2, 1e9, (1080, 1920), 1), (12, None, (1080, 1920), 3)):
             with patch.object(composition_render.os, 'cpu_count', return_value=cores), patch.object(composition_render, '_free_memory', return_value=free):
-                self.assertEqual(composition_render.at_once(size), wanted, (cores, free, size))
+                self.assertEqual(composition_render.at_once(size, 60), wanted, (cores, free, size))
+                self.assertEqual(composition_render.at_once(size, 20), 1, 'not worth it')
         self.assertGreater(composition_render._free_memory() or 1e9, 1e8)
 
     GREEN = 60, 180, 70

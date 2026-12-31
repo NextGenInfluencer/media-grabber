@@ -536,7 +536,7 @@ def register_video_routes(bp, studio):
         if export_saved:
             export_saved(saved)
 
-    def export_parts(windows, studio, f, output, look, after, has_audio, bitrate, encoder, progress):
+    def export_parts(windows, together, studio, f, output, look, after, has_audio, bitrate, encoder, progress):
         """Export a long video, or one with very many clips, in parts, which are then joined without encoding them again.
 
         Several parts are drawn at once where the PC can do it, because FFmpeg keeps only a few cores busy with one.
@@ -547,7 +547,7 @@ def register_video_routes(bp, studio):
         try:
             ffmpeg(composition_render.sound_args(studio, f, heard.name, has_audio, look['layers'], look['layer_media'], (0, windows[-1][1])), f)
             after += f',{ONE_MARK},setpts=PTS-STARTPTS'
-            done, wanted, together = [0.0] * len(windows), process.cancellation_check(), composition_render.at_once(look['output_size'])
+            done, wanted = [0.0] * len(windows), process.cancellation_check()
 
             def draw(number, force_cpu):
                 begin, end = windows[number]
@@ -722,7 +722,8 @@ def register_video_routes(bp, studio):
                             args = [*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + ';[composed]' + ','.join([subtitles, 'setpts=PTS-STARTPTS', scale_vf, ONE_MARK]) + '[out]',
                                     '-map', '[out]', '-map', f'{number}:a:0', '-t', f'{clip:.3f}', '-r', str(fps)]
                         else:
-                            windows = composition_render.parts(studio, f, size, fps, bool(person), composition_render.at_once(size))
+                            together = composition_render.at_once(size, d['duration'])
+                            windows = composition_render.parts(studio, f, size, fps, bool(person), together)
                             whole = composition_model.render_args(studio,f,temporary.name,has_audio,True,**look)
                             # Keep inputs, graph and maps; apply the chosen encoder below.
                             args = whole[:hwaccel.encoder_position(whole)]
@@ -737,7 +738,7 @@ def register_video_routes(bp, studio):
                     progress = progress_reporter(d, 'Rendering five-second check…' if preview else 'Exporting captioned video…', clip)
                     completed_encoder = None
                     if composed and not preview and len(windows) > 1:
-                        completed_encoder = export_parts(windows, studio, f, temporary, look, f'{subtitles},{scale_vf}', has_audio, q_spec['audio_bitrate'], encoder, progress)
+                        completed_encoder = export_parts(windows, together, studio, f, temporary, look, f'{subtitles},{scale_vf}', has_audio, q_spec['audio_bitrate'], encoder, progress)
                     if completed_encoder is None:
                         completed_encoder = ffmpeg([*args, *encoder(), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', q_spec['audio_bitrate'], '-movflags', '+faststart', temporary.name], f,
                                                    progress=progress)
