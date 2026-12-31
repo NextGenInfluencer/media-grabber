@@ -788,7 +788,7 @@
             history.replaceState(null, '', window.location.pathname + window.location.search);  // once, not after every restart
             window.openAISetup();
         }
-        const {pack} = await api('/api/install_ai/resume', {method: 'POST'}).catch(() => ({}));  // an update that waited for this restart
+        const {pack} = await api('/api/install_ai/resume').catch(() => ({}));  // an update that waited for this restart
         if (pack) updatePack(pack, true);
         else if (!left.length) sayNewerPack();
     }

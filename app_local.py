@@ -2841,13 +2841,10 @@ def api_newer_ai_pack():
 _PACK_UPDATE_SETTING, _PACK_UPDATE_MINUTES = 'pack_update_after_restart', 10
 
 
-@app.route('/api/install_ai/resume', methods=['POST'])
+@app.route('/api/install_ai/resume', methods=['GET'])
 def api_resume_ai_update():
-    """The pack whose update waited for a restart, told once. The page cannot remember it: the app's own window ends with the app."""
+    """The pack whose update waits for this restart. The page cannot remember it: the app's own window ends with the app."""
     waiting = load_settings(APP_SETTINGS_FILE).get(_PACK_UPDATE_SETTING)
-    if waiting is None:
-        return jsonify(pack=None)
-    save_setting(APP_SETTINGS_FILE, _PACK_UPDATE_SETTING, None)
     fresh = isinstance(waiting, dict) and 0 <= time.time() - float(waiting.get('at') or 0) < _PACK_UPDATE_MINUTES * 60
     return jsonify(pack=waiting.get('pack') if fresh else None)
 
@@ -2863,6 +2860,8 @@ def api_install_ai():
     pack = data.get('pack') or None
     if pack is not None and pack not in load_packs(app.root_path)['packs']:
         return jsonify({"error": f"Unknown AI pack: {pack}"}), 400
+    if data.get('update') is True and load_settings(APP_SETTINGS_FILE).get(_PACK_UPDATE_SETTING):
+        save_setting(APP_SETTINGS_FILE, _PACK_UPDATE_SETTING, None)  # it is tried once, not after every restart
     blocked = old_driver(detect_gpu()) if pack == 'gpu' else None
     if blocked:
         return jsonify({"error": blocked}), 409
@@ -2993,7 +2992,7 @@ def restart_server():
         from assets.ai_setup import PACK_NAMES
         if pack not in PACK_NAMES:
             return jsonify(error=f'Unknown AI pack: {pack}'), 400
-        save_setting(APP_SETTINGS_FILE, _PACK_UPDATE_SETTING, {'pack': pack, 'at': time.time()})
+    save_setting(APP_SETTINGS_FILE, _PACK_UPDATE_SETTING, {'pack': pack, 'at': time.time()} if pack else None)
     def restart_task():
         time.sleep(0.5)
         print("Restarting server from UI...", flush=True)

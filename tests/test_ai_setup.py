@@ -318,13 +318,16 @@ class InstallerChecks(unittest.TestCase):
         worker.assert_not_called()
 
     def test_an_update_goes_on_after_the_restart(self):
-        resume = lambda: self.client.post('/api/install_ai/resume', headers=self.headers).json['pack']
+        resume = lambda: self.client.get('/api/install_ai/resume', headers=self.headers).json['pack']
+        update = lambda: self.client.post('/api/install_ai', json={'accept': True, 'pack': 'gpu', 'update': True}, headers=self.headers).status_code
         with patch.object(self.app.threading, 'Thread') as thread:
             restart = lambda body: self.client.post('/api/restart', json=body, headers=self.headers).status_code
             self.assertIsNone(resume())
             self.assertEqual((restart({'update_pack': 'x'}), thread.call_count), (400, 0))
             self.assertEqual(restart({'update_pack': 'gpu'}), 200)
-            self.assertEqual([resume(), resume()], ['gpu', None], 'once, not after every restart')
+            self.assertEqual([resume(), resume()], ['gpu', 'gpu'], 'a page that is closed right away does not lose it')
+            with patch.object(self.app, 'is_busy', return_value=True), patch.object(ai_setup, 'detect_gpu', return_value=NVIDIA_12GB):
+                self.assertEqual((update(), resume()), (409, None), 'tried once, not after every restart')
             restart({'update_pack': 'gpu'})
             with patch.object(self.app.time, 'time', return_value=self.app.time.time() + 3600):
                 self.assertIsNone(resume(), 'nobody waits for it any more')
