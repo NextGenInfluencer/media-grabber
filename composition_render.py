@@ -1194,10 +1194,12 @@ def sound_args(studio, folder, output, background_has_audio=False, layers=(), la
         _add_picture_inputs(plan, inputs)
     _, extra = add_layers(inputs, layers, layer_media or {}, folder, plan.width, plan.height, plan.fps, picture=False)
     graph = _sound_graph(plan, plan.assets['audio'].get('has_audio') is not False, has_clip_sound, _add_music_input(plan, inputs), extra)
+    looped = [word for index in (_looped(plan) if has_clip_sound else ()) for word in ('-map', f'{index}:v:0')]
+    beside = [*looped, '-c', 'copy', '-f', 'null', '-'] if looped else []  # the pictures only pass by; nothing is decoded
     if not window:
-        return [*inputs.args, '-filter_complex', ';'.join(graph), '-map', '[mix]', '-t', str(plan.duration), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', output]
+        return [*inputs.args, *beside, '-filter_complex', ';'.join(graph), '-map', '[mix]', '-t', str(plan.duration), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', output]
     graph.append(f'[mix]{cut_to(*window)}[part]')
-    return [*inputs.args, '-filter_complex', ';'.join(graph), '-map', '[part]', '-vn', '-c:a', 'pcm_s16le', output]
+    return [*inputs.args, *beside, '-filter_complex', ';'.join(graph), '-map', '[part]', '-vn', '-c:a', 'pcm_s16le', output]
 
 
 def cut_to(start, end):
@@ -1214,6 +1216,17 @@ def _left_late(plan, seconds):
         moved = [dict(one, start=one['start'] + seconds, source_start=one.get('source_start', 0) + seconds * _segment_speed(plan, one)) for one in others]
         moved[-1]['duration'] = max(0.05, moved[-1]['duration'] - seconds)
         plan.segments = [dict(first, duration=first['duration'] + seconds), *moved]
+
+
+def _looped(plan):
+    """The numbers of the inputs whose file starts again, and which hold a picture and a sound that is heard.
+
+    FFmpeg starts a file again when the longer of the two ends, but only looks at what is used. Picture and sound are made apart for a part
+    of a video, so each run has to look at the other one too, or they would drift apart with every turn.
+    """
+    if not plan.segments or not plan.settings['background_volume']:
+        return []
+    return [index for index, feed in enumerate(plan.feeds, start=1) if feed.again and plan.assets[feed.asset]['kind'] == 'video' and plan.assets[feed.asset].get('has_audio')]
 
 
 def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(), layer_media=None, matrix=None, person=None, plain=None, labels=None):
@@ -1245,6 +1258,7 @@ def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(
     picture += f',trim=start={max(0, window[0] - 0.0005):.4f}:end={window[1] - 0.0005:.4f}'
     mask = _person(plan, inputs, person) if person else []
     graph += with_person(picture + _look(plan), overlays, person, mask, (plan.width, plan.height), fps, matrix if layers else None, window[0])
+    graph += [f'[{index}:a]anullsink' for index in _looped(plan)]
     return inputs, ';'.join([*graph, '[bg]null[out]']), number
 
 

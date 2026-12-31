@@ -164,6 +164,31 @@ class ClipTimingTests(unittest.TestCase):
             self.assertLessEqual(len(different), 4, different)  # of a faster clip now and then the picture beside it is taken
             self.assertTrue(all(None not in pair and abs(pair[0] - pair[1]) == 1 for _, *pair in different), different)
 
+    def test_a_clip_that_starts_again_keeps_picture_and_sound_together_in_parts(self):
+        # The sound of a file is hardly ever exactly as long as its picture, and FFmpeg starts it again when the longer one ends.
+        for seconds in (1.6, 2.5):
+            with self.subTest(sound=seconds):
+                subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.folder / 'own.mp4'), '-filter_complex', f'[0:v]trim=duration=2[v];[0:a]atrim=duration={seconds}[a]', '-map', '[v]', '-map', '[a]',
+                                '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12', '-c:a', 'aac', str(self.folder / 'short.mp4')], check=True)
+                assets = {**self.assets, 'clip_short': dict(file='short.mp4', kind='video', has_audio=True, length=max(2, seconds))}
+                clips = [dict(asset='clip_short', duration=9, speed=1.0, source_start=start) for start in (0, 0.5)]
+                studio = comp.schema(assets, comp.validate({'end': 18, 'loop': True, 'shape': 'landscape', 'background_volume': 1, 'volume': 0, 'sequence': clips}, 27), {})
+                args = composition_render.render_args(studio, self.folder, 'x.mp4', True, output_size=SIZE)
+                whole = self.numbers([arg.replace('[mix]anull[aout]', '[mix]anullsink') for arg in args[:args.index('-map')]])
+                parts = []
+                for begin, end in ((0, 9), (9, 18)):
+                    inputs, graph, _ = composition_render.check_args(studio, self.folder, 'own.mp4', (begin, end), output_size=SIZE)
+                    parts += self.numbers([*inputs.args, '-filter_complex', graph.replace('[out]', '[timed]') + ';[timed]setpts=PTS-STARTPTS[out]'], '-r', '30', '-frames:v', '270')
+                self.assertEqual(len(parts), len(whole))
+                self.assertLessEqual(sum(one != other for one, other in zip(parts, whole)), 4)
+                self.assertGreater(whole.count(whole[0]), 2, 'it did start again')
+                sounds = []
+                for made in (composition_render.sound_args(studio, self.folder, 'part.wav', True, window=(0, 18)), [*args[:-1], 'whole.mp4']):
+                    subprocess.run([FFMPEG, '-v', 'error', '-nostdin', '-y', *made], cwd=self.folder, check=True)
+                    raw = subprocess.run([FFMPEG, '-v', 'error', '-i', made[-1], '-f', 'f32le', '-ac', '1', '-ar', '8000', '-'], cwd=self.folder, capture_output=True, check=True).stdout
+                    sounds.append(np.abs(np.frombuffer(raw, '<f4')[:140000]).reshape(-1, 400).max(axis=1) > 0.2)
+                self.assertLessEqual(int((sounds[0] != sounds[1]).sum()), 6, 'the beeps are where they were')
+
     def test_things_on_top_and_the_person_are_the_same_in_every_part(self):
         Image.new('RGB', (200, 200), '#30a060').save(self.folder / 'top.jpg')
         for name, colours in (('colours.mp4', 'testsrc2=s=384x216:r=30:d=27,format=rgb24,scale=out_color_matrix=bt709,format=yuv420p,setparams=colorspace=unknown'), ('top.mp4', 'testsrc=s=384x216:r=25:d=27')):
