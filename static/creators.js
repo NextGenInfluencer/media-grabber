@@ -325,7 +325,20 @@
     }
   }
 
+  /** The note that someone is writing now. Its field is never replaced: the cursor and the words would be lost. */
+  const writing = () => (document.activeElement?.matches('.creator-note') ? document.activeElement : null);
+  const later = new WeakSet();
+
+  /** Everything is drawn again as soon as the note is finished. */
+  function loadAfterNote(field) {
+    if (later.has(field)) return;
+    later.add(field);
+    field.addEventListener('blur', () => { later.delete(field); setTimeout(load, 300); }, { once: true });
+  }
+
   function render() {
+    const field = writing();
+    if (field) { drawBar(); loadAfterNote(field); return; }
     drawShort();
     drawBar();
     drawGrid();
@@ -338,7 +351,11 @@
   function setState(creator, state) {
     if (state) states.set(creator.id, state); else states.delete(creator.id);
     const current = creators.find(row => row.id === creator.id) || creator;
-    for (const old of copies(creator)) old.replaceWith(card(current, page.contains(old)));
+    for (const old of copies(creator)) {
+      const fresh = card(current, page.contains(old));
+      if (old.contains(writing())) for (const part of ['.creator-state', '.creator-foot']) old.querySelector(part).replaceWith(fresh.querySelector(part));
+      else old.replaceWith(fresh);
+    }
     drawBar();
   }
 
@@ -353,7 +370,6 @@
         const state = states.get(creator.id);
         if (state && !state.busy && !state.pending && !state.links) states.delete(creator.id);
       }
-      if (document.activeElement?.matches('.creator-note')) { document.activeElement.addEventListener('blur', () => setTimeout(load, 300), { once: true }); return; }
       render();
     } catch (error) {
       console.error('Could not load the saved creators', error);
