@@ -1229,10 +1229,11 @@ def _looped(plan):
     return [index for index, feed in enumerate(plan.feeds, start=1) if feed.again and plan.assets[feed.asset]['kind'] == 'video' and plan.assets[feed.asset].get('has_audio')]
 
 
-def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(), layer_media=None, matrix=None, person=None, plain=None, labels=None):
+def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(), layer_media=None, matrix=None, person=None, plain=None, labels=None, beside=False):
     """The FFmpeg inputs and the open graph for the picture between two seconds of a composition, and the number of the input that is its ``sound``.
 
     The picture comes out as ``[out]`` at its own time in the video, so that captions can be laid over it, and is the one the whole export shows there.
+    With ``beside`` the graph can also give ``[beside]``, a sound that nobody needs but that has to be written with the picture (``_looped``).
     With ``plain`` one clip follows the other without a change between them, and each clip is left that many seconds late (``_left_late``).
     """
     plan, inputs = _plan(studio, folder, output_size, fps), Inputs()
@@ -1258,7 +1259,9 @@ def check_args(studio, folder, sound, window, fps=30, output_size=None, layers=(
     picture += f',trim=start={max(0, window[0] - 0.0005):.4f}:end={window[1] - 0.0005:.4f}'
     mask = _person(plan, inputs, person) if person else []
     graph += with_person(picture + _look(plan), overlays, person, mask, (plan.width, plan.height), fps, matrix if layers else None, window[0])
-    graph += [f'[{index}:a]anullsink' for index in _looped(plan)]
+    if beside and _looped(plan):
+        # The clips' own sound goes along to the output, or FFmpeg would read the files far ahead of the pictures and keep all of them in memory.
+        graph += _clip_sound(plan)[:-1] + ['[bg_audio_raw]anull[beside]']
     return inputs, ';'.join([*graph, '[bg]null[out]']), number
 
 

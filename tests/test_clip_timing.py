@@ -177,8 +177,9 @@ class ClipTimingTests(unittest.TestCase):
                 whole = self.numbers([arg.replace('[mix]anull[aout]', '[mix]anullsink') for arg in args[:args.index('-map')]])
                 parts = []
                 for begin, end in ((0, 9), (9, 18)):
-                    inputs, graph, _ = composition_render.check_args(studio, self.folder, 'own.mp4', (begin, end), output_size=SIZE)
-                    parts += self.numbers([*inputs.args, '-filter_complex', graph.replace('[out]', '[timed]') + ';[timed]setpts=PTS-STARTPTS[out]'], '-r', '30', '-frames:v', '270')
+                    inputs, graph, _ = composition_render.check_args(studio, self.folder, 'own.mp4', (begin, end), output_size=SIZE, beside=True)
+                    self.assertIn('[beside]', graph)
+                    parts += self.numbers([*inputs.args, '-filter_complex', graph.replace('[out]', '[timed]').replace('anull[beside]', 'anullsink') + ';[timed]setpts=PTS-STARTPTS[out]'], '-r', '30', '-frames:v', '270')
                 self.assertEqual(len(parts), len(whole))
                 self.assertLessEqual(sum(one != other for one, other in zip(parts, whole)), 4)
                 self.assertGreater(whole.count(whole[0]), 2, 'it did start again')

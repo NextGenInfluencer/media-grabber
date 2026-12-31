@@ -444,6 +444,28 @@ class RenderingTests(unittest.TestCase):
                 self.assertGreater(len(colours), 170)
                 self.assertLess(np.abs(colours - self.GREEN).max(), 10, (line, colours[::15].round().tolist()))
 
+    def test_parts_with_a_clip_that_starts_again_join_without_a_gap(self):
+        ff = imageio_ffmpeg.get_ffmpeg_exe()
+        subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=406x720:r=30:d=1', '-f', 'lavfi', '-i', 'sine=frequency=500:d=1.3', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', str(self.root / 'loud.mp4')], check=True)
+        subprocess.run([ff, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '6', str(self.root / 'song.wav')], check=True)
+        pid = self.j(self.client.post('/api/captions', data={'audio': (io.BytesIO((self.root / 'song.wav').read_bytes()), 'song.wav'), 'shape': 'portrait', 'color': '#102040'}))['id']
+        project = self.wait(pid)
+        for files in ([(io.BytesIO((self.root / 'loud.mp4').read_bytes()), 'loud.mp4')], []):
+            known = [clip['asset'] for clip in project['studio']['settings']['sequence']]
+            clips = [dict(duration=3, source_start=0, speed=1, **(dict(asset=known[0]) if known else dict(upload_index=0))) for _ in range(2 if known else 1)]
+            settings = {**project['studio']['settings'], 'sequence': clips, 'loop': True, 'background_volume': 0.5}
+            self.assertLess(self.client.post(f'/api/captions/{pid}/composition', data=dict(revision=project['revision'], settings=json.dumps(settings), clip_files=files)).status_code, 300)
+            project = self.wait(pid)
+        real, made = hwaccel.run_render, []
+        with patch.object(composition_render, 'at_once', return_value=2), patch.object(hwaccel, 'run_render', side_effect=lambda command, **more: made.append(command) or real(command, **more)):
+            self.assertEqual(self.client.post(f'/api/captions/{pid}/render', json={'quality': 'draft', 'force_cpu': True}).status_code, 202)
+            done = self.wait(pid)
+        self.assertEqual(sum('[beside]' in command for command in made), 2, 'picture and sound are read together')
+        video = self.root / 'library' / 'Caption Projects' / pid / done['last_render']
+        listed = subprocess.run([ff, '-v', 'error', '-i', str(video), '-map', '0:v', '-c', 'copy', '-f', 'framecrc', '-'], capture_output=True, text=True, check=True).stdout
+        times = sorted(int(line.split(',')[2]) for line in listed.splitlines() if not line.startswith('#'))
+        self.assertEqual((len(times), times[0], set(np.diff(times).tolist())), (180, 0, {3000}))
+
     def test_when_the_video_engine_fails_the_person_reads_plain_words(self):
         pid, project = self.karaoke_project()
         for said, told in ((b'[Parsed_ass_3 @ 000001] Error while filtering: Invalid argument', captions.VIDEO_STOPPED), (b'av_interleaved_write_frame(): No space left on device', media_export.NO_SPACE)):

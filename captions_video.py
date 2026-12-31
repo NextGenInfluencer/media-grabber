@@ -557,8 +557,9 @@ def register_video_routes(bp, studio):
                         done[number] = min(seconds, end - begin)
                         progress(sum(done))
                 with process.cancellation_scope(lambda: wanted() or failed.is_set()):
-                    seen, drawing, _ = composition_render.check_args(studio, f, heard.name, (begin, end), **look)
-                    return ffmpeg([*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{after}[out]', '-map', '[out]',
+                    seen, drawing, _ = composition_render.check_args(studio, f, heard.name, (begin, end), beside=True, **look)
+                    beside = ['-map', '[beside]', '-c:a', 'pcm_s16le', '-ac', '1', '-ar', '8000', '-t', f'{end - begin:.4f}'] if '[beside]' in drawing else []
+                    return ffmpeg([*seen.args, '-filter_complex', drawing.replace('[out]', '[composed]') + f';[composed]{after}[out]', '-map', '[out]', *beside,
                                    '-frames:v', str(round((end - begin) * look['fps'])), '-r', str(look['fps']), *encoder(force_cpu), '-pix_fmt', 'yuv420p', '-video_track_timescale', '90000', files[number].name],
                                   f, progress=reached)
 
@@ -583,7 +584,9 @@ def register_video_routes(bp, studio):
                 draw_all(range(len(windows)), True, 1)
             if len(set(used.values())) > 1 or len({re.sub(r'\d+ kb/s.*', '', layer_media.video_line(file)[1]) for file in files}) > 1:
                 return None
-            listed.write_text(''.join(f"file '{file.name}'\n" for file in files), encoding='utf-8')
+            # How long each part's picture is has to be said, because a sound beside it can last a hair longer.
+            lengths = [round((end - begin) * look['fps']) / look['fps'] for begin, end in windows]
+            listed.write_text(''.join(f"file '{file.name}'\n" + f'duration {long:.6f}\n' for file, long in zip(files, lengths)), encoding='utf-8')
             ffmpeg(['-f', 'concat', '-safe', '0', '-i', listed.name, '-i', heard.name, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-c:a', 'aac', '-b:a', bitrate, '-movflags', '+faststart', output.name], f)
             return used[0]
         finally:
