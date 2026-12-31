@@ -449,7 +449,8 @@ def shape_filters(path, info, choices: Choices, wanted, cut, encoder, work_dir, 
             if cut:
                 say('Trimming clip...')
             look_at = os.path.join(work_dir, f'{uuid.uuid4().hex}_trimmed.mp4')
-            encoder.run(lambda: [imageio_ffmpeg.get_ffmpeg_exe(), '-y', *cut, '-i', path, *(['-vf', ','.join(turned)] if turned else []), '-an', *encoder.video('h264'), look_at])
+            # Graphics cards write no H.264 with 10 bits, which HDR videos have, and then the processor would do the whole export.
+            encoder.run(lambda: [imageio_ffmpeg.get_ffmpeg_exe(), '-y', *cut, '-i', path, '-vf', ','.join([*turned, 'format=yuv420p']), '-an', *encoder.video('h264'), look_at])
         return [*colours, *turned, face_follow_filter(look_at, work_dir, say, choices.who, choices.target_x) or SHAPES['crop_9_16'], *enlarge]
     shape = _box(choices) if choices.box else SHAPES.get(choices.resize or 'none')
     return [*colours, *turned, *([shape] if shape else []), *enlarge]

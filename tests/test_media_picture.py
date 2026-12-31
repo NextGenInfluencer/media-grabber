@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import imageio_ffmpeg
 from PIL import Image
@@ -184,6 +185,15 @@ class ExportTests(unittest.TestCase):
         subprocess.run([FFMPEG, '-y', '-i', str(self.video), '-vf', 'transpose=clock', '-an', str(standing)], check=True, capture_output=True)
         made = self.export(standing, format='mp4', autocrop='true', turn='270', tracking_mode='largest')
         self.assertEqual(self.colours(made)[1], (1080, 1920), 'it lies on its side after turning, so there is something to cut off')
+
+    def test_a_graphics_card_can_write_the_video_that_faces_are_looked_for_in(self):
+        deep = self.folder / 'deep.mp4'
+        subprocess.run([FFMPEG, '-y', '-i', str(self.video), '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p10le', str(deep)], check=True, capture_output=True)
+        for form in ({'trimStart': '0.2'}, {'turn': '180'}):
+            looked_at = []
+            with self.subTest(form), patch.object(media_tools, 'face_follow_filter', side_effect=lambda path, *_: looked_at.append(export_size.inspect(path))):
+                self.export(deep, format='mp4', autocrop='true', **form)
+            self.assertEqual(looked_at[0]['pixels'], 'yuv420p', 'they refuse 10 bits')
 
     def test_the_library_shows_every_sound_format(self):
         self.assertLessEqual({f'.{name}' for name in media_tools.SOUND_FORMATS}, app_local.GALLERY_EXTENSIONS)
