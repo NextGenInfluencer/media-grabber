@@ -35,7 +35,13 @@
     return { ...line, text: words.join(' '), words: words.map(word => ({ text: word, start: at, end: at += long * word.length / letters })) };
   }
 
-  if (typeof module !== 'undefined') module.exports = { short, corrected };
+  /** What stays on the page of an answer. Its ``lines`` are always what was said, also when a translation comes with them. */
+  const taken = answer => ({ original: answer.lines, lines: answer.translated ?? answer.lines, language: answer.language });
+
+  /** Is the clip longer than the part that was listened to? Both are [start, end] in seconds, null for the beginning or the end. */
+  const longer = ([from, to], [start, end]) => (from ?? 0) > (start ?? 0) + 0.05 || (to !== null && (end === null || end > to + 0.05));
+
+  if (typeof module !== 'undefined') module.exports = { short, corrected, taken, longer };
   if (typeof document === 'undefined') return;
 
   const $ = id => document.getElementById(id);
@@ -86,10 +92,17 @@
     $('captionStyle').classList.toggle('hidden', !$('convBurnSubtitles').checked);
     const wanted = $('convBurnSubtitles').checked || $('convExportSubtitles').checked || language.value !== 'none';
     $('captionsCheckRow').classList.toggle('hidden', !wanted || !video.currentSrc || video.closest('.hidden') !== null || $('converterForm').classList.contains('has-several'));
-    button.textContent = task ? T('Stop') : lines ? (needsTranslation() ? T('Translate the words') : T('Listen again')) : T('Check the words first');
+    button.textContent = task ? T('Stop') : lines ? (needsTranslation() && !isLonger() ? T('Translate the words') : T('Listen again')) : T('Check the words first');
     draw();
   }
   const needsTranslation = () => Boolean(lines) && language.value !== 'none' && language.value !== linesLanguage;
+
+  const trim = () => [$('trimStart').value, $('trimEnd').value];
+  /** Words outside the part that was listened to are not known, so there is something to listen to before anything is translated. */
+  function isLonger() {
+    const seconds = text => (text.trim() ? parseTimeToSec(text) : null);
+    return Boolean(lines) && longer(part.map(seconds), trim().map(seconds));
+  }
 
   function say(text, bad = false) {
     status.textContent = text;
@@ -122,12 +135,12 @@
     }));
   }
 
-  function take(answer) {
-    if (answer.language === 'none' || !original) original = answer.lines;
-    lines = answer.translated ?? answer.lines;
-    linesLanguage = answer.language;
+  function take(answer, listened) {
+    ({ original, lines, language: linesLanguage } = taken(answer));
+    if (listened) part = listened;
     say(T('Correct a word by typing over it. An empty line is left out.'));
     showLines();
+    trimmed();
   }
 
   /** Ask the app for the words, or for a translation of those that are here already. */
@@ -135,12 +148,12 @@
     if (task) { task.stopped = true; await fetch(`/api/cancel/${task.id}`, { method: 'POST' }); return; }
     if (root.captionsNeedSetup?.()) return;
     const mine = task = { id: generateUUID(), stopped: false }, body = new FormData($('converterForm'));
-    if (needsTranslation()) {
+    if (needsTranslation() && !isLonger()) {
       body.delete('files');
       body.set('captions', JSON.stringify(original));
     } else {
       root.addToolsFile(body);
-      part = [$('trimStart').value, $('trimEnd').value];
+      mine.part = trim();
     }
     body.set('translate_lang', language.value);
     body.set('task_id', mine.id);
@@ -158,7 +171,7 @@
           if (!line.startsWith('data: ') || task !== mine) continue;
           const answer = JSON.parse(line.slice(6));
           if (answer.error) throw new Error(answer.error);
-          if (answer.done) { ended = true; take(answer); } else say(translateMessage(answer.status));
+          if (answer.done) { ended = true; take(answer, mine.part); } else say(translateMessage(answer.status));
         }
       }
       if (!ended && task === mine) throw new Error(T('The connection to the app was lost.'));
@@ -182,16 +195,14 @@
       [lines, linesLanguage] = [original, 'none'];
       showLines();
     }
-    if (needsTranslation()) say(T('Press the button to translate the words, or export and it is done then.'));
+    if (isLonger()) trimmed();
+    else if (needsTranslation()) say(T('Press the button to translate the words, or export and it is done then.'));
     else if (lines) say(T('Correct a word by typing over it. An empty line is left out.'));
   });
   for (const id of ['trimStart', 'trimEnd']) $(id).addEventListener('input', trimmed);
-  /** Words outside the part that was listened to are not known. */
   function trimmed() {
-    if (!lines) return;
-    const seconds = text => (text.trim() ? parseTimeToSec(text) : null);
-    const [from, to] = part.map(seconds), [start, end] = [$('trimStart'), $('trimEnd')].map(field => seconds(field.value));
-    if ((from ?? 0) > (start ?? 0) + 0.05 || (to !== null && (end === null || end > to + 0.05))) say(T('The clip is longer now, and nobody has listened to the new part yet. Listen again to get its words.'), true);
+    if (isLonger()) say(T('The clip is longer now, and nobody has listened to the new part yet. Listen again to get its words.'), true);
+    if (lines && !task) sync();
   }
   $('converterForm').addEventListener('change', sync);
   for (const name of ['timeupdate', 'seeked']) video.addEventListener(name, draw);
