@@ -4,8 +4,8 @@
   'use strict';
 
   /** The controls that belong to a setup. The picture that is open, its trim and who was clicked do not. */
-  const FIELDS = ['convResize', 'convAutoCrop', 'convTrackingMode', 'convFormat', 'convCompress', 'convVideoFilter', 'convFilmGrain',
-    'convSharpen', 'convChromatic', 'convVignette', 'convAudioEffect', 'convNoiseCancel', 'convVoiceIsolation', 'convBurnSubtitles',
+  const FIELDS = ['convResize', 'convAutoCrop', 'convTrackingMode', 'convFormat', 'convPixels', 'convWidth', 'convHeight', 'convCompress', 'convVideoFilter', 'convFilmGrain',
+    'convSharpen', 'convChromatic', 'convVignette', 'convMute', 'convVolume', 'convAudioEffect', 'convNoiseCancel', 'convVoiceIsolation', 'convBurnSubtitles', 'convCaptionLook', 'convCaptionPlace',
     'convExportSubtitles', 'convTranslateLang'];
 
   /** A setup with everything this version knows. What is missing, or no longer exists, is as in Default. */

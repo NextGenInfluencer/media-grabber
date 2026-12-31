@@ -1066,10 +1066,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
                                 pop_tags=rf'\fscx{combined:g}\fscy{combined:g}\t(0,{peak_ms},\fscx{peak_pct:g}\fscy{peak_pct:g})\t({peak_ms},{rem_ms},\fscx{pop_percent}\fscy{pop_percent})'
                             else:
                                 pop_tags=rf'\fscx{combined:g}\fscy{combined:g}\t(0,{round((duration-elapsed)*1000)},\fscx{pop_percent}\fscy{pop_percent})'
+                    if is_box_active:  # the box is the contrast; a dark outline would run the letters together
+                        word_hl += r'&\bord0\shad0'
                     if is_lit and is_pop:
-                        parts.append(sep + r'{\c' + word_hl + '&' + pop_tags + '}' + w_esc + r'{\r}')
+                        parts.append(sep + r'{\c' + word_hl + ('' if is_box_active else '&') + pop_tags + '}' + w_esc + r'{\r}')
                     elif is_lit:
-                        parts.append(sep + r'{\c' + word_hl + '&}' + w_esc + r'{\r}')
+                        parts.append(sep + r'{\c' + word_hl + ('}' if is_box_active else '&}') + w_esc + r'{\r}')
                     elif is_pop:
                         parts.append(sep + '{' + pop_tags + '}' + w_esc + r'{\r}')
                     else:

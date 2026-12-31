@@ -1,0 +1,23 @@
+// Captions of Media Tools: the page shows the same words at once as the exported video (static/media_captions.js), in the looks of Captions Studio.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { short, corrected } = require('../static/media_captions.js');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+for (const { lines, shown } of JSON.parse(read('tests/fixtures/caption_chunks.json'))) {
+  const made = short(lines);
+  assert.deepEqual(made.map(cue => cue.text), shown);
+  made.slice(1).forEach((cue, number) => assert.ok(cue.start >= made[number].end - 1e-6));
+}
+const line = { start: 1, end: 3, text: 'to the show', words: [{ start: 1, end: 1.5, text: 'to' }, { start: 1.5, end: 2, text: 'the' }, { start: 2.2, end: 3, text: 'show' }] };
+assert.deepEqual(corrected(line, ' to  the snow ').words.map(word => [word.start, word.text]), [[1, 'to'], [1.5, 'the'], [2.2, 'snow']]);
+const more = corrected(line, 'to the very big show');
+assert.deepEqual([more.words.length, more.words[0].start, Math.round(more.words[4].end * 1000)], [5, 1, 3000]);
+assert.equal(corrected(line, '').text, '');
+
+// The looks are those of the editor, with heavier letters and larger.
+const script = read('static/captions.js'), start = script.indexOf('const presets={') + 'const presets='.length;
+const presets = new Function(`return ${script.slice(start, script.indexOf('};', start) + 1)}`)();
+for (const [name, look] of Object.entries(JSON.parse(read('static/caption_looks.json')))) assert.deepEqual({ ...look, font: '', size: 0 }, { ...presets[name], font: '', size: 0 }, name);
+console.log('Caption checks passed.');

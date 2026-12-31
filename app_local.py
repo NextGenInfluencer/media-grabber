@@ -67,6 +67,9 @@ import creators
 import export_size
 import hdr
 import instagram_stories
+import media_captions
+import media_export
+import media_join
 import media_setups
 import media_tools
 from media_tools import format_srt_timestamp, parse_time_seconds
@@ -424,7 +427,7 @@ def protect_local_service():
             abort(403)
         if request.method not in {'GET', 'HEAD'} and request.headers.get('X-Media-Token') != session.get('api_token'):
             abort(403)
-    if request.method == 'POST' and (request.path.startswith('/api/captions') or request.path in {'/api/download', '/api/convert', '/api/convert/upload', '/api/batch_clean', '/api/batch_clean_upload'}):
+    if request.method == 'POST' and (request.path.startswith('/api/captions') or request.path in {'/api/download', '/api/convert', '/api/convert/upload', '/api/convert/captions', '/api/batch_clean', '/api/batch_clean_upload'}):
         if globals().get('ai_installer_state', {}).get('is_installing') or globals().get('app_updater_state', {}).get('is_updating'):
             return jsonify(error='Wait for installation or update preparation to finish.'), 409
 
@@ -559,7 +562,7 @@ def index():
     session['authorized'] = True
     if not session.get('api_token'):
         session['api_token'] = uuid.uuid4().hex
-    return languages.page(render_template('index.html', version=APP_VERSION, api_token=session['api_token']))
+    return languages.page(render_template('index.html', version=APP_VERSION, caption_places=media_captions.PLACES, api_token=session['api_token']))
 
 
 @app.route('/texts.js')
@@ -638,9 +641,9 @@ def is_saved_media(path) -> bool:
 
 
 def measured_for_size(path, size=None, whole=True) -> dict:
-    """What the expected size depends on, with the samples a GIF or JPG needs."""
+    """What the expected size depends on, with the samples a GIF, JPG or WebP needs."""
     info = export_size.inspect(path, size, whole=whole)
-    for kind in ('gif',) if not info['picture'] else ('gif', 'jpg'):
+    for kind in ('gif', *export_size.STILLS) if info['picture'] else ('gif',):
         info[kind] = export_size.sample(path, info, kind)
     return info
 
@@ -675,9 +678,11 @@ def estimate_export():
         else:
             info = json.loads(form['info'])
         resize, follow = form.get('resize'), form.get('autocrop') == 'true'
+        picture = media_tools.read_picture(form)
         wanted = export_size.plan(info, output_format, form.get('compress'), resize=resize, follow=follow,
                                   start=parse_time_seconds(form.get('trimStart')), end=parse_time_seconds(form.get('trimEnd')),
-                                  grain=float(form.get('film_grain') or 0), larger=upscale.factor(form.get('upscale')))
+                                  grain=float(form.get('film_grain') or 0), larger=upscale.factor(form.get('upscale')),
+                                  turn=picture['turn'], box=picture['box'], size=picture['size'], mute=form.get('mute') == 'true', captions=form.get('burn_subtitles') == 'true')
         text = export_size.describe(info, wanted, output_format)
         video = None  # what making a video larger takes on this PC
         if wanted.get('larger') and not info['picture']:
@@ -690,6 +695,8 @@ def estimate_export():
             seconds = upscale.seconds_for(*wanted['shaped'], wanted['larger'])
             if seconds:
                 text += f' Takes {upscale.time_words(seconds)} on this PC.'
+    except media_tools.ChoiceError as exc:
+        return jsonify(error=str(exc)), exc.status
     except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
         return jsonify(error='The size could not be worked out.'), 400
     return jsonify(info=info, bytes=wanted['bytes'], selectable=wanted['selectable'], text=text, video=video)
@@ -755,6 +762,67 @@ def _log_export_error(exc):
         log.write(f"Conversion Error:\n{traceback.format_exc()}\n{getattr(exc, 'details', '')}\n")
 
 
+def _tools_stream(task_id, work, messages, work_dir, first):
+    """Run ``work`` beside the request and send what it puts into ``messages``, until one says done or error."""
+    def run():
+        increment_active_job()
+        try:
+            with cancellation_scope(lambda: cancel_flags.get(task_id, False)):
+                work()
+        except Exception as exc:
+            messages.put({'error': str(exc)})
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            cancel_flags.pop(task_id, None)
+            decrement_active_job()
+
+    def generate():
+        yield f"data: {json.dumps({'status': first})}\n\n"
+        threading.Thread(target=run, daemon=True).start()
+        while True:
+            try:
+                message = messages.get(timeout=10)
+            except queue.Empty:
+                yield ': working\n\n'
+                continue
+            yield f'data: {json.dumps(message)}\n\n'
+            if message.get('done') or message.get('error'):
+                break
+
+    return Response(generate(), mimetype='text/event-stream')
+
+
+@app.route('/api/convert/captions', methods=['POST'])
+def listen_for_captions():
+    """The words of one file, to check them before the export. With ``captions`` nobody listens again: they are only translated."""
+    task_id = request.form.get('task_id') or uuid.uuid4().hex
+    if task_id in cancel_flags:
+        return jsonify(error='This task is already running.'), 409
+    work_dir = tempfile.mkdtemp(prefix='.working-', dir=saved_work.export_dir(DEFAULT_SAVE_DIR, 'tools'))
+    try:
+        choices = media_tools.read_choices(request.form)
+        path = None if choices.lines is not None else _files_to_export(request.form, request.files.getlist('files'), work_dir)[0][1]
+    except media_tools.ChoiceError as exc:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        return jsonify(error=str(exc)), exc.status
+    messages: queue.Queue = queue.Queue()
+    cancel_flags[task_id] = False
+
+    def say(text):
+        messages.put({'status': text})
+
+    def work():
+        lines = choices.lines
+        if lines is None:
+            cut = media_export.part(choices.start, choices.end) if choices.start or choices.end is not None else []
+            lines = media_captions.moved(media_captions.listen(path, cut, work_dir, say), choices.start or 0)
+        answer = {'done': True, 'lines': lines, 'language': 'none', 'translated': None}
+        if choices.translate_to != 'none' and lines:
+            answer |= {'translated': media_captions.translated(lines, choices.translate_to, say), 'language': choices.translate_to}
+        messages.put(answer)
+    return _tools_stream(task_id, work, messages, work_dir, 'Starting...')
+
+
 @app.route('/api/convert', methods=['POST'])
 def convert_media():
     """Export one file or several with the same choices, one after another. A file that fails does not stop the rest."""
@@ -771,11 +839,22 @@ def convert_media():
         return jsonify(error=str(exc)), exc.status
     messages: queue.Queue = queue.Queue()
     total = len(files)
+    joins = total > 1 and request.form.get('join') == 'true'
     cancel_flags[task_id] = False
 
     def work():
-        saved, failed = [], []
-        for number, (name, path) in enumerate(files, 1):
+        saved, failed, note = [], [], None
+        if joins:
+            stem = f'{os.path.splitext(safe_media_name(files[0][0]))[0]} (joined)'
+            try:
+                saved.append(media_join.join(files, choices, output_dir, stem, work_dir, lambda text: messages.put({'status': text})))
+            except Exception as exc:
+                check_cancelled()
+                _log_export_error(exc)
+                messages.put({'error': str(exc)[:500]})
+                return
+            record_export(saved[-1], 'tools')
+        for number, (name, path) in enumerate([] if joins else files, 1):
             check_cancelled()
             prefix = f'[{number}/{total}] ' if total > 1 else ''
             messages.put({'status': f'{prefix}Processing {name}...'})
@@ -783,6 +862,7 @@ def convert_media():
                 saved.append(media_tools.export_file(path, choices, output_dir, f'{os.path.splitext(safe_media_name(name))[0]} (edited)',
                                                      work_dir, lambda text, prefix=prefix: messages.put({'status': prefix + text})))
                 record_export(saved[-1], 'tools')
+                note = media_tools.early_start(path, saved[-1], choices)
             except Exception as exc:
                 check_cancelled()  # Stop ends all of them.
                 _log_export_error(exc)
@@ -799,34 +879,9 @@ def convert_media():
             messages.put({'error': f'{len(failed)} file(s) failed. {details}'})
             return
         messages.put({'status': 'Saved to Exports > Media Tools', 'done': True, 'file_path': saved[-1], 'output_path': output_dir,
-                      'saved_count': len(saved), 'failed': failed, 'size': export_size.words(sum(map(os.path.getsize, saved)))})
+                      'saved_count': len(saved), 'failed': failed, 'note': note, 'size': export_size.words(sum(map(os.path.getsize, saved)))})
 
-    def run():
-        increment_active_job()
-        try:
-            with cancellation_scope(lambda: cancel_flags.get(task_id, False)):
-                work()
-        except Exception as exc:
-            messages.put({'error': str(exc)})
-        finally:
-            shutil.rmtree(work_dir, ignore_errors=True)
-            cancel_flags.pop(task_id, None)
-            decrement_active_job()
-
-    def generate():
-        yield f"data: {json.dumps({'status': 'Starting conversion...'})}\n\n"
-        threading.Thread(target=run, daemon=True).start()
-        while True:
-            try:
-                message = messages.get(timeout=10)
-            except queue.Empty:
-                yield ': working\n\n'
-                continue
-            yield f'data: {json.dumps(message)}\n\n'
-            if message.get('done') or message.get('error'):
-                break
-
-    return Response(generate(), mimetype='text/event-stream')
+    return _tools_stream(task_id, work, messages, work_dir, 'Starting conversion...')
 
 @app.route('/api/cancel_all', methods=['POST'])
 def cancel_all_jobs():
@@ -2024,7 +2079,7 @@ def postprocess_download(info, url, processing_options, report, prefix='', namer
     return final_path, problems
 
 
-GALLERY_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3'}
+GALLERY_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.wav', '.m4a', '.flac'}
 GALLERY_SKIP_FOLDERS = saved_work.INTERNAL_FOLDERS
 
 

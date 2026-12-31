@@ -2,12 +2,35 @@
 
 ## [v1.4.0] - Unreleased
 
+### Download screen
+- **What to do with a link is right under the link box.** Your downloads, with choices such as **Everything**, **Photos only** and **Pick posts**, now comes before your creators, so saving more creators no longer pushes the choices down.
+- Creators you haven't downloaded anything from have smaller cards, without the large empty box.
+
+### Media Tools
+- **Cut without losing anything.** Choose **Same file, only cut** under Format, and a trim takes a moment, because the picture and sound are not made again. The clip can start a little earlier than you chose, and the app says by how much.
+- **Join several files into one.** Open several files, tick **Join them into one file** and put them in order with the arrows. Pictures are shown for 3 seconds.
+- **Choose what a crop keeps.** Drag the box on the preview, for every shape that cuts the edges off. **Free crop** has no fixed shape.
+- **Rotate and mirror** videos and pictures. The preview shows the result.
+- **Captions, made for clips.** What was called Subtitles has six ready styles now, with big letters, a few words at a time and the spoken word lit up. Choose top, middle or bottom, and see them on the preview.
+- **Check the words first** shows what the app heard, so you can correct a wrong word before you export.
+- **An exact resolution:** 4K, 1080p, 720p, 480p, or your own width and height.
+- **More formats:** WebP for pictures, WebM and MOV (H.264) for videos, M4A and FLAC for sound.
+- **Remove the sound, or change its volume.**
+- Click the trim bar to jump to that moment.
+- The Library also shows WAV, M4A and FLAC files.
+- HDR videos from a phone get normal colours here too, also in saved frames and in H.264 copies of downloads.
+
 ### Captions Studio
 - **Follow a face with the whole video.** Under **Shape**, next to Fit, tick **Follow a face**, and the crop moves so that the person stays in the picture. You see it in the preview while you edit, and the exported video is the same.
 - Choose who to follow, as in Media Tools: the biggest face, someone you click on, the person on the left or on the right, both people, or two people stacked. For someone you click on, the picture is shown whole until you have clicked.
 - It works in every shape and with several clips. You can cut, move, speed up or reverse them afterwards. A tall video in a wide or square shape is followed up and down.
 - The app looks for faces once for each file. After that you can change who to follow at any time without waiting.
 - Stickers, blurs and hidden faces that follow a face stay on it when the crop moves. With two people stacked, check them where one clip changes into the next.
+- In the exported video, the word in a **Yellow box** or **Green box** no longer has a dark outline that made it hard to read. It looks as in the preview now.
+- **HDR videos from a phone get normal colours.** They used to come out grey and flat. The app converts them when you add them, as a video, a clip, a background or a layer. In a project from an earlier version, add the clip again.
+- A line of captions breaks at the same word in the exported video as in the preview.
+- A subtitle file that is longer than the video can be opened. Lines that start after the end of the video are left out, and the app says how many.
+- Greek words look the same in the preview and in the exported video with the fonts Reggae One and Noto Sans SC, and with your own fonts that have no Greek.
 
 ## [v1.3.1] - 2026-12-31
 

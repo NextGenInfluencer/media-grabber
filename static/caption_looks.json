@@ -1,0 +1,8 @@
+{
+  "hormozi_box": {"font": "TikTok Sans", "size": 7.68, "color": "#ffffff", "highlight": "#ffe600", "outline": 3.2, "outline_color": "#000000", "shadow": 2.5, "shadow_color": "#000000", "position": 78, "karaoke": true, "word_pop": true, "word_box": true, "animation": "bounce"},
+  "bold_pop": {"font": "TikTok Sans", "size": 7.8, "outline": 3.5, "position": 78, "background": false, "karaoke": true, "cumulative": false, "word_pop": true, "color": "#ffffff", "highlight": "#ffdc55"},
+  "opus_emerald": {"font": "TikTok Sans", "size": 7.2, "color": "#ffffff", "highlight": "#10b981", "outline": 3.0, "outline_color": "#05070b", "shadow": 2, "shadow_color": "#000000", "position": 80, "karaoke": true, "word_pop": true, "word_box": true, "animation": "pop"},
+  "mrbeast_bold": {"font": "TikTok Sans", "size": 8.16, "outline": 3.8, "position": 78, "background": false, "karaoke": true, "cumulative": false, "word_pop": true, "animation": "pop", "color": "#ffe600", "highlight": "#ffffff"},
+  "frosted_vlog": {"font": "Roboto", "size": 5.52, "outline": 0, "position": 86, "background": true, "karaoke": true, "cumulative": false, "word_pop": false, "animation": "fade", "color": "#f8f9fa", "highlight": "#a5f3fc"},
+  "clean": {"font": "Arial", "size": 6.0, "outline": 2, "background": false, "karaoke": false, "cumulative": false, "word_pop": false, "color": "#ffffff"}
+}

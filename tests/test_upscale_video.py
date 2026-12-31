@@ -52,8 +52,8 @@ class SumTests(unittest.TestCase):
 
     def test_rates_are_exact(self):
         for fps, exact in ((29.97, Fraction(30000, 1001)), (23.98, Fraction(24000, 1001)), (30.0, 30), (25.0, 25), (12.5, Fraction(round(12.5 * 1001), 1001))):
-            self.assertEqual(uv._rate(fps), exact)
-        self.assertLess(abs(float(uv._rate(29.97)) * 3600 - 30000 / 1001 * 3600), 0.01, 'no drift in an hour')
+            self.assertEqual(uv.exact_rate(fps), exact)
+        self.assertLess(abs(float(uv.exact_rate(29.97)) * 3600 - 30000 / 1001 * 3600), 0.01, 'no drift in an hour')
 
     def test_the_time_comes_from_this_pc(self):
         with patch.object(upscale, 'checked', return_value={'ok': True, 'start': 2}):

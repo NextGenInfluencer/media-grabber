@@ -20,8 +20,6 @@
 
 .creator-shots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .creator-shots > * { aspect-ratio: 4 / 5; border-radius: 6px; background: var(--mg-control); overflow: hidden; }
-.creator-shots.is-empty { display: flex; align-items: center; justify-content: center; min-height: 84px; border-radius: 6px; background: var(--mg-ground); }
-.creator-shots.is-empty > * { aspect-ratio: auto; background: none; }
 
 .creator-state { margin: 0; color: var(--mg-muted); font-size: 13px; overflow-wrap: anywhere; }
 .creator-state.is-bad { color: var(--mg-bad); }

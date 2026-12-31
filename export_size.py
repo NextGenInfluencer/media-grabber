@@ -20,22 +20,26 @@ import upscale_video
 
 SHARES = {'none': None, 'half': 0.5, 'quarter': 0.25, 'tenth': 0.1}  # None is "High quality"
 VIDEO_FORMATS = {'mp4', 'mp4_hevc', 'mov', 'mkv', 'avi', 'webm'}
-SOUND_FORMATS = {'mp3', 'wav'}
+SOUND_FORMATS = {'mp3', 'wav', 'm4a', 'flac'}
+STILLS = {'jpg': ['-q:v', '2'], 'webp': ['-quality', '90']}  # pictures that can be made to fit a size
 PICTURE_TYPES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.avif'}
 EFFICIENT_CODECS = {'hevc', 'vp9', 'av1', 'vvc'}
 
 PRORES_BITS = 3.1       # per pixel, measured with prores_ks profile 3
 MUCH_ENOUGH = 0.35      # bits per pixel; more is not visible in H.264
 TOO_THIN = 0.045        # bits per pixel below which a smaller picture looks better
+FOR_CAPTIONS = 0.03     # bits per pixel that sharp letters need on top, also when the video itself is very plain
 AT_LEAST = 0.012        # bits per pixel that encoders use even at their lowest rate, measured
 LEAST_SOUND = 32        # kbit/s
 GIF_FPS = 15
-GROWTH = {'gif': 1.85, 'jpg': 1.2}  # measured: bytes grow with the width to this power
+GROWTH = {'gif': 1.85, 'jpg': 1.2, 'webp': 1.2}  # measured: bytes grow with the width to this power
 SHORTEST_SIDE = 120     # a GIF or picture never gets smaller than this
 SMALLEST_VIDEO = 240
 CONTENT = 0.985         # the rest of a video file is the container
 TOLERANCE = 1.05
 MAX_TRIES = 4
+SIZES = {'2160': (3840, 2160), '1080': (1920, 1080), '720': (1280, 720), '480': (854, 480)}  # long and short side
+SIDES = (16, 8000)      # pixels a side of someone's own size may have
 
 
 def choice_of(value):
@@ -88,13 +92,13 @@ def _on_its_side(path):
 
 
 def sample(path, info, kind):
-    """Bytes of one full-size GIF frame, or of the JPG, measured on the file itself."""
+    """Bytes of one full-size GIF frame, or of the JPG or WebP, measured on the file itself."""
     if 'width' not in info:
         return None
     with tempfile.TemporaryDirectory(prefix='mg-size-') as folder:
         out = Path(folder) / f'sample.{kind}'
-        if kind == 'jpg':
-            _ffmpeg('-i', str(path), '-frames:v', '1', '-q:v', '2', str(out))
+        if kind in STILLS:
+            _ffmpeg('-i', str(path), '-frames:v', '1', *STILLS[kind], str(out))
             return out.stat().st_size if out.is_file() else None
         seconds = info.get('seconds') or 0
         # Clips often start still, so look at three places when the whole file is here.
@@ -109,11 +113,21 @@ def sample(path, info, kind):
         return sum(sizes) / len(sizes) if sizes else None
 
 
-def picture_size(info, resize, follow):
-    """Width and height after the Shape choice."""
+def boxed(length, share):
+    """Pixels of a side of the crop box. ``media_tools`` gives FFmpeg the same sum."""
+    return int(length * share / 2 + 0.1) * 2
+
+
+def picture_size(info, resize, follow, turn=0, box=None):
+    """Width and height after turning the picture, and after the Shape choice. ``box`` is (x, y, width, height) in shares."""
     width, height = info['width'], info['height']
+    if turn % 180:
+        width, height = height, width
     if follow and not info['picture']:
         resize = 'crop_9_16'
+    elif box:
+        width, height = boxed(width, box[2]), boxed(height, box[3])
+        return (min(width, height),) * 2 if resize == 'crop_1_1' else (width, height)
     kind, _, ratio = (resize or 'none').rpartition('_')[0].rpartition('_')
     side = (resize or 'none').rpartition('_')[2]
     if kind not in {'crop', 'pad', 'pad_blur'} or not (ratio.isdigit() and side.isdigit()):
@@ -124,15 +138,36 @@ def picture_size(info, resize, follow):
     return _even(min(width, height * shape)), _even(min(height, width / shape))
 
 
-def plan(info, output_format, choice, *, resize='none', follow=False, start=None, end=None, grain=0, larger=None):
-    """What to aim for. ``bytes`` is the expected size, or None when nobody can tell.
+def sized(width, height, size, step=1):
+    """Width and height for a chosen resolution. ``size`` is a name of SIZES, or someone's own (width, height).
+
+    A name keeps the shape and fits it in, lying or standing. Of the own sides, a missing one follows from the shape.
+    The sides are multiples of ``step``.
+    """
+    if size in SIZES:
+        longer, shorter = SIZES[size]
+        scale = min(longer / max(width, height), shorter / min(width, height))
+        sides = width * scale, height * scale
+    else:
+        wide, high = size
+        sides = wide or width * high / height, high or height * wide / width
+    # Half-way is down, so someone's own odd side becomes the even one below it.
+    return tuple(max(2, math.ceil(side / step - 0.5) * step) for side in sides)
+
+
+def plan(info, output_format, choice, *, resize='none', follow=False, start=None, end=None, grain=0, larger=None,
+         turn=0, box=None, size=None, mute=False, captions=False):
+    """What to aim for. The format 'copy' only cuts, see ``media_tools``. ``bytes`` is the expected size, or None when nobody can tell.
 
     ``target`` is set when the export has to be fitted to that size. ``scale`` is how much smaller
     the picture gets, and ``width`` and ``height`` are the result. For a GIF or JPG it is a first guess.
     ``larger`` is 2 or 4 for a picture that is upscaled: it then gets no size to fit, only its new
     width and height, and ``shaped`` holds the ones it had before. ``enlarged_from`` is the size of the
-    part that a crop to 9:16 cuts out, when that is smaller than the finished video.
+    part that a crop to 9:16 cuts out, when that is smaller than the finished video. ``size`` is a chosen
+    resolution (see ``sized``): the picture then has exactly that one, and ``resized`` holds it.
     """
+    if mute and output_format not in {'copy', *SOUND_FORMATS}:
+        info = {name: value for name, value in info.items() if name != 'audio_kbps'}
     choice = choice_of(choice)
     share = SHARES[choice]
     whole = info.get('seconds') or 0
@@ -140,18 +175,32 @@ def plan(info, output_format, choice, *, resize='none', follow=False, start=None
     original = info['size'] * (seconds / whole if whole else 1)
     result = {'choice': choice, 'bytes': None, 'target': None, 'seconds': seconds, 'original': original, 'selectable': True}
 
+    if output_format == 'copy':
+        sound = info.get('audio_kbps', 0) * 1000 / 8 * seconds if mute and 'width' in info else 0
+        return result | {'selectable': False, 'bytes': max(1, original - sound)} | {side: info[side] for side in ('width', 'height') if side in info}
     if output_format in SOUND_FORMATS:
-        rate = 40000 if output_format == 'mp3' else info.get('hz', 48000) * info.get('channels', 2) * 2
-        has_sound = seconds and 'audio_kbps' in info
+        hz, channels = info.get('hz', 48000), info.get('channels', 2)
+        rate = {'mp3': 40000, 'm4a': min(32000, hz * channels * 6 / 8)}.get(output_format, hz * channels * 2)
+        has_sound = seconds and 'audio_kbps' in info and output_format != 'flac'  # how far FLAC packs depends on the song
         return result | {'selectable': False, 'bytes': rate * seconds if has_sound else None}
     if 'width' not in info:
         if output_format in VIDEO_FORMATS and share and seconds:
             result['bytes'] = result['target'] = original * share
         return result
 
-    width, height = picture_size(info, resize, follow)
-    sides_cut = (follow or resize == 'crop_9_16') and not info['picture'] and width < info['width'] - 1
-    if sides_cut and width < VERTICAL[0] and output_format in VIDEO_FORMATS | {'mov_prores'}:
+    width, height = picture_size(info, resize, follow, turn, box)
+    before = width * height
+    size = None if larger else size
+    sides_cut = (follow or resize == 'crop_9_16') and not info['picture'] and width < info['height' if turn % 180 else 'width'] - 1
+    if size:
+        part = width, height
+        shape = re.fullmatch(r'crop_(\d+)_(\d+)', 'crop_9_16' if follow and not info['picture'] else resize or '')
+        if shape:  # 606 × 1080 is as close as even sides get to 9:16, and 1080 × 1920 is it
+            width = height * int(shape[1]) / int(shape[2])
+        width, height = sized(width, height, size, 2 if output_format in VIDEO_FORMATS | {'mov_prores'} else 1)
+        result['resized'] = True
+        result['stretched'] = max(width / part[0], height / part[1]) > 1.01
+    elif sides_cut and width < VERTICAL[0] and output_format in VIDEO_FORMATS | {'mov_prores'}:
         result['enlarged_from'] = (_even(width), _even(height))
         width, height = VERTICAL  # the size apps expect for a vertical video, as with black or blurred bars
     pixels = width * height
@@ -171,12 +220,15 @@ def plan(info, output_format, choice, *, resize='none', follow=False, start=None
 
     if output_format == 'mov_prores':
         return result | {'selectable': False, 'bytes': pixels * info['fps'] * seconds * PRORES_BITS / 8 or None}
-    if output_format in {'gif', 'jpg'}:
-        if output_format == 'jpg' and not info['picture']:
+    if output_format in GROWTH:
+        if output_format in STILLS and not info['picture']:
             return result | {'selectable': False}
+        if size:  # these are fitted by making the picture smaller, which would undo the resolution
+            result['selectable'], share = False, None
+            result['choice'] = 'none'
         if not (one := info.get(output_format)):
             return result
-        full = one * pixels / (info['width'] * info['height']) * (GIF_FPS * seconds if output_format == 'gif' and seconds else 1)
+        full = one * (pixels / (info['width'] * info['height'])) ** (GROWTH[output_format] / 2 if size else 1) * (GIF_FPS * seconds if output_format == 'gif' and seconds else 1)
         goal = (full if output_format == 'gif' else original) * (share or 1)
         if share is None or full <= goal:
             return result | {'bytes': full, 'full': full}
@@ -194,11 +246,14 @@ def plan(info, output_format, choice, *, resize='none', follow=False, start=None
         factor = 2 if newer and output_format not in {'mp4_hevc', 'webm'} else 1
         if grain:
             factor *= 2
+        if size:  # fewer pixels need less, and enlarged ones hold little that is new
+            factor *= (pixels / before) ** (0.75 if pixels < before else 0.5)
         most = pixels * info['fps'] * seconds * MUCH_ENOUGH / 8
-        result['bytes'] = result['target'] = min(original * factor, max(most, original * 0.1))
+        letters = pixels * info['fps'] * seconds * FOR_CAPTIONS / 8 if captions else 0
+        result['bytes'] = result['target'] = min(original * factor + letters, max(most, original * 0.1))
     else:
         # Nothing gets smaller than the lowest rate of the smallest picture, so promise that instead.
-        smallest = min(1, SMALLEST_VIDEO / min(width, height))
+        smallest = 1 if size else min(1, SMALLEST_VIDEO / min(width, height))
         least = max(20, pixels * smallest ** 2 * info['fps'] * AT_LEAST / 1000) + ('audio_kbps' in info) * LEAST_SOUND
         least = least * 1000 / 8 * seconds / CONTENT
         result['bytes'] = result['target'] = max(original * share, least)
@@ -217,7 +272,7 @@ def rates(info, wanted, target):
 
 def video_scale(info, wanted, width, height, output_format):
     """How much smaller the picture gets, because the rate is too low for the full one. 1 keeps it."""
-    if SHARES[wanted['choice']] is None:
+    if SHARES[wanted['choice']] is None or wanted.get('resized'):
         return 1
     video_kbps, _ = rates(info, wanted, wanted['target'])
     enough = TOO_THIN * (0.6 if output_format in {'mp4_hevc', 'webm'} else 1)
@@ -288,18 +343,22 @@ def describe(info, wanted, output_format):
         return (f'It will be {larger}, the largest the app makes.' if held else f'It will be {larger}.') + f' {before}{unused}'
     if output_format == 'png':
         return 'PNG keeps every detail, so its size cannot be chosen.' + (f' It will be {dimensions(wanted)[2:]}.' if 'width' in wanted else '')
-    if output_format == 'jpg' and not info['picture']:
+    if output_format in STILLS and not info['picture']:
         return f'Saves the first picture of the video{dimensions(wanted)}.'
     if not size:
         return 'The size of this file cannot be told in advance.'
     trimmed = info.get('seconds') and wanted['seconds'] < info['seconds'] - 0.05
     was, will_be = words(wanted['original']) + dimensions(info), words(size) + dimensions(wanted)
     before = f'This part of the original is {was}.' if trimmed else f'The original is {was}.'
-    line = (f'Roughly {will_be}.' if output_format in {'gif', 'jpg', 'mov_prores'} else f'About {will_be}.') + f' {before}'
+    line = (f'Roughly {will_be}.' if output_format in {*GROWTH, 'mov_prores'} else f'About {will_be}.') + f' {before}'
+    if wanted.get('resized') and output_format in GROWTH:
+        line += " With an exact resolution, the size of the file can't be chosen too."
     if output_format == 'gif' and share:
         line = f"Roughly {will_be}. At full size this GIF would be {words(wanted['full'])}."
     if wanted.get('enlarged_from') and wanted['width'] > wanted['enlarged_from'][0]:
         line += f" The part you keep is {dimensions(dict(zip(('width', 'height'), wanted['enlarged_from'])))[2:]}, so it is enlarged and doesn't get sharper."
+    if wanted.get('stretched'):
+        line += " It is enlarged, so it doesn't get sharper."
     if output_format == 'mov_prores':
         return line + ' ProRes files are always big.'
     if wanted.get('at_least') or wanted['target'] and size > wanted['target'] * 1.2:

@@ -8,8 +8,10 @@ import unittest
 import imageio_ffmpeg
 import numpy as np
 
+import app_local
 import export_size
 import hdr
+import media_tools
 
 # What is stored in the HDR clip, as HLG values, and what a normal video should show for it.
 STORED = np.array([[0.75, 0.75, 0.75], [0.5, 0.5, 0.5], [0.2, 0.2, 0.2], [0.62, 0.45, 0.35]])
@@ -93,6 +95,20 @@ class HdrTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             hdr.settle(clip, fails)
         self.assertEqual(sorted(path.name for path in self.folder.iterdir()), ['clip.mov', 'clip.mp4'])
+
+
+    def test_media_tools_and_saved_frames(self):
+        clip = Path(app_local.DEFAULT_SAVE_DIR) / 'phone clip.mov'
+        hdr_clip(clip)
+        self.addCleanup(clip.unlink)
+        for form in ({'format': 'mp4', 'resolution': 'none'}, {'format': 'mp4_hevc'}, {'format': 'webm'}):
+            with self.subTest(form=form), tempfile.TemporaryDirectory(dir=self.folder) as working:
+                saved = media_tools.export_file(str(clip), media_tools.read_choices(form), str(self.folder), form['format'], working)
+                self.assertIsNone(hdr.kind_of(saved))
+                np.testing.assert_allclose(stripes(saved), hdr.normal_colours(STORED, hdr.HLG) * 255, atol=6)
+        still = self.folder / 'still.png'
+        self.assertTrue(app_local.extract_first_frame(str(clip), str(still)))
+        np.testing.assert_allclose(stripes(still), hdr.normal_colours(STORED, hdr.HLG) * 255, atol=5)
 
 
 if __name__ == '__main__':
