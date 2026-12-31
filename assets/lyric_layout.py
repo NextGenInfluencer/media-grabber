@@ -1,5 +1,6 @@
 """Shared pixel layout for browser preview and ASS output."""
 import copy
+from functools import lru_cache
 import os
 import re
 import unicodedata
@@ -76,9 +77,12 @@ def balanced(text, widest, reach, air):
     return ''.join(letters)
 
 
+BUNDLED = Path(__file__).resolve().parents[1]/'static/fonts'
+
+
 def font_file(name, bundled, custom_dir, custom):
     if name in bundled:
-        return Path(__file__).resolve().parents[1]/'static/fonts'/bundled[name]
+        return BUNDLED/bundled[name]
     if name in custom:
         return Path(custom_dir)/custom[name]
     system = {'Arial':'arial.ttf','Verdana':'verdana.ttf','Georgia':'georgia.ttf',
@@ -109,21 +113,37 @@ def row_style(style, kind):
     return {**style, 'size': style['size']*ROMANIZED_SIZE, **own} if kind == 'romanized' else style
 
 
+@lru_cache(maxsize=256)
+def _opened(path, modified, size):
+    """A font at one size. Fitting a line asks for the same few sizes again and again, for every caption of a song."""
+    return ImageFont.truetype(path, size)
+
+
 def rows(cue, style, width, height, locate_font, resolve_runs, editor_preview=False, pick_font=lambda kind, text, font: font):
     looks = {kind: row_style(style, kind) for kind in ('original', *ROW_KINDS)}
     widths = {kind: width*style['box_width']/100 - 2*height*look['box_padding']/100 for kind, look in looks.items()}
     if min(widths.values()) < 1:
         raise ValueError('Reduce background padding or increase text box width to leave room for captions.')
 
-    def load_font(size, path):
-        try:
-            return ImageFont.truetype(str(path), max(1, round(size)))
-        except OSError:
-            return ImageFont.load_default(size=max(1, round(size)))
+    # The same words are measured dozens of times while a line is made to fit, so what was looked up once is kept for this caption.
+    fonts, found, lengths = {}, {}, {}
+
+    def load_font(size, name):
+        if (size,name) not in fonts:
+            try:
+                path=Path(locate_font(name))
+                fonts[size,name]=_opened(str(path), path.stat().st_mtime_ns, size)
+            except OSError:
+                fonts[size,name]=ImageFont.load_default(size=size)
+        return fonts[size,name]
 
     def measure(text, size, spacing, font):
-        length=sum(load_font(size,locate_font(run['font'])).getlength(run['text']) for run in resolve_runs(text,font))
-        return length + max(0, len(text)-1)*spacing
+        size=max(1, round(size))
+        if (text,font) not in found:
+            found[text,font]=resolve_runs(text,font)
+        if (text,font,size) not in lengths:
+            lengths[text,font,size]=sum(load_font(size,run['font']).getlength(run['text']) for run in found[text,font])
+        return lengths[text,font,size] + max(0, len(text)-1)*spacing
 
     def wrap(text, size, font, spacing, max_width):
         lines=[]
