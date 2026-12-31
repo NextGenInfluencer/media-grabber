@@ -94,8 +94,12 @@
     return box;
   }
 
+  /** Opens the creator's page on Instagram, TikTok or YouTube in the normal browser. */
+  const profileLink = (creator, props, ...children) =>
+    el('a', { href: creator.url, target: '_blank', rel: 'noreferrer', title: T('Open the profile'), ...props }, ...children);
+
   function picture(creator) {
-    const box = el('div', { class: 'creator-picture' });
+    const box = el('span', { class: 'creator-picture' });
     if (creator.picture) {
       const image = el('img', { src: `/api/creators/${creator.id}/picture?v=${creator.picture}`, alt: '' });
       image.addEventListener('error', () => image.replaceWith(siteIcon(creator)));
@@ -185,9 +189,9 @@
     const status = el('p', { class: `creator-state ${state.isNew ? 'is-new' : ''} ${state.bad ? 'is-bad' : ''} ${state.busy ? 'is-busy' : ''}`, role: 'status' }, state.text);
     if (state.login) status.insertAdjacentHTML('beforeend', window.loginActionsHtml());
     const node = el('article', { class: 'creator', 'data-id': creator.id },
-      el('div', { class: 'creator-top' }, picture(creator),
+      el('div', { class: 'creator-top' }, profileLink(creator, { class: 'creator-face', tabindex: '-1', 'aria-hidden': 'true' }, picture(creator)),
         el('div', { class: 'creator-who' },
-          el('a', { class: 'creator-name', href: creator.url, target: '_blank', rel: 'noreferrer', title: T('Open the profile') }, label(creator)),
+          profileLink(creator, { class: 'creator-name' }, el('span', {}, label(creator)), el('i', { class: 'fa-solid fa-arrow-up-right-from-square', 'aria-hidden': 'true' })),
           el('div', { class: 'creator-site' }, siteIcon(creator), creator.site_name)),
         picking ? el('label', { class: 'mg-check creator-pick' }, el('input', { type: 'checkbox', checked: picking.has(creator.id),
           'aria-label': T('Choose {name}', { name: label(creator) }),

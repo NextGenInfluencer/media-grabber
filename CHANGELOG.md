@@ -16,6 +16,7 @@
 - **Notes can be longer and have several lines,** so you remember who everyone is. Click a note to change it.
 - Icons on every card say what they do when you point at them. One is new: it opens that creator's files in the Library.
 - Add a creator by pasting the link of their profile.
+- A click on a creator's picture or name opens their profile in your browser.
 
 ## [v1.3.1] - 2026-12-31
 
