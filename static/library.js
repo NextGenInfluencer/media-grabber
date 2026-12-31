@@ -211,6 +211,7 @@
     let kinds = null; // The types of file that may be chosen, such as only songs. Nothing means every type.
     const state = { view: views[0][0], query: '', place: '', creator: '', post: '', type: '', allCreators: false, stack: null };
     let tiles = [], shown = PAGE, open = null, details = null, loadToken = 0;
+    let wanted = ''; // The folder of a creator to open with the next load.
 
     const search = el('input', { type: 'search', class: 'mg-input', placeholder: T('Search by name or creator'), autofocus: Boolean(choose),
       'aria-label': choose ? T('Search your saved files') : T('Search the library'),
@@ -668,6 +669,11 @@
         return;
       }
       if (token !== loadToken) return;
+      if (wanted) {
+        const file = files.find(item => item.category === 'download' && item.uploader && item.full_path.startsWith(wanted + separator(wanted)));
+        if (file) Object.assign(state, { creator: file.uploader, place: file.place });
+        wanted = '';
+      }
       // Nothing of the type that should show first: show the other files instead of an empty screen.
       if (kinds && state.type && !files.some(item => item.type === state.type && inView(item))) state.type = '';
       render();
@@ -680,6 +686,8 @@
       pickInto(list) { picked = list; if (list) render(); },
       /** Switch to another view; the next load shows it. */
       show(view) { if (view && view !== state.view) reset(view); },
+      /** Open the files of the creator whose downloads are in this folder; the next load shows them. */
+      showCreator(folder) { reset('downloads'); state.query = search.value = ''; wanted = folder; },
       /** Back to the first view with nothing typed, showing what is known until the next load is in. */
       restart(types = null, first = '') {
         kinds = types;
@@ -708,6 +716,7 @@
   };
   window.loadHistory = window.loadGallery;
   /** Open Library on one of its views, e.g. from the old #history link. */
+  window.showCreatorFiles = folder => { theLibrary()?.showCreator(folder); window.switchTab('gallery'); };
   window.showLibraryView = view => theLibrary()?.show(view);
 
   // ─── Choosing a saved file from another screen ───

@@ -1,6 +1,6 @@
-/* Saved creators on the Download screen. Colours and controls come from app_shell.css. */
+/* Saved creators, on the Download screen and on their own. Colours and controls come from app_shell.css. */
 .creators { margin-top: 40px; }
-.creators-head { display: flex; align-items: center; gap: 4px; min-height: 30px; margin-bottom: 12px; }
+.creators-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 30px; margin-bottom: 12px; }
 .creators-head h2 { margin: 0 auto 0 0; font-size: 18px; font-weight: 650; }
 .creators-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
 
@@ -13,7 +13,7 @@
 .creator-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .creator-site { overflow: hidden; color: var(--mg-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .creator-site i { margin-right: 6px; }
-.creator-note { width: calc(100% + 12px); height: 28px; margin: 2px 0 0 -7px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--mg-text); font: 400 13px/1.2 var(--mg-font); text-overflow: ellipsis; }
+.creator-note { display: block; width: calc(100% + 16px); min-height: 30px; max-height: 118px; margin: -6px -8px; padding: 5px 7px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--mg-text); font: 400 13px/1.45 var(--mg-font); resize: none; field-sizing: content; }
 .creator-note::placeholder { color: #9a9da5; opacity: 1; }
 .creator-note:hover { border-color: #4a4d54; }
 .creator-note:focus { border-color: var(--mg-text); outline: 0; background: var(--mg-ground); }
@@ -25,6 +25,50 @@
 .creator-state.is-bad { color: var(--mg-bad); }
 .creator-state.is-new { color: var(--mg-text); font-weight: 600; }
 .creator-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; }
-.creator-foot .push { margin-right: auto; }
 .creators-more { margin-top: 10px; }
 .creator-offer { align-self: flex-start; margin-top: 10px; }
+.creator .mg-btn.is-new, .creators .mg-btn.is-new, .creators-page .mg-btn.is-new { background: var(--mg-text); color: var(--mg-ground); font-weight: 600; }
+.creator.is-picked { outline: 2px solid var(--mg-text); }
+.creator-pick { align-self: flex-start; }
+
+/* ─── Icons that answer: each says what it does when pointed at, and moves when it is used ─── */
+.creator-tools { display: flex; gap: 2px; margin-left: auto; }
+.creator-tool { position: relative; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--mg-radius); background: none; color: var(--mg-muted); font-size: 14px; cursor: pointer; transition: background-color .12s ease, color .12s ease; }
+.creator-tool i { transition: transform .16s cubic-bezier(.3, 1.6, .6, 1); }
+.creator-tool:hover, .creator-tool:focus-visible { background: var(--mg-control); color: var(--mg-text); }
+.creator-tool:hover i { transform: scale(1.18); }
+.creator-tool:active i { transform: scale(.88); }
+.creator-tool.is-danger:hover { color: var(--mg-bad); }
+.creator-tool[aria-pressed="true"] { color: var(--mg-text); }
+.creator-tool:focus-visible { outline: 2px solid var(--mg-text); outline-offset: 1px; }
+.creator-tool::after { content: attr(data-tip); position: absolute; right: 50%; bottom: calc(100% + 6px); z-index: 5; padding: 5px 9px; border-radius: 6px; border: 1px solid #4a4d54; background: #101113; color: var(--mg-text); font: 500 12px/1.3 var(--mg-font); white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden; transform: translate(50%, 4px); transition: opacity .12s ease, transform .12s ease; }
+.creator-tool:nth-last-child(-n+2)::after { right: 0; transform: translate(0, 4px); }
+.creator-tool:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; transform: translate(50%, 0); }
+.creator-tool:nth-last-child(-n+2):is(:hover, :focus-visible)::after { transform: none; }
+.creator-tool.is-ringing i { animation: creator-ring .5s ease; }
+@keyframes creator-ring { 20% { transform: rotate(18deg); } 45% { transform: rotate(-14deg); } 70% { transform: rotate(8deg); } }
+.creator-state.is-busy::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border: 2px solid var(--mg-muted); border-top-color: transparent; border-radius: 50%; animation: creator-turn .8s linear infinite; }
+@keyframes creator-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .creator-tool, .creator-tool i, .creator-tool::after { transition: none; }
+  .creator-tool:is(:hover, :active) i { transform: none; }
+  .creator-tool.is-ringing i, .creator-state.is-busy::before { animation: none; }
+}
+
+/* ─── The Creators screen ─── */
+.creators-page { padding-bottom: 64px; }
+.creators-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.creators-add { display: flex; flex: 0 1 460px; gap: 6px; }
+.creators-auto { display: flex; align-items: center; gap: 10px; color: var(--mg-muted); font-size: 13px; }
+.creators-auto > span { white-space: nowrap; }
+.creators-page .mg-select { width: auto; }
+.creators-answer:empty { display: none; }
+.creators-answer { margin-top: 8px; }
+.creators-explain { max-width: 90ch; margin: 10px 0 24px; }
+.creators-find .lib-search { display: block; max-width: 460px; padding-bottom: 12px; }
+.creators-find .lib-search .mg-input { padding-left: 34px; border-color: transparent; background-color: var(--mg-panel); }
+.creators-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; margin-bottom: 16px; }
+.creators-filters, .creators-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.creators-bar .lib-segment { background: var(--mg-panel); }
+.creators-bar .mg-select { border-color: transparent; background-color: var(--mg-panel); }
+.creators-page.is-empty :is(.creators-find, .creators-bar) { display: none; }

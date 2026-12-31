@@ -5,6 +5,17 @@
 ### Download screen
 - **What to do with a link is right under the link box.** Your downloads, with choices such as **Everything**, **Photos only** and **Pick posts**, now comes before your creators, so saving more creators no longer pushes the choices down.
 - Creators you haven't downloaded anything from have smaller cards, without the large empty box.
+- **Several downloads at once.** Links to different sites download side by side, three at a time. **Settings**, **Downloads at the same time** changes that to 1, 2 or 5. Instagram and YouTube still go one link at a time each, with the same pauses, because they block a PC that asks too fast.
+
+### Creators
+- **A screen of their own.** All your creators, with search in names and notes, a filter for each site, and sorting. The Download screen keeps four of them, those with new posts first.
+- **The app looks for new posts by itself**, once a day while it is open, and shows them on the creator's card. It downloads nothing until you press **Download**. Choose twice a day, once a week or never on the Creators screen, and leave out one creator with the bell on their card.
+- Only posts that came after your newest download from them, or after its last look, count as new. It asks for one creator at a time with minutes in between, waits while you download from the same site, and leaves a site alone for six hours when it asks for a pause.
+- What was found stays on the card after a restart, until you download or skip it.
+- **Choose several creators** to check, download, remove, or leave out of the automatic checks together.
+- **Notes can be longer and have several lines,** so you remember who everyone is. Click a note to change it.
+- Icons on every card say what they do when you point at them. One is new: it opens that creator's files in the Library.
+- Add a creator by pasting the link of their profile.
 
 ## [v1.3.1] - 2026-12-31
 

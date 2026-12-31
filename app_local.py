@@ -36,11 +36,13 @@ import languages
 from flask import Flask, render_template, request, jsonify, Response, send_file, send_from_directory, abort, session
 import queue
 import random
+import socket
 import json
 import imageio_ffmpeg
 import asyncio
 import tempfile
 import shutil
+import contextlib
 from shazamio import Shazam
 import time
 import yt_dlp
@@ -55,6 +57,7 @@ from download_support import (FORMAT_ORDER, MAX_COOKIE_FILE_BYTES, YOUTUBE_BLOCK
                               read_json_with_recovery, reload_yt_dlp, wants_playlist, write_json_with_backup,
                               check_download_engines, download_engines_status,
                               update_download_engines, validate_engine_packages)
+import creator_watch
 import download_list
 import one_copy
 import own_subtitles
@@ -73,6 +76,7 @@ import quick_download
 import saved_work
 import upscale
 import upscale_video
+from turns import Turns
 from app_exit import CHOICES, ExitControl, load_choice, load_settings, save_choice, save_preferences, save_setting
 from assets import hwaccel
 from typing import Any, Optional, cast
@@ -982,6 +986,27 @@ def instagram_was_asked(login):
     _instagram_ready_at = time.monotonic() + random.uniform(*(INSTAGRAM_LOGIN_PAUSE if login else INSTAGRAM_PAUSE))
 
 
+# Downloads run side by side, and creators are checked meanwhile. These sites still get one question after another.
+ONE_AT_A_TIME = {'Instagram', 'YouTube'}
+turns = Turns()
+
+
+@contextlib.contextmanager
+def turn_at(url, report):
+    """The app's turn to ask a site. Everything else that wants to ask it waits, first come, first served."""
+    site = platform_folder(url)
+    if site not in ONE_AT_A_TIME:
+        yield
+        return
+    with turns.take(site, lambda: report(f'Waiting for something else that is using {site}...')):
+        yield
+
+
+def sites_to_ask(payload):
+    """The sites of a row in the download list that must not be asked by another row at the same time."""
+    return {platform_folder(link) for link in payload['url'].split()} & ONE_AT_A_TIME
+
+
 class HalfLoaded:
     """The files that a second copy of a post is being loaded into, as yt-dlp names them, so that Stop can delete exactly those."""
 
@@ -1127,7 +1152,7 @@ def start_download(data):
             opts = ydl_options(target_dir, url, job)
             half_loaded = None
             try:
-                with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
+                with contextlib.ExitStack() as being_written, yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
                     info = ydl.extract_info(url, download=False)
                     if not info:
                         raise RuntimeError('No downloadable media found at this URL')
@@ -1138,6 +1163,9 @@ def start_download(data):
                             raise AlreadySavedError(copies)
                     if info.get('_type', 'video') == 'video':
                         base, ext = os.path.splitext(ydl.prepare_filename(cast(Any, info)))
+                        # Two links can lead to one post, and then the second download finds the file of the first.
+                        being_written.enter_context(turns.take(os.path.normcase(os.path.abspath(base)), lambda: q.put(
+                            {"status": f"{prefix}Another download is saving this post. Waiting for it..."})))
                         endings = {ext, '.mp3' if quality == 'audio_only' else '.mp4'}
                         there = [base + ending for ending in endings if os.path.exists(base + ending)]
                         if there and not job.get('again') and '%(id)s' in opts['outtmpl']:
@@ -1207,16 +1235,17 @@ def start_download(data):
                 try:
                     songs = quality == 'audio_only' and wants_playlist(url)
                     place = os.path.join(output_root, playlist_music.MUSIC if songs else platform_folder(url))
-                    if stories:
-                        wait_for_instagram(lambda text: q.put({"status": text}))
-                        try:
-                            found, saved = instagram_stories.expand(url, place, browser, q.put, selected_urls, str(data.get('story_creator') or '') or None)
-                        finally:
-                            instagram_was_asked(True)
-                    else:
-                        found, saved = expand_collection(
-                            url, place, browser, q.put, mode=profile_mode, selected_urls=selected_urls,
-                            audio_only=quality == 'audio_only', playlist_folder=playlist_folder)
+                    with turn_at(url, lambda text: q.put({"status": text})):
+                        if stories:
+                            wait_for_instagram(lambda text: q.put({"status": text}))
+                            try:
+                                found, saved = instagram_stories.expand(url, place, browser, q.put, selected_urls, str(data.get('story_creator') or '') or None)
+                            finally:
+                                instagram_was_asked(True)
+                        else:
+                            found, saved = expand_collection(
+                                url, place, browser, q.put, mode=profile_mode, selected_urls=selected_urls,
+                                audio_only=quality == 'audio_only', playlist_folder=playlist_folder)
                     found = [{**job, 'place': place, 'of_profile': True} for job in found]
                     if found and found[0].get('playlist'):
                         playlist_music.remember_folder(url, os.path.join(place, found[0]['folder']))
@@ -1262,28 +1291,34 @@ def start_download(data):
                     approve_media_root(target_dir)
                     last_target_dir = target_dir
                     namer = None
+
+                    def say(text, prefix=prefix):
+                        q.put({"status": prefix + text})
                     if is_instagram_url(url):
                         def report(message, prefix=prefix):
                             q.put({**message, 'status': f"{prefix}{message['status']}"} if 'status' in message else message)
 
-                        if not job.get('post'):  # A post from a profile's list is saved without asking Instagram again.
-                            wait_for_instagram(lambda text, prefix=prefix: q.put({"status": prefix + text}))
-                        try:
-                            info = gallery_download(url, target_dir, browser, report, custom_name=custom_name,
-                                                    download_opts={**common_opts, 'format': format_choice(quality, combined=True)},
-                                                    post=job.get('post'), slides=job.get('slides'), creator=job.get('creator'),
-                                                    again=bool(job.get('again')), **({'kind_folder': job['kind_folder']} if job.get('kind_folder') else {}))
-                        finally:
+                        # A post from a profile's list is saved without asking Instagram again.
+                        with contextlib.nullcontext() if job.get('post') else turn_at(url, say):
                             if not job.get('post'):
-                                instagram_was_asked(bool(cookie_patch))
+                                wait_for_instagram(say)
+                            try:
+                                info = gallery_download(url, target_dir, browser, report, custom_name=custom_name,
+                                                        download_opts={**common_opts, 'format': format_choice(quality, combined=True)},
+                                                        post=job.get('post'), slides=job.get('slides'), creator=job.get('creator'),
+                                                        again=bool(job.get('again')), **({'kind_folder': job['kind_folder']} if job.get('kind_folder') else {}))
+                            finally:
+                                if not job.get('post'):
+                                    instagram_was_asked(bool(cookie_patch))
                     else:
-                        if is_youtube(url) and not cookie_patch:  # With a login, ydl_options sets a longer pause.
-                            wait_for_youtube(lambda text, prefix=prefix: q.put({"status": prefix + text}))
-                        try:
-                            info, namer = download_with_ytdlp(url, target_dir, prefix, job)
-                        finally:
-                            if is_youtube(url):
-                                youtube_was_asked()
+                        with turn_at(url, say):
+                            if is_youtube(url) and not cookie_patch:  # With a login, ydl_options sets a longer pause.
+                                wait_for_youtube(say)
+                            try:
+                                info, namer = download_with_ytdlp(url, target_dir, prefix, job)
+                            finally:
+                                if is_youtube(url):
+                                    youtube_was_asked()
                         if quality == 'audio_only':
                             for entry in media_entries(info):
                                 try:
@@ -1400,6 +1435,9 @@ def _run_listed_download(payload):
     for message in download_messages(payload):
         if message.get('instagram_pause'):
             downloads.stop_waiting(is_instagram_url, message['instagram_pause'])
+            creators.put_off('instagram')
+        elif str(message.get('error') or '').startswith(YOUTUBE_BLOCKED):
+            creators.put_off('youtube')
         yield message
 
 
@@ -1422,6 +1460,7 @@ def _update_download_tools(report, stopped):
 
 
 def update_and_reload_tools(packages=None):
+    watch.wait_until_quiet(60)  # a check of the app's own ends as soon as an update begins
     result = update_download_engines(packages=packages)
     if result.get('ok') and 'yt-dlp' in result.get('updated', {}):
         try:
@@ -1496,8 +1535,28 @@ def _cancel_listed_download(task_id):
         cancel_flags[task_id] = True
 
 
+DOWNLOADS_AT_ONCE = (1, 2, 3, 5)
+
+
+def downloads_at_once():
+    chosen = load_settings(APP_SETTINGS_FILE).get('downloads_at_once')
+    return chosen if chosen in DOWNLOADS_AT_ONCE else 3
+
+
 downloads = download_list.DownloadList(os.path.join(DEFAULT_SAVE_DIR, 'download_list.json'), _run_listed_download,
-                                       _cancel_listed_download, _nothing_may_start, _update_download_tools)
+                                       _cancel_listed_download, _nothing_may_start, _update_download_tools,
+                                       downloads_at_once, sites_to_ask)
+
+
+@app.route('/api/downloads/at_once', methods=['GET', 'POST'])
+def choose_downloads_at_once():
+    if request.method == 'POST':
+        count = (request.get_json(silent=True) or {}).get('count')
+        if count not in DOWNLOADS_AT_ONCE:
+            return jsonify(error='Choose 1, 2, 3 or 5.'), 400
+        save_setting(APP_SETTINGS_FILE, 'downloads_at_once', count)
+        downloads.start()
+    return jsonify(count=downloads_at_once())
 
 
 @app.route('/api/downloads', methods=['GET'])
@@ -1654,7 +1713,8 @@ def _creator_failure(e, url=''):
 
 @app.route('/api/creators', methods=['GET'])
 def list_creators():
-    return jsonify(creators.cards(DEFAULT_SAVE_DIR, load_history()))
+    in_list = [link for entry in downloads.entries() if entry['state'] in download_list.ACTIVE for link in entry['url'].split()]
+    return jsonify(creators.cards(DEFAULT_SAVE_DIR, load_history(), in_list))
 
 
 @app.route('/api/creators', methods=['POST'])
@@ -1716,7 +1776,10 @@ def edit_creator(creator_id):
         if request.method == 'DELETE':
             creators.remove(creator_id)
             return jsonify(success=True)
-        return jsonify(creators.set_note(creator_id, (request.get_json(silent=True) or {}).get('note')))
+        data = request.get_json(silent=True) or {}
+        if 'watch' in data:
+            return jsonify(creators.set_watch(creator_id, data['watch'] is True))
+        return jsonify(creators.set_note(creator_id, data.get('note')))
     except creators.CreatorError as e:
         return _creator_failure(e)
 
@@ -1731,6 +1794,101 @@ def creator_picture(creator_id):
         return _creator_failure(e)
     path = creators.picture_path(creator['id'])
     return send_file(path, mimetype='image/jpeg') if path.is_file() else ('', 404)
+
+
+def ask_about(creator, browser, check, say):
+    """``check()`` when it is this site's turn and its pause is over."""
+    site = creator['site']
+    with turn_at(creator['url'], say):
+        if site == 'instagram':
+            wait_for_instagram(say)
+        elif site == 'youtube':
+            wait_for_youtube(say)
+        try:
+            return check()
+        finally:
+            if site == 'instagram':
+                instagram_was_asked(str(browser or 'none') != 'none')
+            elif site == 'youtube':
+                youtube_was_asked()
+
+
+def _site_refuses(e, url):
+    """True when asking the same site about someone else would fail as well, or make it worse."""
+    return isinstance(e, (InstagramPauseError, LoginRequiredError)) or friendly_download_error(strip_ansi(e), url) == YOUTUBE_BLOCKED
+
+
+# --- Checks of the app's own ---
+
+def _watch_choice():
+    choice = load_settings(APP_SETTINGS_FILE).get('creator_checks')
+    return choice if choice in creator_watch.HOURS else creator_watch.DEFAULT
+
+
+def _others_go_first(site):
+    """Someone's own click, a download from the same site and an update come before a check of the app's own."""
+    return bool(_nothing_may_start() or creator_checks or exit_control.ending
+                or any(platform_folder(link) == creators.SITES[site] for links in list(running_links.values()) for link in links))
+
+
+def _may_ask_about(creator):
+    if _others_go_first(creator['site']):
+        return False
+    try:  # Without internet it waits, instead of telling about an error on every card.
+        socket.create_connection((urllib.parse.urlsplit(creator['url']).hostname, 443), timeout=5).close()
+    except OSError:
+        return False
+    return True
+
+
+def _check_by_itself(creator):
+    """Returns how many posts were not known before. A failure is told on the creator's card."""
+    browser = load_settings(PREFERENCES_FILE).get('setting_browser')  # the login chosen on the Download screen
+    subprocess.begin_job()
+    try:
+        with cancellation_scope(lambda: _others_go_first(creator['site'])):
+            return ask_about(creator, browser, lambda: creators.posts_since(
+                creator['id'], known_creator_posts(creator['site']), browser), lambda text: None)
+    except Exception as e:
+        if str(e) != 'Cancelled by user':
+            print(f"Could not check {creator['name']} for new posts: {strip_ansi(e)[:300]}", flush=True)
+            details = _creator_error(e, creator['url'])[0]
+            with contextlib.suppress(creators.CreatorError):  # removed meanwhile
+                creators.note_problem(creator['id'], {'text': details['error'][:300], 'login': details.get('login_required', False)},
+                                      whole_site=_site_refuses(e, creator['url']))
+        return 0
+    finally:
+        subprocess.end_job()
+        creators_changed()
+
+
+def _tell_new_posts(found):
+    """A message next to the clock, unless the app is on the screen, where the cards show it."""
+    if not exit_control.app_windows():
+        names = list(found)
+        exit_control.notify('New posts', f'New posts from {", ".join(names)}.' if len(names) < 4 else f'New posts from {len(names)} creators.')
+
+
+_creators_version = 0
+
+
+def creators_changed():
+    global _creators_version
+    _creators_version += 1
+
+
+watch = creator_watch.CreatorWatch(_watch_choice, creators.saved, _may_ask_about, _check_by_itself, _tell_new_posts)
+
+
+@app.route('/api/creators/checks', methods=['GET', 'POST'])
+def creator_check_choice():
+    """How often the app looks for new posts by itself."""
+    if request.method == 'POST':
+        choice = (request.get_json(silent=True) or {}).get('choice')
+        if choice not in creator_watch.HOURS:
+            return jsonify(error='Choose never, twice, day or week.'), 400
+        save_setting(APP_SETTINGS_FILE, 'creator_checks', choice)
+    return jsonify(choice=_watch_choice())
 
 
 @app.route('/api/creators/<creator_id>/check', methods=['POST'])
@@ -1758,13 +1916,16 @@ def check_creator(creator_id):
         increment_active_job()
         try:
             with cancellation_scope(stopped):
-                known = known_creator_posts(creator['site'], str(data.get('path') or '').strip())
-                found = creators.new_posts(creator_id, known, data.get('browser'), messages.put)
+                found = ask_about(creator, data.get('browser'), lambda: creators.new_posts(
+                    creator_id, known_creator_posts(creator['site'], str(data.get('path') or '').strip()), data.get('browser'), messages.put),
+                    lambda text: messages.put({'status': text}))
             messages.put({'done': True, **found})
         except Exception as e:
             if str(e) == 'Cancelled by user':
                 messages.put({'done': True, 'stopped': True})
             else:
+                if _site_refuses(e, creator['url']):
+                    creators.put_off(creator['site'])
                 messages.put({'done': True, **_creator_error(e, creator['url'])[0]})
         finally:
             cancel_flags.pop(task_id, None)
@@ -2659,6 +2820,7 @@ def heartbeat():
         register(str(page['id'])[:64], number, tab=page.get('tab') is True, place=page.get('place'))
         if page.get('page') == 'home' and not page.get('leaving'):
             answer['link'] = take_link_for_page()
+            answer['creators'] = _creators_version
     return jsonify(answer)
 
 @app.route('/api/close_choice', methods=['GET', 'POST'])
@@ -3084,6 +3246,7 @@ if __name__ == '__main__':
                         ('Open downloads folder', lambda: os.startfile(DEFAULT_SAVE_DIR))], tray_tip)
     shutil.rmtree(_uploads_dir(), ignore_errors=True)  # chosen before the app closed, and never exported
     downloads.start()  # links that were not finished when the app closed
+    watch.start()
     exit_control.own = own_window()
     atexit.register(exit_control.remove_icon)
     if "--no-browser" not in sys.argv:

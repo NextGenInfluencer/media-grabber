@@ -1,7 +1,7 @@
 """The list under "Your downloads".
 
-The app keeps it, not the page: links that wait survive a closed window, another screen and a restart. They are
-downloaded one after another, the oldest first. The page only draws what ``entries()`` reports.
+The app keeps it, not the page: links that wait survive a closed window, another screen and a restart. The oldest
+come first, and a few are downloaded side by side. The page only draws what ``entries()`` reports.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterable, Iterator
 from download_support import read_json_with_recovery, write_json_with_backup
 
 WAITING, RUNNING, DONE, FAILED, STOPPED = 'waiting', 'running', 'done', 'failed', 'stopped'
+ACTIVE = (WAITING, RUNNING)
 ENDED = (DONE, FAILED, STOPPED)
 KEEP_ENDED = 200     # older rows leave the list; the files and History stay
 KEPT_IN_FILE = ('id', 'number', 'payload', 'info', 'state', 'message', 'result')
@@ -35,14 +36,19 @@ class DownloadList:
     """``run(payload)`` downloads one entry and yields its messages; the last one has ``done`` or ``error``.
 
     ``cancel(id)`` stops the entry that runs, ``on_hold()`` is true while nothing may start, and
-    ``prepare(report, stopped)`` updates the download tools for an entry that asks for it.
+    ``prepare(report, stopped)`` updates the download tools for an entry that asks for it, while nothing else runs.
+    ``at_once()`` is how many entries may run side by side. ``alone(payload)`` names what an entry must have for
+    itself, such as a site that blocks a PC which asks too fast: entries that share a name never run together.
     """
 
     def __init__(self, path, run: Callable[[dict], Iterable[dict]], cancel: Callable[[str], Any],
-                 on_hold: Callable[[], bool] = lambda: False, prepare: Callable[[Callable, Callable], Any] = lambda report, stopped: None):
+                 on_hold: Callable[[], bool] = lambda: False, prepare: Callable[[Callable, Callable], Any] = lambda report, stopped: None,
+                 at_once: Callable[[], int] = lambda: 1, alone: Callable[[dict], set[str]] = lambda payload: set()):
         self._path = Path(path)
         self._run, self._cancel, self._on_hold, self._prepare = run, cancel, on_hold, prepare
+        self._at_once, self._alone = at_once, alone
         self._lock = threading.RLock()
+        self._look_again = threading.Event()   # an entry ended, so another may start
         self._worker: threading.Thread | None = None
         self._closing = False
         self.version = 1     # changes with every change, so the page only asks for what is new
@@ -168,65 +174,86 @@ class DownloadList:
     def _find(self, entry_id) -> dict | None:
         return next((entry for entry in self._entries if entry['id'] == entry_id), None)
 
-    # --- One after another ---
+    # --- Side by side ---
 
     def start(self) -> None:
         """Download what waits, if that is not going on already."""
         with self._lock:
-            if not self._closing and not (self._worker and self._worker.is_alive()) \
-                    and any(entry['state'] == WAITING for entry in self._entries):
+            self._look_again.set()
+            if not self._closing and not self._worker and any(entry['state'] == WAITING for entry in self._entries):
                 self._worker = threading.Thread(target=self._work, name='download-list', daemon=True)
                 self._worker.start()
 
     def close(self) -> None:
         """The app ends: what runs now is stopped, and goes on when the app is opened again."""
         self._closing = True
+        self._look_again.set()
+
+    def _needs(self, entry) -> set[str]:
+        """What the entry must have for itself. A link is never downloaded twice at the same time."""
+        return {*self._alone(entry['payload']), *entry['payload']['url'].split()}
 
     def _next(self) -> dict | None:
-        with self._lock:
-            waiting = [entry for entry in self._entries if entry['state'] == WAITING]
-            if not waiting or self._closing:
-                self._worker = None
-                return None
-            entry = min(waiting, key=lambda one: one['number'])
-            entry['state'], entry['message'] = RUNNING, 'Starting…'
-            self._changed()
-            return entry
+        """The oldest entry that can start now."""
+        running = [entry for entry in self._entries if entry['state'] == RUNNING]
+        if len(running) >= max(1, self._at_once()) or any(entry['payload'].get('update_tools') for entry in running):
+            return None
+        taken = set().union(*map(self._needs, running))
+        for entry in sorted((entry for entry in self._entries if entry['state'] == WAITING), key=lambda one: one['number']):
+            if entry['payload'].get('update_tools'):
+                return None if running else entry  # tools that are in use must not change
+            if not self._needs(entry) & taken:
+                return entry
+        return None
 
     def _work(self) -> None:
+        """Start entries until none waits. Each runs in a thread of its own."""
         while True:
-            while self._on_hold() and not self._closing:
-                time.sleep(0.5)
-            entry = self._next()
-            if entry is None:
-                return
-            result: dict = {}
-            try:
-                for message in self._messages(entry):
-                    if entry['stopping']:
-                        self._cancel(entry['id'])  # also when Stop was pressed before the download had really begun
-                    if message.get('error') or message.get('done'):
-                        result = message
-                    elif message.get('status') and not entry['stopping']:
-                        with self._lock:
-                            entry['message'] = message['status']
-                            self._changed(save=False)
-            except Exception as exc:
-                traceback.print_exc()
-                result = {'error': str(exc) or type(exc).__name__}
-            self._finish(entry, result or {'error': 'The download ended without an answer. Try again.'})
+            self._look_again.clear()
+            with self._lock:
+                if self._closing or not any(entry['state'] == WAITING for entry in self._entries):
+                    self._worker = None
+                    return
+                entry = None if self._on_hold() else self._next()
+                if entry:
+                    entry['state'], entry['message'] = RUNNING, 'Starting…'
+                    self._changed()
+            if entry:
+                threading.Thread(target=self._download, args=(entry,), name='download', daemon=True).start()
+            else:
+                self._look_again.wait(0.5)
+
+    def _download(self, entry) -> None:
+        result: dict = {}
+        try:
+            for message in self._messages(entry):
+                if entry['stopping']:
+                    self._cancel(entry['id'])  # also when Stop was pressed before the download had really begun
+                if message.get('error') or message.get('done'):
+                    result = message
+                elif message.get('status') and not entry['stopping']:
+                    with self._lock:
+                        entry['message'] = message['status']
+                        self._changed(save=False)
+        except Exception as exc:
+            traceback.print_exc()
+            result = {'error': str(exc) or type(exc).__name__}
+        self._finish(entry, result or {'error': 'The download ended without an answer. Try again.'})
+        self._look_again.set()
 
     def _messages(self, entry) -> Iterator[dict]:
         payload = dict(entry['payload'])
         if payload.pop('update_tools', False):
-            with self._lock:
-                entry['payload'].pop('update_tools')
-
             def report(text):
                 with self._lock:
                     entry['message'] = text
                     self._changed(save=False)
-            self._prepare(report, lambda: entry['stopping'] or self._closing)
+            try:
+                self._prepare(report, lambda: entry['stopping'] or self._closing)
+            finally:
+                with self._lock:
+                    entry['payload'].pop('update_tools')  # once is enough, and now others may start
+                self._look_again.set()
         if not entry['stopping']:
             yield from self._run(payload)
 

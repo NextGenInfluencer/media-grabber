@@ -1,7 +1,7 @@
 """Saved creators: a short list of profiles the person follows, and which posts they already have.
 
 Checking a creator lists their newest posts and compares them with every post downloaded before,
-so a post whose file was deleted afterwards is not offered again. Nothing is checked on its own.
+so a post whose file was deleted afterwards is not offered again. ``creator_watch`` checks them by itself.
 
 Files in the app's data folder::
 
@@ -31,7 +31,7 @@ from media_safety import MEDIA_EXTENSIONS, safe_media_name
 import profile_download
 import saved_work
 
-MAX_NOTE = 200
+MAX_NOTE = 500
 MAX_PICTURE_BYTES = 15 * 1024 * 1024
 PICTURE_SIZE = 320
 THUMBNAILS = 4
@@ -41,6 +41,7 @@ KNOWN_RUN = 5    # This many downloaded posts in a row: everything older was han
 PINNED = 3       # Pinned posts come first, whatever their age.
 FIRST_LOOK = 48  # The first check looks at least this far, for posts an interrupted download left out.
 MAX_OFFERS = 3
+MAX_SEEN = 1000   # ids of a creator's posts that a check has seen
 
 SITES = {'instagram': 'Instagram', 'tiktok': 'TikTok', 'youtube': 'YouTube'}
 _SHORTCODE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
@@ -192,7 +193,43 @@ def learn_profile_name(url: str, name: str | None) -> None:
 
 
 def set_note(creator_id: str, note: str) -> dict:
-    return update(creator_id, note=' '.join(str(note or '').split())[:MAX_NOTE])
+    lines = [' '.join(line.split()) for line in str(note or '').strip().splitlines()]
+    return update(creator_id, note='\n'.join(lines)[:MAX_NOTE])
+
+
+def set_watch(creator_id: str, watch: bool) -> dict:
+    """Whether this creator is part of the checks the app does by itself."""
+    return update(creator_id, watch=bool(watch), problem=None)
+
+
+def note_problem(creator_id: str, problem: dict, whole_site: bool = False) -> None:
+    """A check of the app's own failed: show why on the card, and try again only after a while.
+
+    ``whole_site``: the site refused, so its other creators wait as well.
+    """
+    with _lock:
+        creator, rows = get(creator_id), _load()
+        for row in rows:
+            if row['id'] == creator_id:
+                row['problem'] = problem
+            if row['id'] == creator_id or whole_site and row['site'] == creator['site']:
+                row['tried'] = time.time()
+        _save(rows)
+
+
+def put_off(site: str) -> None:
+    """A site asked for a pause, so the app does not look at its creators by itself for a while."""
+    with _lock:
+        rows = _load()
+        theirs = [row for row in rows if row['site'] == site]
+        for row in theirs:
+            row['tried'] = time.time()
+        if theirs:
+            _save(rows)
+
+
+def saved() -> list[dict]:
+    return _load()
 
 
 def remove(creator_id: str) -> None:
@@ -481,13 +518,30 @@ def _thumbnails(site: str, files: list[Path]) -> list[dict]:
     return chosen
 
 
-def cards(save_dir: str | os.PathLike, history: list[dict]) -> list[dict]:
+def _still_new(creator: dict, known: dict[str, set[str]]) -> dict | None:
+    """What the last check found and nobody downloaded or skipped since."""
+    found = creator.get('found') or {}
+    urls = [url for url in found.get('urls') or [] if not is_downloaded(url, known)]
+    return {'urls': urls, 'more': bool(found.get('more'))} if urls else None
+
+
+def cards(save_dir: str | os.PathLike, history: list[dict], in_list: Iterable[str] = ()) -> list[dict]:
+    """``in_list``: links that are being downloaded, which are not offered a second time."""
     rows = []
+    index = support.read_json_with_recovery(_posts_file(), dict, _is_post_index)
+    known = {site: set(index.get(site, [])) for site in SITES}
+    for url in in_list:
+        site = _site_of(url)
+        if site in known:
+            known[site] |= post_ids(site, url)
     for creator in _load():
         files = creator_files(creator, save_dir, history)
         picture = picture_path(creator['id'])
-        creator.pop('waiting', None)
-        rows.append({**creator, 'site_name': SITES[creator['site']], 'files': len(files),
+        new = _still_new(creator, known)
+        for internal in ('waiting', 'found', 'tried', 'seen'):
+            creator.pop(internal, None)
+        home = next((parent for parent in files[0].parents if parent.parent.name == SITES[creator['site']]), None) if files else None
+        rows.append({'watch': True, **creator, 'new': new, 'home': str(home) if home else None, 'site_name': SITES[creator['site']], 'files': len(files),
                      'folder': str(files[0].parent) if files else None,
                      'picture': int(picture.stat().st_mtime) if picture.is_file() else None,
                      'thumbnails': _thumbnails(creator['site'], files)})
@@ -592,6 +646,7 @@ def new_posts(creator_id: str, known: set[str], browser=None, report: Callable[[
     site, limit = creator['site'], LISTING_LIMITS[creator['site']]
     earlier = creator.get('waiting')
     fresh: dict[str, str] = {}
+    listed: list[str] = []
     more, checked = False, 0
     for feed in _feeds(creator, browser):
         read = run = 0
@@ -599,6 +654,7 @@ def new_posts(creator_id: str, known: set[str], browser=None, report: Callable[[
         def enough(url: str) -> bool:
             nonlocal checked, read, run
             ids = post_ids(site, url)
+            listed.extend(ids)
             checked, read = checked + 1, read + 1
             if checked % 12 == 0:
                 report({'status': f'Looking for new posts. {checked} checked so far…'})
@@ -615,6 +671,50 @@ def new_posts(creator_id: str, known: set[str], browser=None, report: Callable[[
     left = {url: times for url, times in (earlier or {}).items()
             if times < MAX_OFFERS and not post_ids(site, url) & (known | fresh.keys())}
     urls = [*fresh.values(), *left]
-    update(creator_id, last_checked=time.time(),
-           waiting={**{url: times + 1 for url, times in left.items()}, **dict.fromkeys(fresh.values(), 1)})
+    _keep_found(creator, urls, more, listed,
+                waiting={**{url: times + 1 for url, times in left.items()}, **dict.fromkeys(fresh.values(), 1)})
     return {'urls': urls, 'more': more}
+
+
+def posts_since(creator_id: str, known: set[str], browser=None) -> int:
+    """What the app looks for by itself: posts that came after the last look, or after the newest download.
+
+    Someone who saved one reel of a creator does not want to hear about every older post, so those do not count.
+    It reads less than ``new_posts``, and what it finds joins what waits on the card. Returns how many are new.
+    """
+    creator = get(creator_id)
+    site, limit = creator['site'], LISTING_LIMITS[creator['site']]
+    first_time = creator.get('seen') is None
+    settled = known | set(creator.get('seen') or ())
+    fresh: dict[str, str] = {}
+    listed: list[str] = []
+    more = False
+    for feed in _feeds(creator, browser):
+        newer: dict[str, str] = {}
+        read = run = 0
+
+        def enough(url: str) -> bool:
+            nonlocal read, run
+            ids = post_ids(site, url)
+            listed.extend(ids)
+            read += 1
+            if ids & settled:
+                run += first_time or read > PINNED  # later on, what is pinned was seen before
+            elif ids and not run:
+                newer[min(ids)] = url
+            else:
+                run += bool(ids)  # older than a post that is known
+            return run >= KNOWN_RUN or first_time and read >= FIRST_LOOK
+        feed(limit, enough)
+        if run or not first_time:  # Else nothing says where "new" begins: from now on this look does.
+            fresh.update((post, url) for post, url in newer.items() if post not in fresh)
+            more = more or bool(newer) and not run and read >= limit
+    before = creator.get('found') or {}
+    urls = [*fresh.values(), *(url for url in before.get('urls') or [] if not post_ids(site, url) & (known | fresh.keys()))]
+    _keep_found(creator, urls, more or bool(before.get('more')), listed)
+    return len(fresh)
+
+
+def _keep_found(creator: dict, urls: list[str], more: bool, listed: list[str], **changes) -> None:
+    seen = [*dict.fromkeys([*listed, *(creator.get('seen') or [])])][:MAX_SEEN]
+    update(creator['id'], last_checked=time.time(), problem=None, tried=None, seen=seen, found={'urls': urls, 'more': more}, **changes)
