@@ -217,10 +217,27 @@
     short.replaceChildren(
       el('div', { class: 'creators-head' }, el('h2', { id: 'creatorsTitle' }, T('Creators')), ...groupButtons(creators, T('Check all')).filter(Boolean)),
       el('div', { class: 'creators-list' }, ...visible.map(creator => card(creator, false))),
-      button(creators.length > FIRST ? T('Show all {count}', { count: creators.length }) : T('Open the Creators screen'), () => window.switchTab('creators'), 'is-quiet creators-more'));
+      button(creators.length > FIRST ? T('Show all {count}', { count: creators.length }) : T('Open the Creators screen'), openPage, 'creators-more'));
   }
 
   // ─── The Creators screen ───
+  const download = document.getElementById('section-downloader');
+  let cameFrom = 0; // how far the Download screen was scrolled
+
+  function openPage() {
+    cameFrom = download.scrollTop;
+    window.switchTab('creators');
+    page.closest('.screen').scrollTop = 0;
+    document.querySelector('.creators-back').focus({ preventScroll: true });
+  }
+
+  /** Back to the same place on the Download screen. */
+  window.leaveCreators = () => {
+    window.switchTab('downloader');
+    download.scrollTop = cameFrom;
+    short.querySelector('.creators-more')?.focus({ preventScroll: true });
+  };
+
   let bar, grid;
   const shown = () => sorted(matching(creators, view.query, view.site), view.order);
 
@@ -308,9 +325,6 @@
     drawShort();
     drawBar();
     drawGrid();
-    const badge = document.getElementById('creatorsNewBadge'), fresh = waiting(creators).length;
-    badge.textContent = fresh;
-    badge.classList.toggle('hidden', !fresh);
   }
 
   /** The cards of a creator: one on this screen, and one on the Download screen when they are among the first. */

@@ -56,6 +56,7 @@
 }
 
 /* ─── The Creators screen ─── */
+.creators-back { margin: -14px 0 10px -10px; }
 .creators-page { padding-bottom: 64px; }
 .creators-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .creators-add { display: flex; flex: 0 1 460px; gap: 6px; }

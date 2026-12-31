@@ -28,7 +28,7 @@ Paste one link or many. You see each one before you download it.
 - **A post link gets that post, and a profile link gets everything.** For less, **Pick posts** yourself. Instagram and TikTok profiles also offer **Photos only** and **All videos**, and Instagram has **Reels only**.
 - **Instagram profiles are sorted for you** into Reels, Photos and Carousels, with one folder for each carousel. A TikTok post with several photos gets its own folder too.
 - **Save the creators you follow,** from their profile or from one of their posts with **Save @name to Creators**. **Get new posts** downloads only what you don't have yet, and **Check all** does it for everyone on your list. You see how far a check is and can stop it, and the app asks first when there are more than 30 new posts. Once a day, while it is open, the app also looks by itself and shows what is new. It downloads nothing until you say so, and you can turn it off.
-- **A screen for your creators,** with search, notes that help you remember who everyone is, filters for each site, and tools for one creator or several.
+- **A screen for your creators,** opened with **Show all**, with search, notes that help you remember who everyone is, filters for each site, and tools for one creator or several.
 - **Several downloads at once.** Links to different sites download side by side. Instagram and YouTube go one at a time, because they block a PC that asks too fast.
 - **Pick the quality,** up to 4K where the site offers it. At the same size, the app takes the format that opens in most editors and phones.
 - **No double files.** Paste a link you already have, and the app shows you where the file is. **Download again** gets another copy.

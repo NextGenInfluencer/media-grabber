@@ -8,7 +8,7 @@
 - **Several downloads at once.** Links to different sites download side by side, three at a time. **Settings**, **Downloads at the same time** changes that to 1, 2 or 5. Instagram and YouTube still go one link at a time each, with the same pauses, because they block a PC that asks too fast.
 
 ### Creators
-- **A screen of their own.** All your creators, with search in names and notes, a filter for each site, and sorting. The Download screen keeps four of them, those with new posts first.
+- **A screen of their own.** Press **Show all** under Creators on the Download screen. It has all your creators, with search in names and notes, a filter for each site, and sorting. The Download screen keeps four of them, those with new posts first.
 - **The app looks for new posts by itself**, once a day while it is open, and shows them on the creator's card. It downloads nothing until you press **Download**. Choose twice a day, once a week or never on the Creators screen, and leave out one creator with the bell on their card.
 - Only posts that came after your newest download from them, or after its last look, count as new. It asks for one creator at a time with minutes in between, waits while you download from the same site, and leaves a site alone for six hours when it asks for a pause.
 - What was found stays on the card after a restart, until you download or skip it.

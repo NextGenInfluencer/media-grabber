@@ -7,7 +7,7 @@
 - **What to do with a link is right under the link box.** Saved creators come below it, so they no longer push the choices down.
 - Creators you haven't downloaded anything from have smaller cards.
 - **Several downloads at once.** Links to different sites download side by side. Instagram and YouTube still go one at a time.
-- **A Creators screen** with search, notes, filters and sorting, and tools for one creator or several.
+- **A Creators screen,** opened with **Show all** on the Download screen, with search, notes, filters and sorting, and tools for one creator or several.
 - **New posts are found by themselves.** Once a day, while the app is open, it looks at your creators and shows what is new. It downloads nothing until you say so, and you can turn it off.
 
 Download posts, reels, shorts, carousels and whole profiles, edit them, add captions with translation, and remove private details. Everything runs on your own PC.
