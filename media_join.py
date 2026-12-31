@@ -89,6 +89,8 @@ def _look(parts, choices: Choices) -> dict:
         kbps = max(2000, size[0] * size[1] * 30 * 0.1 / 1000)
     elif export_size.SHARES[plans[0]['choice']] is None:
         kbps = max(rate for rate, _ in known)
+        if any(info['picture'] for _, _, info in parts):  # a photo beside a very plain video needs more than that one, or it gets blotchy
+            kbps = max(kbps, size[0] * size[1] * 30 * 0.03 / 1000)
     else:
         kbps = sum(rate * seconds for rate, seconds in known) / sum(seconds for _, seconds in known)
     return {'plans': plans, 'size': size, 'rate': upscale_video.exact_rate(min(FASTEST, max(rates, default=30))), 'kbps': kbps}
