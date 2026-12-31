@@ -111,7 +111,7 @@ def _matrix(path) -> str:
     return 'bt709' if sides and min(map(int, sides.groups())) >= 720 else 'smpte170m'
 
 
-def _rate(fps: float) -> Fraction:
+def exact_rate(fps: float) -> Fraction:
     """29.97 as 30000/1001: a rounded rate would let the sound drift away in a long video."""
     exact = Fraction(round(fps * 1001), 1001)
     for base in (24, 30, 48, 60, 120):
@@ -128,7 +128,7 @@ def run(source, target, *, fps: float, seconds: float, cut: list[str], filters: 
     ``encode`` gives the arguments of the video encoder, and ``sound`` those of the sound.
     """
     ready = upscale._ready()
-    ffmpeg, rate = imageio_ffmpeg.get_ffmpeg_exe(), _rate(fps)
+    ffmpeg, rate = imageio_ffmpeg.get_ffmpeg_exe(), exact_rate(fps)
     shaped = ','.join([*filters, f'scale=trunc(iw*sar/2)*2:trunc(ih/2)*2:in_color_matrix={_matrix(source)}:out_range=pc', 'setsar=1', 'format=rgb24'])
     # The rate is set for the output: as a filter behind the others it loses the last picture.
     read = [ffmpeg, '-v', 'error', '-nostdin', *cut, '-i', str(source), '-map', '0:v:0', '-vf', shaped, '-fps_mode', 'cfr', '-r', str(rate)]

@@ -2795,6 +2795,21 @@
     "The width and height must be between {least} and {most} pixels.": "幅と高さは{least}から{most}ピクセルの間にしてください。",
     "Draw the crop box again.": "切り抜きの枠をもう一度決めてください。",
     "It is enlarged, so it doesn't get sharper.": "拡大されるので、くっきりはしません。",
-    "With an exact resolution, the size of the file can't be chosen too.": "解像度を指定すると、ファイルのサイズは選べません。"
+    "With an exact resolution, the size of the file can't be chosen too.": "解像度を指定すると、ファイルのサイズは選べません。",
+    "Join them into one file": "1つのファイルにつなげる",
+    "Same file, only cut (nothing is lost)": "同じファイル、カットだけ (劣化なし)",
+    "Takes a moment, because the picture and sound are not made again. Only Trim and Remove the sound are used. The clip can start a little earlier than you chose, because a video can only be cut at certain pictures.": "映像と音を作り直さないので、すぐ終わります。使われるのはカットと「音を消す」だけです。動画は決まった画像でしか切れないため、選んだ位置より少し早く始まることがあります。",
+    "The files are joined in this order. The first one sets the size, and others get black bars where they don't fit. Pictures are shown for 3 seconds. Trim, the crop box and captions are for one file.": "この順番でつなげます。大きさは最初のファイルで決まり、合わないファイルには黒い帯が付きます。画像は3秒間表示します。カット、切り抜きの枠、字幕はファイル1つのときだけ使えます。",
+    "Move up": "上へ",
+    "Move down": "下へ",
+    "Joining the files... {percent}%": "ファイルをつなげています... {percent}%",
+    "Cutting...": "カットしています...",
+    "To join files, choose a video or sound format under File.": "ファイルをつなげるには、「ファイル」で動画か音の形式を選んでください。",
+    "Join the files first, then add captions to the joined file.": "先にファイルをつなげてから、できたファイルに字幕を付けてください。",
+    "\"{name}\" has no sound. Take it out, or choose a video format.": "「{name}」には音がありません。外すか、動画の形式を選んでください。",
+    "\"{name}\" has no picture. Take it out, or choose a sound format.": "「{name}」には映像がありません。外すか、音の形式を選んでください。",
+    "Only videos and songs can be cut without encoding. Choose another format under File.": "この方法で切れるのは動画と曲だけです。「ファイル」で別の形式を選んでください。",
+    "It starts {seconds} seconds before your start, at the nearest full picture.": "選んだ開始より{seconds}秒早く、いちばん近い完全な画像から始まります。",
+    "Join {count} files": "{count}個のファイルをつなげる"
   }
 }

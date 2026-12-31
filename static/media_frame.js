@@ -45,8 +45,9 @@
   const shape = $('convResize'), playButton = $('previewPlay');
   let kind = '', box = null, boxShape = '';     // the box belongs to one value of the Shape choice
 
-  const turn = () => Number($('convTurn').value);
-  const isMirrored = () => $('convMirror').value === 'true';
+  const copies = () => $('convFormat').value === 'copy';     // only cut: the picture stays as it is
+  const turn = () => (copies() ? 0 : Number($('convTurn').value));
+  const isMirrored = () => !copies() && $('convMirror').value === 'true';
   const frame = () => (kind === 'image' ? $('imageFrame') : $('videoPreviewWrapper'));
   /** The size of the picture as it is shown, or null while nobody knows it. */
   function size() {
@@ -54,7 +55,7 @@
     if (!width || !height) return null;
     return turn() % 180 ? [height, width] : [width, height];
   }
-  const cropping = () => Boolean(size()) && shape.value.startsWith('crop_') && !$('convAutoCrop').checked
+  const cropping = () => Boolean(size()) && !copies() && shape.value.startsWith('crop_') && !$('convAutoCrop').checked
     && !$('converterForm').classList.contains('has-several');
   function lock() {
     const [, wide, high] = shape.value.match(/^crop_(\d+)_(\d+)$/) ?? [];
@@ -94,10 +95,12 @@
     if (area.parentElement !== frame()) frame().append(area);
     if (!box || boxShape !== shape.value) [box, boxShape] = [middle(lock()), shape.value];
     Object.assign(area.style, { left: `${place.left}px`, top: `${place.top}px`, width: `${place.width}px`, height: `${place.height}px` });
+    for (const [name, share] of Object.entries({ left: box.x, top: box.y, right: box.x + box.w, bottom: box.y + box.h })) area.style.setProperty(`--${name}`, `${share * 100}%`);
     Object.assign(boxView.style, { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` });
     area.classList.toggle('is-locked', Boolean(lock()));
     const [width, height] = size();
-    badge.textContent = `${Math.round(width * box.w)} × ${Math.round(height * box.h)}`;
+    const even = side => Math.floor(side / 2 + 0.1) * 2;       // as the app does it
+    badge.textContent = `${even(width * box.w)} × ${even(height * box.h)}`;
     // Untouched, a crop is the middle, which the app works out itself.
     const usual = middle(lock());
     const moved = ['x', 'y', 'w', 'h'].some(side => Math.abs(box[side] - usual[side]) > 0.0005);
@@ -174,7 +177,6 @@
     const place = $('trimTrack').getBoundingClientRect();
     video.currentTime = clamp((event.clientX - place.left) / place.width, 0, 1) * video.duration;
   });
-  $('convMute').addEventListener('change', () => { video.muted = $('convMute').checked; });
   $('convVolume').addEventListener('input', () => { video.volume = Math.min(1, $('convVolume').value / 100); });
 
   new ResizeObserver(layout).observe($('videoPreviewWrapper'));

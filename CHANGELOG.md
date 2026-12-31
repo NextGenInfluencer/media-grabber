@@ -6,6 +6,17 @@
 - **What to do with a link is right under the link box.** Your downloads, with choices such as **Everything**, **Photos only** and **Pick posts**, now comes before your creators, so saving more creators no longer pushes the choices down.
 - Creators you haven't downloaded anything from have smaller cards, without the large empty box.
 
+### Media Tools
+- **Cut without losing anything.** Choose **Same file, only cut** under Format, and a trim takes a moment, because the picture and sound are not made again. The clip can start a little earlier than you chose, and the app says by how much.
+- **Join several files into one.** Open several files, tick **Join them into one file** and put them in order with the arrows. Pictures are shown for 3 seconds.
+- **Choose what a crop keeps.** Drag the box on the preview, for every shape that cuts the edges off. **Free crop** has no fixed shape.
+- **Rotate and mirror** videos and pictures. The preview shows the result.
+- **An exact resolution:** 4K, 1080p, 720p, 480p, or your own width and height.
+- **More formats:** WebP for pictures, WebM and MOV (H.264) for videos, M4A and FLAC for sound.
+- **Remove the sound, or change its volume.**
+- Click the trim bar to jump to that moment.
+- The Library also shows WAV, M4A and FLAC files.
+
 ## [v1.3.1] - 2026-12-31
 
 ### Setting up subtitles and translation

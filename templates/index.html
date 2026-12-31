@@ -233,6 +233,10 @@
                         </div>
                         <div id="imageFrame" class="stage-frame is-picture"><img id="imagePreview" class="stage-image hidden" alt="Your picture"></div>
                         <p id="severalNote" class="mg-hint hidden">You see the first file. All files get the same choices, and each keeps its kind: a picture stays a picture. Trim, the crop box and "Someone I click on" are for one file at a time.</p>
+                        <div id="joinView" class="join hidden">
+                            <label class="mg-check"><input type="checkbox" id="joinFiles" name="join" value="true"><span>Join them into one file</span></label>
+                            <ol id="joinList" class="join-list hidden"></ol>
+                        </div>
                         <div id="compareView" class="compare hidden">
                             <div id="compareFrame" class="compare-frame" role="button" tabindex="0" aria-label="Zoom in or out">
                                 <img id="compareAfter" alt="The larger picture">
@@ -275,7 +279,7 @@
                                 </div>
                             </section>
 
-                            <section class="tool-group">
+                            <section class="tool-group" data-remakes>
                                 <h2>Shape</h2>
                                 <div class="mg-choices" id="aspectRatioChips" role="group" aria-label="Shape">
                                     <button type="button" class="mg-choice ratio-choice" data-ratio="none"><span class="ratio" style="--w:16px;--h:12px"></span>Original</button>
@@ -344,7 +348,7 @@
                                 </div>
                             </section>
 
-                            <section id="upscaleGroup" class="tool-group hidden">
+                            <section id="upscaleGroup" class="tool-group hidden" data-remakes>
                                 <h2>Upscale</h2>
                                 <div class="mg-choices" id="upscaleSizes" role="group" aria-label="Make it larger">
                                     <button type="button" class="mg-choice" data-upscale="off">Off</button>
@@ -372,6 +376,7 @@
                                 <div class="mg-field">
                                     <label for="convFormat">Format</label>
                                     <select id="convFormat" name="format" class="mg-select">
+                                        <option value="copy">Same file, only cut (nothing is lost)</option>
                                         <optgroup label="Video">
                                             <option value="mp4" selected>Works everywhere (H.264, MP4)</option>
                                             <option value="mp4_hevc">MP4, H.265 (smaller, newer devices)</option>
@@ -394,7 +399,8 @@
                                         </optgroup>
                                     </select>
                                 </div>
-                                <div class="mg-field">
+                                <p id="copyNote" class="mg-hint hidden">Takes a moment, because the picture and sound are not made again. Only Trim and Remove the sound are used. The clip can start a little earlier than you chose, because a video can only be cut at certain pictures.</p>
+                                <div class="mg-field" data-remakes>
                                     <label for="convPixels">Resolution</label>
                                     <select id="convPixels" name="pixels" class="mg-select">
                                         <option value="none" selected>As it is</option>
@@ -413,8 +419,8 @@
                                     <p id="pixelsNote" class="mg-hint hidden">Upscale sets the resolution now.</p>
                                 </div>
                                 <div class="mg-field">
-                                    <label for="convCompress">Quality and size</label>
-                                    <select id="convCompress" name="compress" class="mg-select" aria-describedby="convSizeHint">
+                                    <label for="convCompress" data-remakes>Quality and size</label>
+                                    <select id="convCompress" name="compress" class="mg-select" data-remakes aria-describedby="convSizeHint">
                                         <option value="none" selected>High quality</option>
                                         <option value="half">Half the size</option>
                                         <option value="quarter">A quarter of the size</option>
@@ -424,7 +430,7 @@
                                 </div>
                             </section>
 
-                            <details class="tool-group" data-tool="look">
+                            <details class="tool-group" data-tool="look" data-remakes>
                                 <summary><h2>Look</h2><span class="tool-value"></span></summary>
                                 <div class="mg-field">
                                     <label for="convVideoFilter">Filter</label>
@@ -449,8 +455,8 @@
                             <details class="tool-group" data-tool="sound">
                                 <summary><h2>Sound</h2><span class="tool-value"></span></summary>
                                 <label class="mg-check"><input type="checkbox" id="convMute" name="mute" value="true"><span>Remove the sound</span></label>
-                                <div class="slider"><label for="convVolume">Volume (%)</label><input type="range" id="convVolume" name="volume" min="10" max="300" step="10" value="100"><output for="convVolume">100</output></div>
-                                <div class="mg-field">
+                                <div class="slider" data-remakes><label for="convVolume">Volume (%)</label><input type="range" id="convVolume" name="volume" min="10" max="300" step="10" value="100"><output for="convVolume">100</output></div>
+                                <div class="mg-field" data-remakes>
                                     <label for="convAudioEffect">Effect</label>
                                     <select id="convAudioEffect" name="audio_effect" class="mg-select">
                                         <option value="none" selected>None</option>
@@ -465,11 +471,11 @@
                                         <option value="chorus">Chorus</option>
                                     </select>
                                 </div>
-                                <label class="mg-check"><input type="checkbox" id="convNoiseCancel"><span>Reduce background noise</span></label>
-                                <label class="mg-check"><input type="checkbox" id="convVoiceIsolation"><span>Make voices clearer</span></label>
+                                <label class="mg-check" data-remakes><input type="checkbox" id="convNoiseCancel"><span>Reduce background noise</span></label>
+                                <label class="mg-check" data-remakes><input type="checkbox" id="convVoiceIsolation"><span>Make voices clearer</span></label>
                             </details>
 
-                            <details class="tool-group" data-tool="subtitles">
+                            <details class="tool-group" data-tool="subtitles" data-remakes>
                                 <summary><h2>Subtitles</h2><span class="tool-value"></span></summary>
                                 <label class="mg-check"><input type="checkbox" id="convBurnSubtitles"><span>Draw subtitles on the video</span></label>
                                 <label class="mg-check"><input type="checkbox" id="convExportSubtitles"><span>Save a subtitle file (.srt)</span></label>
@@ -1575,10 +1581,11 @@
         function setSeveral(files) {
             severalFiles = files.length > 1 ? files : [];
             const several = severalFiles.length > 0;
+            document.getElementById('joinFiles').checked = false;
+            showJoin();
             converterForm.classList.toggle('has-several', several);
             document.getElementById('severalNote').classList.toggle('hidden', !several);
             document.getElementById('changeToolsFile').textContent = several ? T('Change files') : T('Change file');
-            document.getElementById('convSubmitBtn').textContent = several ? Tn(files.length, 'Export {count} file', 'Export {count} files') : T('Export');
             if (several) selectedFileName.querySelector('span.truncate').textContent = Tn(files.length, '{count} file', '{count} files');
             const who = document.getElementById('convTrackingMode');
             const click = who.querySelector('[value="custom_point"]');
@@ -1589,6 +1596,39 @@
             syncUpscale();
             if (several && who.value === 'custom_point') { who.value = 'largest'; who.dispatchEvent(new Event('change', { bubbles: true })); }
         }
+
+        const joining = () => severalFiles.length > 0 && document.getElementById('joinFiles').checked;
+
+        /** The files in the order they are joined in. */
+        function showJoin() {
+            const count = severalFiles.length, join = joining(), list = document.getElementById('joinList');
+            document.getElementById('joinView').classList.toggle('hidden', !count);
+            document.getElementById('convSubmitBtn').textContent = join ? Tn(count, 'Join {count} file', 'Join {count} files')
+                : count ? Tn(count, 'Export {count} file', 'Export {count} files') : T('Export');
+            document.getElementById('severalNote').textContent = join ? T('The files are joined in this order. The first one sets the size, and others get black bars where they don\'t fit. Pictures are shown for 3 seconds. Trim, the crop box and captions are for one file.')
+                : T('You see the first file. All files get the same choices, and each keeps its kind: a picture stays a picture. Trim, the crop box and "Someone I click on" are for one file at a time.');
+            list.classList.toggle('hidden', !join);
+            if (!join) { list.replaceChildren(); return; }
+            const button = (label, icon, index, step) => {
+                const node = Object.assign(document.createElement('button'), { type: 'button', className: 'mg-btn is-small is-quiet is-icon', title: label, disabled: !severalFiles[index + step] });
+                node.setAttribute('aria-label', label);
+                node.append(Object.assign(document.createElement('i'), { className: `fa-solid ${icon}` }));
+                node.onclick = () => {
+                    [severalFiles[index], severalFiles[index + step]] = [severalFiles[index + step], severalFiles[index]];
+                    showJoin();
+                    const moved = list.children[index + step].querySelectorAll('button');
+                    (moved[step < 0 ? 0 : 1].disabled ? moved[step < 0 ? 1 : 0] : moved[step < 0 ? 0 : 1]).focus();
+                };
+                return node;
+            };
+            list.replaceChildren(...severalFiles.map(({ name }, index) => {
+                const row = document.createElement('li');
+                row.append(Object.assign(document.createElement('span'), { className: 'truncate', textContent: name, title: name }),
+                    button(T('Move up'), 'fa-arrow-up', index, -1), button(T('Move down'), 'fa-arrow-down', index, 1));
+                return row;
+            }));
+        }
+        document.getElementById('joinFiles').addEventListener('change', showJoin);
 
         /** Put a file on the screen. ``kind`` is video, audio or image; ``source`` is what the preview shows. */
         function openInTools(name, kind, source) {
@@ -1781,6 +1821,12 @@
             for (const id of ['ownSize', 'ownSizeHint']) document.getElementById(id).classList.toggle('hidden', !own);
             document.getElementById('pixelsNote').classList.toggle('hidden', !larger || pixels.value === 'none');
             document.getElementById('convMute').disabled = soundOnly;
+            videoPreview.muted = document.getElementById('convMute').checked && !soundOnly;
+            const copies = convFormatEl.value === 'copy';
+            converterForm.classList.toggle('is-copy', copies);
+            document.getElementById('copyNote').classList.toggle('hidden', !copies);
+            syncTrackingUI();
+            window.mediaFrame.layout();
         }
         document.getElementById('convPixels').addEventListener('change', syncResolution);
 
@@ -1988,7 +2034,7 @@
             const ticked = (id, name) => (document.getElementById(id).checked ? name : '');
             const summaries = {
                 look: [label('convVideoFilter'), amount('convFilmGrain', T('grain')), amount('convSharpen', T('sharpen')), amount('convChromatic', T('glitch')), ticked('convVignette', T('dark corners'))],
-                sound: [ticked('convMute', T('no sound')), Number(document.getElementById('convVolume').value) === 100 ? '' : T('volume {percent}%', { percent: document.getElementById('convVolume').value }), label('convAudioEffect'), ticked('convNoiseCancel', T('less noise')), ticked('convVoiceIsolation', T('clearer voices'))],
+                sound: convFormatEl.value === 'copy' ? [ticked('convMute', T('no sound'))] : [document.getElementById('convMute').disabled ? '' : ticked('convMute', T('no sound')), Number(document.getElementById('convVolume').value) === 100 ? '' : T('volume {percent}%', { percent: document.getElementById('convVolume').value }), label('convAudioEffect'), ticked('convNoiseCancel', T('less noise')), ticked('convVoiceIsolation', T('clearer voices'))],
                 subtitles: [ticked('convBurnSubtitles', T('on the video')), ticked('convExportSubtitles', T('file')), label('convTranslateLang')]
             };
             Object.entries(summaries).forEach(([group, values]) => {
@@ -2008,11 +2054,19 @@
         let sizeInfo = null;
         let sizeRequest = 0;
         let sizeTimer = null;
+        let fileBeingRead = null;      // the file is looked at only once, also when choices change in the meantime
+
+        /** Everything that is set in the panel, to see whether it changed. */
+        const choicesNow = () => JSON.stringify([...converterForm.elements].filter(one => one.id && one.type !== 'file').map(one => (one.type === 'checkbox' ? one.checked : one.value)));
 
         async function askForSize(file) {
             const request = ++sizeRequest;
             const body = new FormData(converterForm);
             body.delete('files');
+            if (file) {
+                fileBeingRead = file;
+                body.set('choices', choicesNow());
+            }
             body.set('compress', sizeChoice.value);
             body.set('autocrop', document.getElementById('convAutoCrop').checked);
             if (typeof file === 'string') {
@@ -2033,8 +2087,12 @@
                 if (response.ok) answer = await response.json();
                 else if (body.get('pixels') === 'own') wrong = (await response.json()).error;    // such as a width that is too small
             } catch { /* the export works without it */ }
+            if (file && fileBeingRead === file) {
+                fileBeingRead = null;
+                if (answer) sizeInfo = answer.info;
+                if (body.get('choices') !== choicesNow()) { updateExpectedSize(); return; }
+            }
             if (request !== sizeRequest) return;
-            if (answer) sizeInfo = answer.info;
             sizeHint.textContent = severalFiles.length ? T('Each file is measured by itself. For the first one: {message}', { message: translateMessage(answer?.text ?? '') })
                 : translateMessage(answer?.text ?? wrong);
             sizeChoice.disabled = answer?.selectable === false;
@@ -2052,7 +2110,7 @@
 
         function updateExpectedSize() {
             const file = savedFilePath || mediaFileInput.files[0];
-            if (!file) return;
+            if (!file || fileBeingRead === file) return;
             clearTimeout(sizeTimer);
             sizeTimer = setTimeout(() => askForSize(sizeInfo ? null : file), 200);
         }
@@ -2260,6 +2318,7 @@
                 && !confirm(T('This takes {time} on your PC, and the graphics card is busy during that time. You can stop it at any moment. Start?', { time: translateMessage(videoTime.words) }))) return;
             const task = exportTask = { id: generateUUID(), stopped: false };
             const total = severalFiles.length || 1;
+            const oneFile = total === 1 || joining();       // what comes out
             formData.set('task_id', task.id);
             if (total > 1) {
                 formData.delete('trimStart');
@@ -2318,6 +2377,7 @@
                                 if (data.done) {
                                     progressBar.style.width = '100%';
                                     setConvertState('done', showExported(data));
+                                    if (data.note) document.getElementById('convStatusText').textContent += `. ${translateMessage(data.note)}`;
                                     if (data.failed?.length) {
                                         const failed = document.createElement('ul');
                                         failed.className = 'conv-failed';
@@ -2328,12 +2388,12 @@
                                     if (data.file_path) {
                                         const actions = document.createElement('div');
                                         actions.className = 'task-actions';
-                                        if (total > 1) actions.append(taskButton(T('Open folder'), () => openFolder(data.output_path)));
+                                        if (!oneFile) actions.append(taskButton(T('Open folder'), () => openFolder(data.output_path)));
                                         else actions.append(
                                             taskButton(T('Play'), () => playCompletedFile(data.file_path)),
                                             taskButton(T('Show in folder'), () => openFolder(data.file_path))
                                         );
-                                        if (total === 1 && canHaveCaptions(data.file_path)) actions.append(
+                                        if (oneFile && canHaveCaptions(data.file_path)) actions.append(
                                             taskButton(T('Add captions'), () => { window.location.href = `/captions?import=${encodeURIComponent(data.file_path)}`; }));
                                         statusContainer.append(actions);
                                         if (compareWhenDone) showCompare(imagePreview.src, `/api/preview_file?path=${encodeURIComponent(data.file_path)}`);
@@ -2560,7 +2620,7 @@
 
             syncTrackingUI = function renderTrackingUI() {
                 syncAspectRatio();
-                const isAutoCrop = convAutoCropEl && convAutoCropEl.checked;
+                const isAutoCrop = convAutoCropEl && convAutoCropEl.checked && convFormatEl.value !== 'copy';
                 if (convTrackingOptionsEl) {
                     if (isAutoCrop) {
                         convTrackingOptionsEl.classList.remove('hidden');

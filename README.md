@@ -62,15 +62,18 @@ Sites change often, so a download that worked yesterday can fail today. When new
 
 Open a video, song or picture you downloaded, or any file from your PC. For a picture you copied, such as a screenshot, press **Ctrl+V**. Your original file isn't changed.
 
-- **Trim** by dragging the ends of the bar, or type the times.
-- **Change the shape** to 9:16, 16:9, 1:1 or 4:5, and cut the edges off or add black or blurred bars.
+- **Trim** by dragging the ends of the bar, or type the times. **Same file, only cut** under Format does it in a moment, without losing quality.
+- **Change the shape** to 9:16, 16:9, 1:1 or 4:5, and cut the edges off or add black or blurred bars. Drag the box on the preview to choose what stays, or crop freely.
+- **Rotate and mirror** with one click.
+- **Set the resolution:** 4K, 1080p, 720p, 480p, or your own width and height.
 - **Follow a face** when you turn a wide video into a vertical one. Choose who to follow, keep two people in view, or stack them. It works offline.
 - **Make it smaller.** Choose half, a quarter or a tenth of the size, and see the expected size and resolution before you export.
 - **Make a picture larger,** 2× or 4×. **Simple** is a careful resize that works on every PC. **[Sharper (AI)](#sharper-upscaling)** redraws fine detail on your graphics card. A slider shows you before and after.
 - **Make a video sharper,** 2× as large, with the same AI. Every picture is redrawn, so it takes long. The app tells you how long before it starts.
-- **Change the format** to MP4, MOV, MKV, GIF, MP3, WAV, PNG or JPG.
-- **Add a look or a sound effect,** such as vintage film, slowed and reverb, or less background noise.
+- **Change the format** to MP4, MOV, MKV, WebM, GIF, MP3, M4A, WAV, FLAC, PNG, JPG or WebP.
+- **Add a look or a sound effect,** such as vintage film, slowed and reverb, or less background noise. Remove the sound, or make it louder or quieter.
 - **Add subtitles** to the video, or save them as a file.
+- **Join several files into one,** videos, pictures and songs, in the order you choose.
 - **Do several files at once** with the same choices, and save the choices you use often as a **Setup**.
 
 ![Demo: opening a downloaded video in Media Tools, trimming it, making it 9:16 and choosing half the size](assets/demo_tools.webp)

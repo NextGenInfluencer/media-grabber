@@ -2984,6 +2984,21 @@
     "The width and height must be between {least} and {most} pixels.": "El ancho y el alto deben estar entre {least} y {most} píxeles.",
     "Draw the crop box again.": "Dibuja otra vez el recuadro de recorte.",
     "It is enlarged, so it doesn't get sharper.": "Se agranda, así que no gana nitidez.",
-    "With an exact resolution, the size of the file can't be chosen too.": "Con una resolución exacta no se puede elegir también el tamaño del archivo."
+    "With an exact resolution, the size of the file can't be chosen too.": "Con una resolución exacta no se puede elegir también el tamaño del archivo.",
+    "Join them into one file": "Unirlos en un solo archivo",
+    "Same file, only cut (nothing is lost)": "El mismo archivo, solo cortado (sin pérdida)",
+    "Takes a moment, because the picture and sound are not made again. Only Trim and Remove the sound are used. The clip can start a little earlier than you chose, because a video can only be cut at certain pictures.": "Tarda un momento, porque la imagen y el sonido no se vuelven a crear. Solo se usan el recorte de tiempo y «Quitar el sonido». El clip puede empezar un poco antes de lo elegido, porque un vídeo solo se puede cortar en ciertas imágenes.",
+    "The files are joined in this order. The first one sets the size, and others get black bars where they don't fit. Pictures are shown for 3 seconds. Trim, the crop box and captions are for one file.": "Los archivos se unen en este orden. El primero decide el tamaño y los demás llevan barras negras donde no caben. Las imágenes se ven 3 segundos. Recortar, el recuadro de recorte y los subtítulos son para un solo archivo.",
+    "Move up": "Subir",
+    "Move down": "Bajar",
+    "Joining the files... {percent}%": "Uniendo los archivos... {percent} %",
+    "Cutting...": "Cortando...",
+    "To join files, choose a video or sound format under File.": "Para unir archivos, elige un formato de vídeo o de sonido en Archivo.",
+    "Join the files first, then add captions to the joined file.": "Une primero los archivos y luego añade subtítulos al archivo unido.",
+    "\"{name}\" has no sound. Take it out, or choose a video format.": "«{name}» no tiene sonido. Quítalo o elige un formato de vídeo.",
+    "\"{name}\" has no picture. Take it out, or choose a sound format.": "«{name}» no tiene imagen. Quítalo o elige un formato de sonido.",
+    "Only videos and songs can be cut without encoding. Choose another format under File.": "Solo los vídeos y las canciones se pueden cortar así. Elige otro formato en Archivo.",
+    "It starts {seconds} seconds before your start, at the nearest full picture.": "Empieza {seconds} segundos antes de tu inicio, en la imagen completa más cercana.",
+    "Join {count} files": {"one": "Unir {count} archivo", "other": "Unir {count} archivos"}
   }
 }

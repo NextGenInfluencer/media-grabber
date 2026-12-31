@@ -3070,6 +3070,21 @@
     "The width and height must be between {least} and {most} pixels.": "Ширина и высота должны быть от {least} до {most} пикселей.",
     "Draw the crop box again.": "Задайте рамку обрезки ещё раз.",
     "It is enlarged, so it doesn't get sharper.": "Изображение увеличивается, поэтому чётче не станет.",
-    "With an exact resolution, the size of the file can't be chosen too.": "При точном разрешении размер файла выбрать нельзя."
+    "With an exact resolution, the size of the file can't be chosen too.": "При точном разрешении размер файла выбрать нельзя.",
+    "Join them into one file": "Соединить в один файл",
+    "Same file, only cut (nothing is lost)": "Тот же файл, только обрезка (без потерь)",
+    "Takes a moment, because the picture and sound are not made again. Only Trim and Remove the sound are used. The clip can start a little earlier than you chose, because a video can only be cut at certain pictures.": "Занимает мгновение, потому что картинка и звук не создаются заново. Действуют только обрезка по времени и «Убрать звук». Клип может начаться чуть раньше выбранного, потому что видео режется только на определённых кадрах.",
+    "The files are joined in this order. The first one sets the size, and others get black bars where they don't fit. Pictures are shown for 3 seconds. Trim, the crop box and captions are for one file.": "Файлы соединяются в этом порядке. Первый задаёт размер, у остальных будут чёрные полосы там, где они не подходят. Картинки видны 3 секунды. Обрезка, рамка и субтитры — только для одного файла.",
+    "Move up": "Выше",
+    "Move down": "Ниже",
+    "Joining the files... {percent}%": "Соединение файлов... {percent}%",
+    "Cutting...": "Обрезка...",
+    "To join files, choose a video or sound format under File.": "Чтобы соединить файлы, выберите формат видео или звука в разделе «Файл».",
+    "Join the files first, then add captions to the joined file.": "Сначала соедините файлы, потом добавьте субтитры к готовому файлу.",
+    "\"{name}\" has no sound. Take it out, or choose a video format.": "В файле «{name}» нет звука. Уберите его или выберите формат видео.",
+    "\"{name}\" has no picture. Take it out, or choose a sound format.": "В файле «{name}» нет картинки. Уберите его или выберите формат звука.",
+    "Only videos and songs can be cut without encoding. Choose another format under File.": "Так можно обрезать только видео и песни. Выберите другой формат в разделе «Файл».",
+    "It starts {seconds} seconds before your start, at the nearest full picture.": "Начинается за {seconds} с до выбранного начала, с ближайшего полного кадра.",
+    "Join {count} files": {"one": "Соединить {count} файл", "few": "Соединить {count} файла", "many": "Соединить {count} файлов", "other": "Соединить {count} файла"}
   }
 }

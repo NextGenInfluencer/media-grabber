@@ -23,6 +23,7 @@ import saved_work
 import upscale
 import upscale_video
 
+COPY = 'copy'               # cut the file without encoding it again: it keeps its own format
 EXTENSIONS = {'mp4': 'mp4', 'mp4_hevc': 'mp4', 'mov_prores': 'mov', 'mov': 'mov', 'mkv': 'mkv', 'avi': 'avi', 'webm': 'webm',
               'gif': 'gif', 'mp3': 'mp3', 'wav': 'wav', 'm4a': 'm4a', 'flac': 'flac', 'png': 'png', 'jpg': 'jpg', 'webp': 'webp'}
 SOUND_FORMATS = ('mp3', 'wav', 'm4a', 'flac')
@@ -42,6 +43,7 @@ TURNS = {0: [], 90: ['transpose=clock'], 180: ['hflip', 'vflip'], 270: ['transpo
 SMALLEST_BOX = 0.02         # the least of the picture's width and height a crop box may have
 LOUDEST = 300               # percent
 DEEP_SOUND = ('pcm_s24', 'pcm_s32', 'pcm_f', 'flac', 'alac')  # sound that may hold more than 16 bits
+CAN_BE_COPIED = {'.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.mp3', '.wav', '.m4a', '.flac', '.ogg'}
 Say = Callable[[str], Any]
 
 
@@ -86,7 +88,7 @@ class Choices:
         if info['picture']:
             wanted = wanted if wanted in PICTURE_FORMATS else 'jpg' if info.get('codec') == 'mjpeg' else 'png'
         elif 'width' not in info:
-            wanted = wanted if wanted in SOUND_FORMATS else 'mp3'
+            wanted = wanted if wanted in {COPY, *SOUND_FORMATS} else 'mp3'
         elif wanted in PICTURE_FORMATS:
             wanted = 'mp4'
         return replace(self, format=wanted, larger=self.larger if wanted in upscale.FORMATS else None)
@@ -153,7 +155,7 @@ def read_choices(form, files: int = 1) -> Choices:
         raise ChoiceError('Effect slider values are out of range.')
 
     output_format = form.get('format') or 'mp4'
-    if output_format not in EXTENSIONS:
+    if output_format not in {COPY, *EXTENSIONS}:
         raise ChoiceError('Unsupported output format')
     size, method = form.get('upscale') or 'off', form.get('upscale_method') or 'simple'
     if size not in {'off', *upscale.SIZES} or method not in upscale.METHODS:
@@ -248,6 +250,8 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     if not {'width', 'audio_kbps'} & info.keys():
         raise RuntimeError(media_export.BROKEN)
     choices = choices.for_kind(info)
+    if choices.format == COPY:
+        return _copied(path, info, choices, folder, stem, work_dir, say)
     if choices.larger and choices.format in upscale_video.FORMATS:
         if info['picture'] or 'width' not in info or not info.get('seconds'):
             choices = replace(choices, larger=None)
@@ -273,10 +277,10 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     fitted, video_kbps, audio_kbps = False, 0, 320
     read = [ffmpeg, '-y', *cut, '-i', path]
     silent = choices.mute and not sound_only
-    sound_filters = [] if silent else [*creator_composition.audio_fx_chain(choices.effects), *_volume(choices.volume)]
+    heard = [] if silent else sound_filters(choices)
 
     if not sound_only:
-        filters += _shape(path, info, choices, wanted, cut, encoder, work_dir, say)
+        filters += shape_filters(path, info, choices, wanted, cut, encoder, work_dir, say)
         filters += creator_composition.video_fx_chain(choices.effects)
         if choices.burn_subtitles or choices.export_subtitles:
             subtitles = _subtitles(path, cut, choices, work_dir, say)
@@ -288,19 +292,18 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
         target = wanted['target']
         fitted = bool(target) and output_format in export_size.GROWTH
         if target and not fitted:
-            heard = {name: value for name, value in info.items() if name != 'audio_kbps'} if silent else info
-            video_kbps, audio_kbps = export_size.rates(heard, wanted, target)
+            streams = {name: value for name, value in info.items() if name != 'audio_kbps'} if silent else info
+            video_kbps, audio_kbps = export_size.rates(streams, wanted, target)
             if wanted.get('scale', 1) < 1:
                 filters.append(export_size.scale_filter(wanted['scale']))
 
     if sharper_video:
-        sound = ['-c:a', 'pcm_s16le'] if output_format == 'mov_prores' else ['-c:a', 'aac', '-b:a', f"{min(320, max(192, info.get('audio_kbps', 0)))}k"]
-        sound = ['-an'] if silent else sound
-        sound += _START_FIRST if extension in {'mp4', 'mov'} else []
+        sound = ['-an'] if silent else sound_encoder(output_format, min(320, max(192, info.get('audio_kbps', 0))))
+        sound += START_FIRST if extension in {'mp4', 'mov'} else []
         upscale_video.run(path, finished, fps=info['fps'], seconds=wanted['seconds'], cut=cut, filters=filters, after_filters=words,
-                          encode=lambda: _video_encoder(output_format, encoder), encoder=encoder,
-                          sound=[*(['-af', ','.join(sound_filters)] if sound_filters else []), *sound], say=say)
-        return _saved(finished, folder, stem, extension, choices, subtitles)
+                          encode=lambda: video_encoder(output_format, encoder), encoder=encoder,
+                          sound=[*(['-af', ','.join(heard)] if heard else []), *sound], say=say)
+        return saved_file(finished, folder, stem, extension, choices, subtitles)
 
     colours = f'{uuid.uuid4().hex}.png'
     if output_format == 'gif':
@@ -312,31 +315,20 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     def build(value=None):
         """The FFmpeg command. ``value`` is the video kbit/s, or the scale of a GIF or JPG."""
         if sound_only:
-            codec = {'mp3': ['libmp3lame', '-b:a', '320k'], 'wav': ['pcm_s16le'], 'm4a': ['aac', '-b:a', '256k', *_START_FIRST],
-                     'flac': ['flac', *([] if info.get('sound', '').startswith(DEEP_SOUND) else ['-sample_fmt', 's16'])]}[output_format]
-            return [*read, *(['-af', ','.join(sound_filters)] if sound_filters else []), '-vn', '-acodec', *codec, encoded]
+            return [*read, *(['-af', ','.join(heard)] if heard else []), '-vn', *sound_encoder(output_format, 0, info), *(START_FIRST if extension == 'm4a' else []), encoded]
         chain = [*filters, export_size.scale_filter(value)] if fitted and value < 1 else filters
         full = [*read]
         if output_format == 'gif':
             full += ['-vf', f"{','.join(chain)}[pictures];movie={colours}[colours];[pictures][colours]{media_export.GIF_DRAWING}"]
         elif chain:
             full += ['-vf', ','.join(chain)]
-        if sound_filters and output_format not in {'gif', *PICTURE_FORMATS}:
-            full += ['-af', ','.join(sound_filters)]
-        if output_format in {'mp4', 'mkv', 'avi', 'mov', 'mp4_hevc'}:
-            codec = 'hevc' if output_format == 'mp4_hevc' else 'h264'
-            full += [*encoder.video(codec, value), '-c:a', 'aac', '-b:a', f'{audio_kbps or 128}k', '-pix_fmt', 'yuv420p']
-            if codec == 'hevc':
-                full += ['-tag:v', 'hvc1']  # Apple and Windows players look for this tag
+        if heard and output_format not in {'gif', *PICTURE_FORMATS}:
+            full += ['-af', ','.join(heard)]
+        if output_format not in {'gif', *PICTURE_FORMATS}:
+            many = ['-ac', '2'] if output_format == 'webm' and info.get('channels', 2) > 2 else []  # Opus takes few kinds of surround sound
+            full += [*video_encoder(output_format, encoder, value), *sound_encoder(output_format, audio_kbps or 128), *many]
             if extension in {'mp4', 'mov'}:
-                full += _START_FIRST
-        elif output_format == 'mov_prores':  # Apple ProRes 422 Studio Master (HQ)
-            full += ['-c:v', 'prores_ks', '-profile:v', '3', '-c:a', 'pcm_s16le']
-        elif output_format == 'webm':
-            quality = ['-b:v', f'{value:.0f}k'] if value else ['-crf', '24', '-b:v', '0']
-            # Without these three it takes several times as long, for a difference nobody sees.
-            full += ['-c:v', 'libvpx-vp9', *quality, '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4', '-pix_fmt', 'yuv420p',
-                     '-c:a', 'libopus', '-b:a', f'{min(audio_kbps or 128, 256)}k', *(['-ac', '2'] if info.get('channels', 2) > 2 else [])]
+                full += START_FIRST
         elif output_format == 'gif':
             full.append('-an')
         else:
@@ -366,11 +358,15 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     if larger:
         say('Making it larger...')
         upscale.run(choices.upscale_method, encoded, finished, larger, progress=lambda part: say(f'Making it larger... {part * 100:.0f}%'))
-    return _saved(finished, folder, stem, extension, choices, subtitles)
+    return saved_file(finished, folder, stem, extension, choices, subtitles)
 
 
 # What a player needs to know comes first in the file, so a site can show it before it has all of it.
-_START_FIRST = ['-movflags', '+faststart']
+START_FIRST = ['-movflags', '+faststart']
+
+
+def sound_filters(choices: Choices) -> list[str]:
+    return [*creator_composition.audio_fx_chain(choices.effects), *_volume(choices.volume)]
 
 
 def _volume(percent) -> list[str]:
@@ -378,14 +374,57 @@ def _volume(percent) -> list[str]:
     return [] if percent == 100 else [f'volume={percent / 100}'] + (['alimiter=limit=0.97:level=false'] if percent > 100 else [])
 
 
-def _video_encoder(output_format, encoder) -> list[str]:
-    """The best quality of a format, for a video that has no size to fit."""
-    if output_format == 'mov_prores':
+def sound_encoder(output_format, kbps, info=None) -> list[str]:
+    """The sound of a format. ``info`` is the original of a sound file, which keeps its depth in FLAC."""
+    if output_format in {'mov_prores', 'wav'}:
+        return ['-c:a', 'pcm_s16le']
+    if output_format == 'flac':
+        return ['-c:a', 'flac', *([] if info and info.get('sound', '').startswith(DEEP_SOUND) else ['-sample_fmt', 's16'])]
+    if output_format in {'mp3', 'm4a'}:
+        return ['-c:a', 'libmp3lame', '-b:a', '320k'] if output_format == 'mp3' else ['-c:a', 'aac', '-b:a', '256k']
+    return ['-c:a', 'libopus', '-b:a', f'{min(kbps, 256)}k'] if output_format == 'webm' else ['-c:a', 'aac', '-b:a', f'{kbps}k']
+
+
+def video_encoder(output_format, encoder, kbps=None) -> list[str]:
+    """The picture of a video format, for this rate, or in the best quality without one."""
+    if output_format == 'mov_prores':  # Apple ProRes 422 Studio Master (HQ)
         return ['-c:v', 'prores_ks', '-profile:v', '3']
-    return [*encoder.video('hevc'), '-tag:v', 'hvc1'] if output_format == 'mp4_hevc' else encoder.video('h264')
+    if output_format == 'webm':
+        # Without the last three it takes several times as long, for a difference nobody sees.
+        return ['-c:v', 'libvpx-vp9', *(['-b:v', f'{kbps:.0f}k'] if kbps else ['-crf', '24', '-b:v', '0']), '-pix_fmt', 'yuv420p',
+                '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4']
+    if output_format == 'mp4_hevc':  # Apple and Windows players look for this tag
+        return [*encoder.video('hevc', kbps), '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p']
+    return [*encoder.video('h264', kbps), '-pix_fmt', 'yuv420p']
 
 
-def _saved(finished, folder, stem, extension, choices: Choices, subtitles) -> str:
+def _copied(path, info, choices: Choices, folder, stem, work_dir, say: Say) -> str:
+    """Cut the file without encoding it again. A video can only start at a full picture, so it starts at the last one before."""
+    extension = os.path.splitext(path)[1].lower()
+    if extension not in CAN_BE_COPIED:
+        raise ChoiceError('Only videos and songs can be cut without encoding. Choose another format under File.')
+    say('Cutting...')
+    finished = os.path.join(work_dir, uuid.uuid4().hex + extension)
+    cut = media_export.part(choices.start, choices.end) if choices.start or choices.end is not None else []
+    streams = ['-map', '0:v?', *([] if choices.mute and 'width' in info else ['-map', '0:a?']), '-map', '0:s?']
+    media_export.Encoder(work_dir, say).run(lambda: [
+        imageio_ffmpeg.get_ffmpeg_exe(), '-y', *cut, '-i', path, *streams, '-dn', '-c', 'copy', '-avoid_negative_ts', 'make_zero',
+        *(START_FIRST if extension in {'.mp4', '.m4v', '.mov', '.m4a'} else []), finished])
+    return saved_file(finished, folder, stem, extension[1:], choices, None)
+
+
+def early_start(path, saved, choices: Choices) -> str | None:
+    """What to say when a cut without encoding starts noticeably before the chosen start."""
+    if choices.format != COPY or not choices.start:
+        return None
+    before, after = export_size.inspect(path), export_size.inspect(saved)
+    if 'width' not in before or not before.get('seconds') or not after.get('seconds'):
+        return None
+    early = after['seconds'] - (min(choices.end or before['seconds'], before['seconds']) - choices.start)
+    return f'It starts {early:.1f} seconds before your start, at the nearest full picture.' if early > 0.3 else None
+
+
+def saved_file(finished, folder, stem, extension, choices: Choices, subtitles) -> str:
     saved = saved_work.move_into(finished, folder, stem, f'.{extension}')
     if choices.export_subtitles and subtitles:
         # Subtitles sit next to the video they belong to.
@@ -393,7 +432,7 @@ def _saved(finished, folder, stem, extension, choices: Choices, subtitles) -> st
     return saved
 
 
-def _shape(path, info, choices: Choices, wanted, cut, encoder, work_dir, say: Say) -> list[str]:
+def shape_filters(path, info, choices: Choices, wanted, cut, encoder, work_dir, say: Say) -> list[str]:
     """The filters that turn, cut and size the picture. A strip that is cut out of a wide video becomes as large as apps expect."""
     enlarge = [ENLARGE] if wanted.get('enlarged_from') and not wanted.get('larger') else []
     if wanted.get('resized'):

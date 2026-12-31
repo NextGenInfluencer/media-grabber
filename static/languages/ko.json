@@ -2795,6 +2795,21 @@
     "The width and height must be between {least} and {most} pixels.": "너비와 높이는 {least}~{most}픽셀이어야 해요.",
     "Draw the crop box again.": "잘라낼 상자를 다시 그려 주세요.",
     "It is enlarged, so it doesn't get sharper.": "확대되는 거라 더 선명해지지는 않아요.",
-    "With an exact resolution, the size of the file can't be chosen too.": "해상도를 정하면 파일 크기는 함께 고를 수 없어요."
+    "With an exact resolution, the size of the file can't be chosen too.": "해상도를 정하면 파일 크기는 함께 고를 수 없어요.",
+    "Join them into one file": "하나의 파일로 합치기",
+    "Same file, only cut (nothing is lost)": "같은 파일, 자르기만 (손실 없음)",
+    "Takes a moment, because the picture and sound are not made again. Only Trim and Remove the sound are used. The clip can start a little earlier than you chose, because a video can only be cut at certain pictures.": "화면과 소리를 다시 만들지 않아서 금방 끝나요. 자르기와 ‘소리 없애기’만 적용돼요. 동영상은 정해진 화면에서만 자를 수 있어서 고른 곳보다 조금 일찍 시작할 수 있어요.",
+    "The files are joined in this order. The first one sets the size, and others get black bars where they don't fit. Pictures are shown for 3 seconds. Trim, the crop box and captions are for one file.": "파일을 이 순서로 합쳐요. 첫 번째 파일이 크기를 정하고, 맞지 않는 파일에는 검은 띠가 들어가요. 사진은 3초 동안 보여요. 자르기, 잘라내기 상자, 자막은 파일 하나일 때만 돼요.",
+    "Move up": "위로",
+    "Move down": "아래로",
+    "Joining the files... {percent}%": "파일을 합치는 중... {percent}%",
+    "Cutting...": "자르는 중...",
+    "To join files, choose a video or sound format under File.": "파일을 합치려면 ‘파일’에서 동영상이나 소리 형식을 고르세요.",
+    "Join the files first, then add captions to the joined file.": "먼저 파일을 합친 다음, 합친 파일에 자막을 넣으세요.",
+    "\"{name}\" has no sound. Take it out, or choose a video format.": "‘{name}’에는 소리가 없어요. 빼거나 동영상 형식을 고르세요.",
+    "\"{name}\" has no picture. Take it out, or choose a sound format.": "‘{name}’에는 화면이 없어요. 빼거나 소리 형식을 고르세요.",
+    "Only videos and songs can be cut without encoding. Choose another format under File.": "이 방법으로는 동영상과 노래만 자를 수 있어요. ‘파일’에서 다른 형식을 고르세요.",
+    "It starts {seconds} seconds before your start, at the nearest full picture.": "고른 시작점보다 {seconds}초 앞, 가장 가까운 온전한 화면에서 시작해요.",
+    "Join {count} files": "파일 {count}개 합치기"
   }
 }

@@ -2795,6 +2795,21 @@
     "The width and height must be between {least} and {most} pixels.": "Το πλάτος και το ύψος πρέπει να είναι από {least} έως {most} pixel.",
     "Draw the crop box again.": "Σχεδίασε ξανά το πλαίσιο περικοπής.",
     "It is enlarged, so it doesn't get sharper.": "Μεγεθύνεται, οπότε δεν γίνεται πιο καθαρό.",
-    "With an exact resolution, the size of the file can't be chosen too.": "Με συγκεκριμένη ανάλυση, δεν μπορείς να διαλέξεις και το μέγεθος του αρχείου."
+    "With an exact resolution, the size of the file can't be chosen too.": "Με συγκεκριμένη ανάλυση, δεν μπορείς να διαλέξεις και το μέγεθος του αρχείου.",
+    "Join them into one file": "Ένωσέ τα σε ένα αρχείο",
+    "Same file, only cut (nothing is lost)": "Ίδιο αρχείο, μόνο κόψιμο (χωρίς απώλειες)",
+    "Takes a moment, because the picture and sound are not made again. Only Trim and Remove the sound are used. The clip can start a little earlier than you chose, because a video can only be cut at certain pictures.": "Γίνεται σε μια στιγμή, γιατί η εικόνα και ο ήχος δεν φτιάχνονται ξανά. Ισχύουν μόνο το κόψιμο και η «Αφαίρεση του ήχου». Το κλιπ μπορεί να ξεκινά λίγο πιο πριν από εκεί που διάλεξες, γιατί ένα βίντεο κόβεται μόνο σε συγκεκριμένες εικόνες.",
+    "The files are joined in this order. The first one sets the size, and others get black bars where they don't fit. Pictures are shown for 3 seconds. Trim, the crop box and captions are for one file.": "Τα αρχεία ενώνονται με αυτή τη σειρά. Το πρώτο ορίζει το μέγεθος, και τα άλλα παίρνουν μαύρες μπάρες όπου δεν χωράνε. Οι εικόνες φαίνονται για 3 δευτερόλεπτα. Το κόψιμο, το πλαίσιο περικοπής και οι λεζάντες γίνονται σε ένα αρχείο.",
+    "Move up": "Μετακίνηση πάνω",
+    "Move down": "Μετακίνηση κάτω",
+    "Joining the files... {percent}%": "Ένωση των αρχείων... {percent}%",
+    "Cutting...": "Κόψιμο...",
+    "To join files, choose a video or sound format under File.": "Για να ενώσεις αρχεία, διάλεξε μορφή βίντεο ή ήχου στην ενότητα «Αρχείο».",
+    "Join the files first, then add captions to the joined file.": "Ένωσε πρώτα τα αρχεία και μετά βάλε λεζάντες στο ενωμένο αρχείο.",
+    "\"{name}\" has no sound. Take it out, or choose a video format.": "Το «{name}» δεν έχει ήχο. Βγάλ’ το ή διάλεξε μορφή βίντεο.",
+    "\"{name}\" has no picture. Take it out, or choose a sound format.": "Το «{name}» δεν έχει εικόνα. Βγάλ’ το ή διάλεξε μορφή ήχου.",
+    "Only videos and songs can be cut without encoding. Choose another format under File.": "Μόνο βίντεο και τραγούδια κόβονται έτσι. Διάλεξε άλλη μορφή στην ενότητα «Αρχείο».",
+    "It starts {seconds} seconds before your start, at the nearest full picture.": "Ξεκινά {seconds} δευτερόλεπτα πριν από την αρχή που διάλεξες, στην πιο κοντινή πλήρη εικόνα.",
+    "Join {count} files": {"one": "Ένωση {count} αρχείου", "other": "Ένωση {count} αρχείων"}
   }
 }

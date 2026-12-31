@@ -2795,6 +2795,21 @@
     "The width and height must be between {least} and {most} pixels.": "宽和高必须在 {least} 到 {most} 像素之间。",
     "Draw the crop box again.": "请重新画裁剪框。",
     "It is enlarged, so it doesn't get sharper.": "它会被放大，但不会更清晰。",
-    "With an exact resolution, the size of the file can't be chosen too.": "指定分辨率后，不能再选择文件大小。"
+    "With an exact resolution, the size of the file can't be chosen too.": "指定分辨率后，不能再选择文件大小。",
+    "Join them into one file": "合并成一个文件",
+    "Same file, only cut (nothing is lost)": "同一文件，只剪切（无损）",
+    "Takes a moment, because the picture and sound are not made again. Only Trim and Remove the sound are used. The clip can start a little earlier than you chose, because a video can only be cut at certain pictures.": "只需片刻，因为画面和声音不会重新生成。只有剪切和“去掉声音”有效。视频只能在某些画面处剪开，所以片段可能比你选的稍早开始。",
+    "The files are joined in this order. The first one sets the size, and others get black bars where they don't fit. Pictures are shown for 3 seconds. Trim, the crop box and captions are for one file.": "文件按这个顺序合并。第一个决定尺寸，其他的不合适时加黑边。图片显示 3 秒。剪切、裁剪框和字幕只能用于一个文件。",
+    "Move up": "上移",
+    "Move down": "下移",
+    "Joining the files... {percent}%": "正在合并文件... {percent}%",
+    "Cutting...": "正在剪切...",
+    "To join files, choose a video or sound format under File.": "要合并文件，请在“文件”下选择视频或声音格式。",
+    "Join the files first, then add captions to the joined file.": "请先合并文件，再给合并后的文件加字幕。",
+    "\"{name}\" has no sound. Take it out, or choose a video format.": "“{name}”没有声音。请去掉它，或选择视频格式。",
+    "\"{name}\" has no picture. Take it out, or choose a sound format.": "“{name}”没有画面。请去掉它，或选择声音格式。",
+    "Only videos and songs can be cut without encoding. Choose another format under File.": "只有视频和歌曲能这样剪切。请在“文件”下选择其他格式。",
+    "It starts {seconds} seconds before your start, at the nearest full picture.": "它比你选的起点早 {seconds} 秒，从最近的完整画面开始。",
+    "Join {count} files": "合并 {count} 个文件"
   }
 }

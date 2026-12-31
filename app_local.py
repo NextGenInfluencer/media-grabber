@@ -66,6 +66,7 @@ import creator_composition
 import creators
 import export_size
 import instagram_stories
+import media_join
 import media_setups
 import media_tools
 from media_tools import format_srt_timestamp, parse_time_seconds
@@ -774,11 +775,22 @@ def convert_media():
         return jsonify(error=str(exc)), exc.status
     messages: queue.Queue = queue.Queue()
     total = len(files)
+    joins = total > 1 and request.form.get('join') == 'true'
     cancel_flags[task_id] = False
 
     def work():
-        saved, failed = [], []
-        for number, (name, path) in enumerate(files, 1):
+        saved, failed, note = [], [], None
+        if joins:
+            stem = f'{os.path.splitext(safe_media_name(files[0][0]))[0]} (joined)'
+            try:
+                saved.append(media_join.join(files, choices, output_dir, stem, work_dir, lambda text: messages.put({'status': text})))
+            except Exception as exc:
+                check_cancelled()
+                _log_export_error(exc)
+                messages.put({'error': str(exc)[:500]})
+                return
+            record_export(saved[-1], 'tools')
+        for number, (name, path) in enumerate([] if joins else files, 1):
             check_cancelled()
             prefix = f'[{number}/{total}] ' if total > 1 else ''
             messages.put({'status': f'{prefix}Processing {name}...'})
@@ -786,6 +798,7 @@ def convert_media():
                 saved.append(media_tools.export_file(path, choices, output_dir, f'{os.path.splitext(safe_media_name(name))[0]} (edited)',
                                                      work_dir, lambda text, prefix=prefix: messages.put({'status': prefix + text})))
                 record_export(saved[-1], 'tools')
+                note = media_tools.early_start(path, saved[-1], choices)
             except Exception as exc:
                 check_cancelled()  # Stop ends all of them.
                 _log_export_error(exc)
@@ -802,7 +815,7 @@ def convert_media():
             messages.put({'error': f'{len(failed)} file(s) failed. {details}'})
             return
         messages.put({'status': 'Saved to Exports > Media Tools', 'done': True, 'file_path': saved[-1], 'output_path': output_dir,
-                      'saved_count': len(saved), 'failed': failed, 'size': export_size.words(sum(map(os.path.getsize, saved)))})
+                      'saved_count': len(saved), 'failed': failed, 'note': note, 'size': export_size.words(sum(map(os.path.getsize, saved)))})
 
     def run():
         increment_active_job()

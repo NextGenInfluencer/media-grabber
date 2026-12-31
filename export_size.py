@@ -156,7 +156,7 @@ def sized(width, height, size, step=1):
 
 def plan(info, output_format, choice, *, resize='none', follow=False, start=None, end=None, grain=0, larger=None,
          turn=0, box=None, size=None, mute=False):
-    """What to aim for. ``bytes`` is the expected size, or None when nobody can tell.
+    """What to aim for. The format 'copy' only cuts, see ``media_tools``. ``bytes`` is the expected size, or None when nobody can tell.
 
     ``target`` is set when the export has to be fitted to that size. ``scale`` is how much smaller
     the picture gets, and ``width`` and ``height`` are the result. For a GIF or JPG it is a first guess.
@@ -165,7 +165,7 @@ def plan(info, output_format, choice, *, resize='none', follow=False, start=None
     part that a crop to 9:16 cuts out, when that is smaller than the finished video. ``size`` is a chosen
     resolution (see ``sized``): the picture then has exactly that one, and ``resized`` holds it.
     """
-    if mute and output_format not in SOUND_FORMATS:
+    if mute and output_format not in {'copy', *SOUND_FORMATS}:
         info = {name: value for name, value in info.items() if name != 'audio_kbps'}
     choice = choice_of(choice)
     share = SHARES[choice]
@@ -174,6 +174,9 @@ def plan(info, output_format, choice, *, resize='none', follow=False, start=None
     original = info['size'] * (seconds / whole if whole else 1)
     result = {'choice': choice, 'bytes': None, 'target': None, 'seconds': seconds, 'original': original, 'selectable': True}
 
+    if output_format == 'copy':
+        sound = info.get('audio_kbps', 0) * 1000 / 8 * seconds if mute and 'width' in info else 0
+        return result | {'selectable': False, 'bytes': max(1, original - sound)} | {side: info[side] for side in ('width', 'height') if side in info}
     if output_format in SOUND_FORMATS:
         hz, channels = info.get('hz', 48000), info.get('channels', 2)
         rate = {'mp3': 40000, 'm4a': min(32000, hz * channels * 6 / 8)}.get(output_format, hz * channels * 2)
