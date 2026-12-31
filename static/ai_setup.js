@@ -201,13 +201,9 @@
         return panel;
     }
 
-    const UPDATE_KEY = 'mg.pack.update', LATER_KEY = 'mg.pack.later';
-    const kept = (store, key, value) => {
-        try {
-            if (value === undefined) return store.getItem(key);
-            if (value === null) store.removeItem(key); else store.setItem(key, value);
-        } catch { /* storage disabled */ }
-        return null;
+    const LATER_KEY = 'mg.pack.later';
+    const kept = (key, value) => {
+        try { return value === undefined ? localStorage.getItem(key) : localStorage.setItem(key, value); } catch { return null; }  // storage disabled
     };
 
     /** What an update of the AI pack would download, or null when the pack is up to date. */
@@ -238,10 +234,8 @@
             let problem = error;
             if (error.data?.restart && !again) {
                 sheet.set(h('p', {class: 'ais-note', text: T('The AI pack is in use, so the app restarts first. Then the update goes on by itself.')}));
-                kept(sessionStorage, UPDATE_KEY, pack);
-                const why = await restartApp();
+                const why = await restartApp({update_pack: pack});
                 if (!why) return;
-                kept(sessionStorage, UPDATE_KEY, null);
                 problem = new Error(why);
             }
             sheet.set(errorNote(problem), retry());
@@ -254,17 +248,17 @@
     async function sayNewerPack() {
         if (window.location.pathname.startsWith('/captions') && !document.body.classList.contains('no-project')) return;  // not over someone's work
         const offer = await newerPack();
-        if (!offer || activeSheet || kept(localStorage, LATER_KEY) === offer.version) return;
-        const card = packUpdateCard(offer, () => { kept(localStorage, LATER_KEY, offer.version); card.remove(); });
+        if (!offer || activeSheet || kept(LATER_KEY) === offer.version) return;
+        const card = packUpdateCard(offer, () => { kept(LATER_KEY, offer.version); card.remove(); });
         card.classList.add('ais-newer');
         card.setAttribute('role', 'status');
         document.body.append(card);
     }
 
     /** Restart, wait until the app is back, and open the same page again. Returns the reason when it can't restart now. */
-    async function restartApp() {
+    async function restartApp(body) {
         const before = await api('/api/health_check').then(health => health.started_at).catch(() => null);
-        try { await api('/api/restart', {method: 'POST'}); } catch (error) {
+        try { await api('/api/restart', {method: 'POST', body}); } catch (error) {
             if (error.status) return error.message;
         }
         toast(T('Restarting'), T('The app comes back in a few seconds.'));
@@ -786,7 +780,7 @@
     }
     window.refreshAIBadges = refreshBadges;
 
-    function start() {
+    async function start() {
         refreshBadges();
         const left = keptRun();
         if (left.length) startRun(left);
@@ -794,8 +788,7 @@
             history.replaceState(null, '', window.location.pathname + window.location.search);  // once, not after every restart
             window.openAISetup();
         }
-        const pack = kept(sessionStorage, UPDATE_KEY);
-        kept(sessionStorage, UPDATE_KEY, null);  // once, not after every restart
+        const {pack} = await api('/api/install_ai/resume', {method: 'POST'}).catch(() => ({}));  // an update that waited for this restart
         if (pack) updatePack(pack, true);
         else if (!left.length) sayNewerPack();
     }

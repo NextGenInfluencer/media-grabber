@@ -317,6 +317,19 @@ class InstallerChecks(unittest.TestCase):
                 self.assertEqual((answer.status_code, answer.json['restart']), (409, True))
         worker.assert_not_called()
 
+    def test_an_update_goes_on_after_the_restart(self):
+        resume = lambda: self.client.post('/api/install_ai/resume', headers=self.headers).json['pack']
+        with patch.object(self.app.threading, 'Thread') as thread:
+            restart = lambda body: self.client.post('/api/restart', json=body, headers=self.headers).status_code
+            self.assertIsNone(resume())
+            self.assertEqual((restart({'update_pack': 'x'}), thread.call_count), (400, 0))
+            self.assertEqual(restart({'update_pack': 'gpu'}), 200)
+            self.assertEqual([resume(), resume()], ['gpu', None], 'once, not after every restart')
+            restart({'update_pack': 'gpu'})
+            with patch.object(self.app.time, 'time', return_value=self.app.time.time() + 3600):
+                self.assertIsNone(resume(), 'nobody waits for it any more')
+            self.assertEqual((restart(None), resume()), (200, None))
+
     def test_missing_requirements_and_pip_failure_never_report_complete(self):
         with patch.object(self.app.os.path,'exists',return_value=False):
             self.app.run_ai_install_worker()

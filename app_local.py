@@ -2838,6 +2838,20 @@ def api_newer_ai_pack():
     from assets.ai_setup import newer_pack
     return jsonify(update=None if ai_installer_state['is_installing'] else newer_pack(app.root_path))
 
+_PACK_UPDATE_SETTING, _PACK_UPDATE_MINUTES = 'pack_update_after_restart', 10
+
+
+@app.route('/api/install_ai/resume', methods=['POST'])
+def api_resume_ai_update():
+    """The pack whose update waited for a restart, told once. The page cannot remember it: the app's own window ends with the app."""
+    waiting = load_settings(APP_SETTINGS_FILE).get(_PACK_UPDATE_SETTING)
+    if waiting is None:
+        return jsonify(pack=None)
+    save_setting(APP_SETTINGS_FILE, _PACK_UPDATE_SETTING, None)
+    fresh = isinstance(waiting, dict) and 0 <= time.time() - float(waiting.get('at') or 0) < _PACK_UPDATE_MINUTES * 60
+    return jsonify(pack=waiting.get('pack') if fresh else None)
+
+
 @app.route('/api/install_ai', methods=['POST'])
 def api_install_ai():
     global ai_installer_state
@@ -2974,6 +2988,12 @@ def health_check():
 def restart_server():
     if is_busy():
         return jsonify(error='Work is still running. Wait for it to finish before restarting.'), 409
+    pack = (request.get_json(silent=True) or {}).get('update_pack')
+    if pack is not None:
+        from assets.ai_setup import PACK_NAMES
+        if pack not in PACK_NAMES:
+            return jsonify(error=f'Unknown AI pack: {pack}'), 400
+        save_setting(APP_SETTINGS_FILE, _PACK_UPDATE_SETTING, {'pack': pack, 'at': time.time()})
     def restart_task():
         time.sleep(0.5)
         print("Restarting server from UI...", flush=True)
