@@ -637,9 +637,9 @@ def is_saved_media(path) -> bool:
 
 
 def measured_for_size(path, size=None, whole=True) -> dict:
-    """What the expected size depends on, with the samples a GIF or JPG needs."""
+    """What the expected size depends on, with the samples a GIF, JPG or WebP needs."""
     info = export_size.inspect(path, size, whole=whole)
-    for kind in ('gif',) if not info['picture'] else ('gif', 'jpg'):
+    for kind in ('gif', *export_size.STILLS) if info['picture'] else ('gif',):
         info[kind] = export_size.sample(path, info, kind)
     return info
 
@@ -674,9 +674,11 @@ def estimate_export():
         else:
             info = json.loads(form['info'])
         resize, follow = form.get('resize'), form.get('autocrop') == 'true'
+        picture = media_tools.read_picture(form)
         wanted = export_size.plan(info, output_format, form.get('compress'), resize=resize, follow=follow,
                                   start=parse_time_seconds(form.get('trimStart')), end=parse_time_seconds(form.get('trimEnd')),
-                                  grain=float(form.get('film_grain') or 0), larger=upscale.factor(form.get('upscale')))
+                                  grain=float(form.get('film_grain') or 0), larger=upscale.factor(form.get('upscale')),
+                                  turn=picture['turn'], box=picture['box'], size=picture['size'], mute=form.get('mute') == 'true')
         text = export_size.describe(info, wanted, output_format)
         video = None  # what making a video larger takes on this PC
         if wanted.get('larger') and not info['picture']:
@@ -689,6 +691,8 @@ def estimate_export():
             seconds = upscale.seconds_for(*wanted['shaped'], wanted['larger'])
             if seconds:
                 text += f' Takes {upscale.time_words(seconds)} on this PC.'
+    except media_tools.ChoiceError as exc:
+        return jsonify(error=str(exc)), exc.status
     except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
         return jsonify(error='The size could not be worked out.'), 400
     return jsonify(info=info, bytes=wanted['bytes'], selectable=wanted['selectable'], text=text, video=video)
@@ -2020,7 +2024,7 @@ def postprocess_download(info, url, processing_options, report, prefix='', namer
     return final_path, problems
 
 
-GALLERY_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3'}
+GALLERY_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.wav', '.m4a', '.flac'}
 GALLERY_SKIP_FOLDERS = saved_work.INTERNAL_FOLDERS
 
 

@@ -19,6 +19,6 @@ assert.ok(!same(loaded, defaults));
 const page = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
 const form = page.slice(page.indexOf('<form id="converterForm"'), page.indexOf('<!-- Metadata Cleaner -->'));
 const controls = [...form.matchAll(/<(?:select|input)[^>]*\bid="(conv\w+)"/g)].map(match => match[1]);
-const notKept = ['convResizeFit', 'convTargetX', 'convUpscale', 'convUpscaleMethod'];
+const notKept = ['convTurn', 'convMirror', 'convBox', 'convResizeFit', 'convTargetX', 'convUpscale', 'convUpscaleMethod'];
 assert.deepEqual(controls.filter(id => !notKept.includes(id)).sort(), [...FIELDS].sort());
 console.log('Setup checks passed.');

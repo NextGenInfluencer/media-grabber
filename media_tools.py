@@ -24,8 +24,8 @@ import upscale
 import upscale_video
 
 EXTENSIONS = {'mp4': 'mp4', 'mp4_hevc': 'mp4', 'mov_prores': 'mov', 'mov': 'mov', 'mkv': 'mkv', 'avi': 'avi', 'webm': 'webm',
-              'gif': 'gif', 'mp3': 'mp3', 'wav': 'wav', 'png': 'png', 'jpg': 'jpg', 'webp': 'webp'}
-SOUND_FORMATS = ('mp3', 'wav')
+              'gif': 'gif', 'mp3': 'mp3', 'wav': 'wav', 'm4a': 'm4a', 'flac': 'flac', 'png': 'png', 'jpg': 'jpg', 'webp': 'webp'}
+SOUND_FORMATS = ('mp3', 'wav', 'm4a', 'flac')
 PICTURE_FORMATS = ('png', 'jpg', 'webp')
 ENLARGE = 'scale={}:{}:flags=lanczos,setsar=1'.format(*media_export.VERTICAL)
 SHAPES = {
@@ -38,6 +38,10 @@ SHAPES = {
     'crop_1_1': 'crop=trunc(min(iw\\,ih)/2)*2:trunc(min(iw\\,ih)/2)*2',
     'crop_4_5': crop_filter(4, 5),
 }
+TURNS = {0: [], 90: ['transpose=clock'], 180: ['hflip', 'vflip'], 270: ['transpose=cclock']}
+SMALLEST_BOX = 0.02         # the least of the picture's width and height a crop box may have
+LOUDEST = 300               # percent
+DEEP_SOUND = ('pcm_s24', 'pcm_s32', 'pcm_f', 'flac', 'alac')  # sound that may hold more than 16 bits
 Say = Callable[[str], Any]
 
 
@@ -54,6 +58,10 @@ class Choices:
     """What is set on the screen. The defaults change nothing but the format."""
     format: str = 'mp4'
     resize: str | None = None
+    turn: int = 0                       # degrees to the right
+    mirror: bool = False                # after turning
+    box: tuple | None = None            # what a crop keeps: x, y, width, height, as shares of the turned picture
+    size: str | tuple | None = None     # the resolution, see export_size.sized
     compress: str | None = None
     follow: bool = False
     who: str = 'largest'
@@ -66,6 +74,8 @@ class Choices:
     larger: int | None = None
     upscale_method: str = 'simple'
     effects: dict = field(default_factory=dict)
+    mute: bool = False
+    volume: int = 100                   # percent
     several: bool = False
 
     def for_kind(self, info: dict) -> 'Choices':
@@ -100,6 +110,31 @@ def format_srt_timestamp(seconds: float) -> str:
     return f'{int(seconds / 3600):02d}:{int(seconds / 60) % 60:02d}:{int(seconds) % 60:02d},{ms:03d}'
 
 
+def read_picture(form, files: int = 1) -> dict:
+    """How the picture is turned, cut and sized. The expected size and the export both read it here."""
+    try:
+        turn = int(form.get('turn') or 0)
+        box = tuple(float(share) for share in form['crop_box'].split(',')) if form.get('crop_box') else None
+        size = form.get('pixels') or 'none'
+        if size == 'own':
+            own = tuple(int(form.get(name) or 0) for name in ('width', 'height'))
+            size = own if any(own) else 'none'
+    except ValueError:
+        raise ChoiceError('Enter the width and height as whole numbers.' if form.get('pixels') == 'own' else 'Unsupported picture choice.') from None
+    if turn not in TURNS or isinstance(size, str) and size not in {'none', *export_size.SIZES}:
+        raise ChoiceError('Unsupported picture choice.')
+    least, most = export_size.SIDES
+    if isinstance(size, tuple) and not all(not side or least <= side <= most for side in size):
+        raise ChoiceError(f'The width and height must be between {least} and {most} pixels.')
+    if box:
+        x, y, width, height = box if len(box) == 4 and all(map(math.isfinite, box)) else (0, 0, 0, 0)
+        if not (x >= 0 and y >= 0 and width >= SMALLEST_BOX and height >= SMALLEST_BOX and x + width <= 1.001 and y + height <= 1.001):
+            raise ChoiceError('Draw the crop box again.')
+        if files > 1 or not (form.get('resize') or '').startswith('crop_'):  # a place in one picture says nothing about the next one
+            box = None
+    return {'turn': turn, 'mirror': form.get('mirror') == 'true', 'box': box, 'size': None if size == 'none' else size}
+
+
 def read_choices(form, files: int = 1) -> Choices:
     """The choices the page sent for this many files. Raises ``ChoiceError``."""
     def ticked(name):
@@ -132,6 +167,16 @@ def read_choices(form, files: int = 1) -> Choices:
     if larger and method == 'sharper' and not upscale.installed():
         raise ChoiceError('The sharper method is not on this PC yet. Download it under Upscale, or use Simple.', 409)
 
+    picture = read_picture(form, files)
+    if larger:  # Upscale decides the size
+        picture['size'] = None
+    try:
+        volume = int(form.get('volume') or 100)
+    except ValueError:
+        volume = -1
+    if not 0 <= volume <= LOUDEST:
+        raise ChoiceError('Effect slider values are out of range.')
+
     times = []
     for value in (form.get('trimStart'), form.get('trimEnd')):
         seconds = parse_time_seconds(value)
@@ -155,7 +200,7 @@ def read_choices(form, files: int = 1) -> Choices:
     return Choices(format=output_format, resize=form.get('resize'), compress=form.get('compress'), follow=ticked('autocrop'), who=who,
                    target_x=target_x if 0 <= target_x <= 1 else None, start=start, end=end, burn_subtitles=ticked('burn_subtitles'),
                    export_subtitles=ticked('export_subtitles') or translate_to != 'none', translate_to=translate_to,
-                   larger=larger, upscale_method=method, effects=effects, several=files > 1)
+                   larger=larger, upscale_method=method, effects=effects, mute=ticked('mute'), volume=volume, several=files > 1, **picture)
 
 
 def face_follow_filter(path, work_dir, say: Say, mode='largest', target_x=None):
@@ -211,10 +256,11 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     # A picture that is made larger is shaped into a PNG first, so nothing is lost on the way.
     sharper_video = bool(larger) and output_format in upscale_video.FORMATS
     encoded = os.path.join(work_dir, f'{uuid.uuid4().hex}.png') if larger and not sharper_video else finished
-    if output_format in {'gif', 'jpg'}:
+    if output_format in export_size.GROWTH:
         info[output_format] = export_size.sample(path, info, output_format)
     wanted = export_size.plan(info, output_format, choices.compress, resize=choices.resize, follow=choices.follow,
-                              start=choices.start, end=choices.end, grain=choices.effects.get('film_grain', 0), larger=larger)
+                              start=choices.start, end=choices.end, grain=choices.effects.get('film_grain', 0), larger=larger,
+                              turn=choices.turn, box=choices.box, size=choices.size, mute=choices.mute)
 
     # The part is cut out while it is encoded, so the picture is encoded only once.
     trims = bool(choices.start) or choices.end is not None
@@ -226,7 +272,8 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     subtitles = target = None
     fitted, video_kbps, audio_kbps = False, 0, 320
     read = [ffmpeg, '-y', *cut, '-i', path]
-    sound_filters = creator_composition.audio_fx_chain(choices.effects)
+    silent = choices.mute and not sound_only
+    sound_filters = [] if silent else [*creator_composition.audio_fx_chain(choices.effects), *_volume(choices.volume)]
 
     if not sound_only:
         filters += _shape(path, info, choices, wanted, cut, encoder, work_dir, say)
@@ -236,17 +283,19 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
             if choices.burn_subtitles:
                 place = subtitles.replace('\\', '\\\\').replace(':', '\\:')
                 (words if sharper_video else filters).append(f"subtitles='{place}':force_style='FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2'")
-        if output_format in {'mp4', 'mp4_hevc', 'mov_prores', 'mov', 'mkv', 'avi'}:
+        if output_format in {'mp4', 'mp4_hevc', 'mov_prores', 'mov', 'mkv', 'avi', 'webm'}:
             filters.append('scale=trunc(iw/2)*2:trunc(ih/2)*2')
         target = wanted['target']
-        fitted = bool(target) and output_format in {'gif', 'jpg'}
+        fitted = bool(target) and output_format in export_size.GROWTH
         if target and not fitted:
-            video_kbps, audio_kbps = export_size.rates(info, wanted, target)
+            heard = {name: value for name, value in info.items() if name != 'audio_kbps'} if silent else info
+            video_kbps, audio_kbps = export_size.rates(heard, wanted, target)
             if wanted.get('scale', 1) < 1:
                 filters.append(export_size.scale_filter(wanted['scale']))
 
     if sharper_video:
         sound = ['-c:a', 'pcm_s16le'] if output_format == 'mov_prores' else ['-c:a', 'aac', '-b:a', f"{min(320, max(192, info.get('audio_kbps', 0)))}k"]
+        sound = ['-an'] if silent else sound
         sound += _START_FIRST if extension in {'mp4', 'mov'} else []
         upscale_video.run(path, finished, fps=info['fps'], seconds=wanted['seconds'], cut=cut, filters=filters, after_filters=words,
                           encode=lambda: _video_encoder(output_format, encoder), encoder=encoder,
@@ -263,7 +312,8 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
     def build(value=None):
         """The FFmpeg command. ``value`` is the video kbit/s, or the scale of a GIF or JPG."""
         if sound_only:
-            codec = ['libmp3lame', '-b:a', '320k'] if output_format == 'mp3' else ['pcm_s16le']
+            codec = {'mp3': ['libmp3lame', '-b:a', '320k'], 'wav': ['pcm_s16le'], 'm4a': ['aac', '-b:a', '256k', *_START_FIRST],
+                     'flac': ['flac', *([] if info.get('sound', '').startswith(DEEP_SOUND) else ['-sample_fmt', 's16'])]}[output_format]
             return [*read, *(['-af', ','.join(sound_filters)] if sound_filters else []), '-vn', '-acodec', *codec, encoded]
         chain = [*filters, export_size.scale_filter(value)] if fitted and value < 1 else filters
         full = [*read]
@@ -284,12 +334,14 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
             full += ['-c:v', 'prores_ks', '-profile:v', '3', '-c:a', 'pcm_s16le']
         elif output_format == 'webm':
             quality = ['-b:v', f'{value:.0f}k'] if value else ['-crf', '24', '-b:v', '0']
-            full += ['-c:v', 'libvpx-vp9', *quality, '-c:a', 'libopus', '-b:a', f'{min(audio_kbps or 128, 256)}k']
+            # Without these three it takes several times as long, for a difference nobody sees.
+            full += ['-c:v', 'libvpx-vp9', *quality, '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4', '-pix_fmt', 'yuv420p',
+                     '-c:a', 'libopus', '-b:a', f'{min(audio_kbps or 128, 256)}k', *(['-ac', '2'] if info.get('channels', 2) > 2 else [])]
         elif output_format == 'gif':
             full.append('-an')
         else:
-            full += ['-frames:v', '1', *(['-q:v', '2'] if output_format == 'jpg' and not larger else [])]
-        return [*full, encoded]
+            full += ['-frames:v', '1', *(export_size.STILLS.get(output_format, []) if not larger else [])]
+        return [*full, *(['-an'] if silent else []), encoded]
 
     tries = 0
 
@@ -321,6 +373,11 @@ def export_file(path, choices: Choices, folder, stem: str, work_dir, say: Say = 
 _START_FIRST = ['-movflags', '+faststart']
 
 
+def _volume(percent) -> list[str]:
+    """Louder than the original can go past the loudest there is, so the peaks are held just below it."""
+    return [] if percent == 100 else [f'volume={percent / 100}'] + (['alimiter=limit=0.97:level=false'] if percent > 100 else [])
+
+
 def _video_encoder(output_format, encoder) -> list[str]:
     """The best quality of a format, for a video that has no size to fit."""
     if output_format == 'mov_prores':
@@ -337,14 +394,32 @@ def _saved(finished, folder, stem, extension, choices: Choices, subtitles) -> st
 
 
 def _shape(path, info, choices: Choices, wanted, cut, encoder, work_dir, say: Say) -> list[str]:
-    """The filters for the Shape choice. A strip that is cut out of a wide video becomes as large as apps expect."""
+    """The filters that turn, cut and size the picture. A strip that is cut out of a wide video becomes as large as apps expect."""
     enlarge = [ENLARGE] if wanted.get('enlarged_from') and not wanted.get('larger') else []
+    if wanted.get('resized'):
+        size = f"{wanted['width']}:{wanted['height']}"
+        both = isinstance(choices.size, tuple) and all(choices.size)  # then the edges that are too much are cut off
+        enlarge = [f'scale={size}:force_original_aspect_ratio=increase:flags=lanczos', f'crop={size}', 'setsar=1'] if both \
+            else [f'scale={size}:flags=lanczos', 'setsar=1']
+    turned = [*TURNS[choices.turn], *(['hflip'] if choices.mirror else [])]
     if choices.follow and not info['picture'] and 'width' in info:
         look_at = path
-        if cut:  # Only for finding the face in this part; the export itself reads the original.
-            say('Trimming clip...')
+        if turned:  # both look at the same even size
+            turned.append('crop=trunc(iw/2)*2:trunc(ih/2)*2')
+        if cut or turned:  # Only for finding the face in this part; the export itself reads the original.
+            if cut:
+                say('Trimming clip...')
             look_at = os.path.join(work_dir, f'{uuid.uuid4().hex}_trimmed.mp4')
-            encoder.run(lambda: [imageio_ffmpeg.get_ffmpeg_exe(), '-y', *cut, '-i', path, '-an', *encoder.video('h264'), look_at])
-        return [face_follow_filter(look_at, work_dir, say, choices.who, choices.target_x) or SHAPES['crop_9_16'], *enlarge]
-    shape = SHAPES.get(choices.resize or 'none')
-    return [shape, *enlarge] if shape else []
+            encoder.run(lambda: [imageio_ffmpeg.get_ffmpeg_exe(), '-y', *cut, '-i', path, *(['-vf', ','.join(turned)] if turned else []), '-an', *encoder.video('h264'), look_at])
+        return [*turned, face_follow_filter(look_at, work_dir, say, choices.who, choices.target_x) or SHAPES['crop_9_16'], *enlarge]
+    shape = _box(choices) if choices.box else SHAPES.get(choices.resize or 'none')
+    return [*turned, *([shape] if shape else []), *enlarge]
+
+
+def _box(choices: Choices) -> str:
+    """The crop box as an FFmpeg filter, with the sums of ``export_size.boxed``."""
+    x, y, width, height = choices.box
+    wide, high = f'trunc(iw*{width:.5f}/2+0.1)*2', f'trunc(ih*{height:.5f}/2+0.1)*2'
+    if choices.resize == 'crop_1_1':
+        wide = high = f'min({wide}\\,{high})'
+    return f'crop={wide}:{high}:min(iw*{x:.5f}\\,iw-ow):min(ih*{y:.5f}\\,ih-oh)'

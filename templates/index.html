@@ -34,7 +34,7 @@
     </script>
     <link href="/static/vendor/css/fontawesome-6.7.2.min.css" rel="stylesheet">
     <link rel="stylesheet" href="/static/app_shell.css?v=7.5">
-    <link rel="stylesheet" href="/static/app.css?v=6.6">
+    <link rel="stylesheet" href="/static/app.css?v=6.7">
     <link rel="stylesheet" href="/static/library.css?v=7">
     <link rel="stylesheet" href="/static/creators.css?v=2">
     <link rel="stylesheet" href="/static/ai_setup.css?v=7">
@@ -203,6 +203,14 @@
                                 <video id="videoPreview" controls></video>
                                 <div id="clickTrackReticle" class="reticle hidden"><span id="clickTrackBadgeLabel">Following</span></div>
                                 <div id="clickTrackOverlay" class="track-overlay hidden"><span id="clickTrackBanner">Click the face to follow</span></div>
+                                <!-- What a crop keeps. It moves to the picture's frame when a picture is open (media_frame.js) -->
+                                <div id="cropArea" class="crop-area hidden">
+                                    <div id="cropBox" class="crop-box" tabindex="0" role="group" aria-label="What stays in the picture. Move it with the arrow keys, and hold Shift to change its size.">
+                                        <span id="cropSize" class="crop-size" translate="no"></span>
+                                        <i data-grip="n"></i><i data-grip="e"></i><i data-grip="s"></i><i data-grip="w"></i>
+                                        <i data-grip="nw"></i><i data-grip="ne"></i><i data-grip="se"></i><i data-grip="sw"></i>
+                                    </div>
+                                </div>
                             </div>
                             <div class="trim">
                                 <div id="trimTrack" class="trim-track">
@@ -212,6 +220,7 @@
                                     <input type="range" id="trimEndHandle" min="0" max="1000" value="1000" aria-label="End of the clip">
                                 </div>
                                 <div class="trim-fields">
+                                    <button type="button" id="previewPlay" class="mg-btn hidden">Play</button>
                                     <label for="trimStart" class="mg-label">Start</label>
                                     <input type="text" id="trimStart" name="trimStart" placeholder="00:00:00" class="mg-input">
                                     <button type="button" onclick="setTime('start')" class="mg-btn" title="Start the clip where the video is now">Set to here</button>
@@ -222,8 +231,8 @@
                                 </div>
                             </div>
                         </div>
-                        <img id="imagePreview" class="stage-image hidden" alt="Your picture">
-                        <p id="severalNote" class="mg-hint hidden">You see the first file. All files get the same choices, and each keeps its kind: a picture stays a picture. Trim and "Someone I click on" are for one file at a time.</p>
+                        <div id="imageFrame" class="stage-frame is-picture"><img id="imagePreview" class="stage-image hidden" alt="Your picture"></div>
+                        <p id="severalNote" class="mg-hint hidden">You see the first file. All files get the same choices, and each keeps its kind: a picture stays a picture. Trim, the crop box and "Someone I click on" are for one file at a time.</p>
                         <div id="compareView" class="compare hidden">
                             <div id="compareFrame" class="compare-frame" role="button" tabindex="0" aria-label="Zoom in or out">
                                 <img id="compareAfter" alt="The larger picture">
@@ -274,6 +283,7 @@
                                     <button type="button" class="mg-choice ratio-choice" data-ratio="16_9"><span class="ratio" style="--w:16px;--h:9px"></span>16:9</button>
                                     <button type="button" class="mg-choice ratio-choice" data-ratio="1_1"><span class="ratio" style="--w:13px;--h:13px"></span>1:1</button>
                                     <button type="button" class="mg-choice ratio-choice" data-ratio="4_5"><span class="ratio" style="--w:12px;--h:15px"></span>4:5</button>
+                                    <button type="button" class="mg-choice ratio-choice" data-ratio="free"><i class="fa-solid fa-crop-simple" aria-hidden="true"></i>Free crop</button>
                                 </div>
                                 <div id="ratioFit" class="mg-field hidden">
                                     <label for="convResizeFit">If it doesn't fit</label>
@@ -293,7 +303,24 @@
                                     <option value="pad_16_9">16:9, black bars</option>
                                     <option value="crop_1_1">1:1, cropped</option>
                                     <option value="crop_4_5">4:5, cropped</option>
+                                    <option value="crop_free">Free crop</option>
                                 </select>
+                                <div id="cropHint" class="crop-hint hidden">
+                                    <p class="mg-hint">Drag the box on the preview to choose what stays.</p>
+                                    <button type="button" id="cropReset" class="mg-btn is-small is-quiet hidden">Reset</button>
+                                </div>
+                                <div class="mg-field" id="turnField">
+                                    <span class="mg-label" id="turnLabel">Rotate and mirror</span>
+                                    <div class="mg-choices" role="group" aria-labelledby="turnLabel">
+                                        <button type="button" id="turnLeft" class="mg-choice" title="Rotate left" aria-label="Rotate left"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
+                                        <button type="button" id="turnRight" class="mg-choice" title="Rotate right" aria-label="Rotate right"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
+                                        <button type="button" id="turnMirror" class="mg-choice" aria-pressed="false">Mirror</button>
+                                        <button type="button" id="turnReset" class="mg-btn is-small is-quiet hidden">Reset</button>
+                                    </div>
+                                    <input type="hidden" id="convTurn" name="turn" value="0">
+                                    <input type="hidden" id="convMirror" name="mirror" value="false">
+                                    <input type="hidden" id="convBox" name="crop_box" value="">
+                                </div>
                                 <label class="mg-check"><input type="checkbox" id="convAutoCrop"><span>Follow a face<small>Crops to 9:16 and keeps the person in the picture</small></span></label>
                                 <div id="convTrackingOptions" class="tool-sub hidden">
                                     <div class="mg-field">
@@ -349,18 +376,41 @@
                                             <option value="mp4" selected>Works everywhere (H.264, MP4)</option>
                                             <option value="mp4_hevc">MP4, H.265 (smaller, newer devices)</option>
                                             <option value="mov_prores">MOV, ProRes (for editing)</option>
+                                            <option value="mov">MOV, H.264 (for Apple apps)</option>
                                             <option value="mkv">MKV</option>
+                                            <option value="webm">WebM (for websites, slower)</option>
                                             <option value="gif">GIF</option>
                                         </optgroup>
                                         <optgroup label="Sound only">
                                             <option value="mp3">MP3</option>
+                                            <option value="m4a">M4A</option>
                                             <option value="wav">WAV</option>
+                                            <option value="flac">FLAC (no loss, smaller than WAV)</option>
                                         </optgroup>
                                         <optgroup label="Picture">
                                             <option value="png">PNG</option>
                                             <option value="jpg">JPG</option>
+                                            <option value="webp">WebP</option>
                                         </optgroup>
                                     </select>
+                                </div>
+                                <div class="mg-field">
+                                    <label for="convPixels">Resolution</label>
+                                    <select id="convPixels" name="pixels" class="mg-select">
+                                        <option value="none" selected>As it is</option>
+                                        <option value="2160">4K</option>
+                                        <option value="1080">1080p</option>
+                                        <option value="720">720p</option>
+                                        <option value="480">480p</option>
+                                        <option value="own">My own size</option>
+                                    </select>
+                                    <div id="ownSize" class="own-size hidden">
+                                        <input type="number" id="convWidth" name="width" class="mg-input" min="16" max="8000" step="1" placeholder="Width" aria-label="Width in pixels">
+                                        <span aria-hidden="true">×</span>
+                                        <input type="number" id="convHeight" name="height" class="mg-input" min="16" max="8000" step="1" placeholder="Height" aria-label="Height in pixels">
+                                    </div>
+                                    <p id="ownSizeHint" class="mg-hint hidden">Leave one empty to keep the shape. With both, edges that don't fit are cut off.</p>
+                                    <p id="pixelsNote" class="mg-hint hidden">Upscale sets the resolution now.</p>
                                 </div>
                                 <div class="mg-field">
                                     <label for="convCompress">Quality and size</label>
@@ -398,6 +448,8 @@
 
                             <details class="tool-group" data-tool="sound">
                                 <summary><h2>Sound</h2><span class="tool-value"></span></summary>
+                                <label class="mg-check"><input type="checkbox" id="convMute" name="mute" value="true"><span>Remove the sound</span></label>
+                                <div class="slider"><label for="convVolume">Volume (%)</label><input type="range" id="convVolume" name="volume" min="10" max="300" step="10" value="100"><output for="convVolume">100</output></div>
                                 <div class="mg-field">
                                     <label for="convAudioEffect">Effect</label>
                                     <select id="convAudioEffect" name="audio_effect" class="mg-select">
@@ -1531,6 +1583,9 @@
             const who = document.getElementById('convTrackingMode');
             const click = who.querySelector('[value="custom_point"]');
             click.disabled = several;
+            document.querySelector('.ratio-choice[data-ratio="free"]').disabled = several;
+            if (several && convResizeEl.value === 'crop_free') setAspectRatio('none');
+            window.mediaFrame.layout();
             syncUpscale();
             if (several && who.value === 'custom_point') { who.value = 'largest'; who.dispatchEvent(new Event('change', { bubbles: true })); }
         }
@@ -1556,6 +1611,8 @@
             videoPreview.classList.toggle('is-audio', kind === 'audio');
             imagePreview.classList.toggle('hidden', !isImage);
             trimmerContainer.classList.toggle('hidden', isImage);
+            document.getElementById('imageFrame').classList.toggle('hidden', !isImage);
+            window.mediaFrame.opened(kind);
             updateTrimDurationDisplay();
             setTimeout(() => syncTrackingUI(), 100);
 
@@ -1612,8 +1669,9 @@
         const upscaleSizeEl = document.getElementById('convUpscale');
         const upscaleMethodEl = document.getElementById('convUpscaleMethod');
         const upscaleAction = document.getElementById('upscaleAction');
-        const PICTURE_FORMATS = ['png', 'jpg'];
-        const LARGER_VIDEO_FORMATS = ['mp4', 'mp4_hevc', 'mov_prores', 'mkv'];
+        const PICTURE_FORMATS = ['png', 'jpg', 'webp'];
+        const SOUND_FORMATS = ['mp3', 'm4a', 'wav', 'flac'];
+        const LARGER_VIDEO_FORMATS = ['mp4', 'mp4_hevc', 'mov_prores', 'mov', 'mkv'];
         const SIMPLE_ONLY = { sharper: { offered: false } };
         let openedKind = '';
         let formatForVideos = '';      // the format that was chosen before a picture was opened
@@ -1677,6 +1735,7 @@
             document.getElementById('upscaleNote').classList.toggle('hidden', allowed);
             document.getElementById('upscaleNote').textContent = isPicture ? T('Choose PNG or JPG under File to make this picture larger.') : T('Choose MP4, MOV or MKV under File to make this video larger.');
             document.getElementById('upscaleOptions').classList.toggle('hidden', size === 'off');
+            syncResolution();
             document.querySelectorAll('#upscaleSizes .mg-choice').forEach(button => {
                 button.setAttribute('aria-pressed', String(button.dataset.upscale === size));
                 button.disabled = !allowed;
@@ -1711,6 +1770,19 @@
             upscaleAction.classList.toggle('hidden', !action);
             if (action) [upscaleAction.textContent, upscaleAction.onclick] = action;
         }
+
+        /** The controls of the resolution and the sound that mean something for the chosen format. */
+        function syncResolution() {
+            const pixels = document.getElementById('convPixels');
+            const soundOnly = SOUND_FORMATS.includes(convFormatEl.value) && openedKind !== 'image';
+            const larger = upscaleSizeEl.value !== 'off';
+            pixels.disabled = soundOnly || larger;
+            const own = pixels.value === 'own' && !pixels.disabled;
+            for (const id of ['ownSize', 'ownSizeHint']) document.getElementById(id).classList.toggle('hidden', !own);
+            document.getElementById('pixelsNote').classList.toggle('hidden', !larger || pixels.value === 'none');
+            document.getElementById('convMute').disabled = soundOnly;
+        }
+        document.getElementById('convPixels').addEventListener('change', syncResolution);
 
         async function loadUpscaleInfo() {
             try {
@@ -1833,6 +1905,7 @@
             if (shown !== compareShown || Math.abs(shape(compareBefore) / shape(compareAfter) - 1) > 0.02) return;
             compareSlider.value = 50;
             imagePreview.classList.add('hidden');
+            document.getElementById('imageFrame').classList.add('hidden');
             compareView.classList.remove('hidden');
             sizeCompare();
             zoomCompare(1, [50, 50]);
@@ -1844,7 +1917,7 @@
             compareView.classList.add('hidden');
             compareBefore.removeAttribute('src');
             compareAfter.removeAttribute('src');
-            imagePreview.classList.toggle('hidden', openedKind !== 'image');
+            for (const node of [imagePreview, document.getElementById('imageFrame')]) node.classList.toggle('hidden', openedKind !== 'image');
         }
 
         const pointOf = event => {
@@ -1886,8 +1959,9 @@
             const following = document.getElementById('convAutoCrop').checked;
             document.querySelectorAll('#aspectRatioChips .ratio-choice').forEach(button => {
                 button.setAttribute('aria-pressed', String(button.dataset.ratio === (following ? '9_16' : ratio)));
-                button.disabled = following;
+                button.disabled = following || (button.dataset.ratio === 'free' && severalFiles.length > 0);
             });
+            document.getElementById('cropHint').classList.toggle('hidden', following || severalFiles.length > 0 || openedKind === 'audio' || !convResizeEl.value.startsWith('crop_'));
             const fits = [...convResizeFitEl.options].filter(option => {
                 option.hidden = option.disabled = !hasResizeOption(`${option.value}_${ratio}`);
                 return !option.hidden;
@@ -1914,7 +1988,7 @@
             const ticked = (id, name) => (document.getElementById(id).checked ? name : '');
             const summaries = {
                 look: [label('convVideoFilter'), amount('convFilmGrain', T('grain')), amount('convSharpen', T('sharpen')), amount('convChromatic', T('glitch')), ticked('convVignette', T('dark corners'))],
-                sound: [label('convAudioEffect'), ticked('convNoiseCancel', T('less noise')), ticked('convVoiceIsolation', T('clearer voices'))],
+                sound: [ticked('convMute', T('no sound')), Number(document.getElementById('convVolume').value) === 100 ? '' : T('volume {percent}%', { percent: document.getElementById('convVolume').value }), label('convAudioEffect'), ticked('convNoiseCancel', T('less noise')), ticked('convVoiceIsolation', T('clearer voices'))],
                 subtitles: [ticked('convBurnSubtitles', T('on the video')), ticked('convExportSubtitles', T('file')), label('convTranslateLang')]
             };
             Object.entries(summaries).forEach(([group, values]) => {
@@ -1953,14 +2027,16 @@
                 body.set('info', JSON.stringify(sizeInfo));
             }
             let answer = null;
+            let wrong = '';
             try {
                 const response = await fetch('/api/convert/estimate', { method: 'POST', body });
                 if (response.ok) answer = await response.json();
+                else if (body.get('pixels') === 'own') wrong = (await response.json()).error;    // such as a width that is too small
             } catch { /* the export works without it */ }
             if (request !== sizeRequest) return;
             if (answer) sizeInfo = answer.info;
             sizeHint.textContent = severalFiles.length ? T('Each file is measured by itself. For the first one: {message}', { message: translateMessage(answer?.text ?? '') })
-                : translateMessage(answer?.text ?? '');
+                : translateMessage(answer?.text ?? wrong);
             sizeChoice.disabled = answer?.selectable === false;
             videoTime = answer?.video ?? null;
             syncUpscale();
@@ -2194,7 +2270,7 @@
             }
             // The two pictures lie on each other only when one file keeps its shape.
             const compareWhenDone = openedKind === 'image' && formData.get('upscale') !== 'off' && formData.get('resize') === 'none'
-                && total === 1;
+                && formData.get('turn') === '0' && formData.get('mirror') === 'false' && total === 1;
             hideCompare();
             statusContainer.querySelectorAll('.task-actions, .conv-failed').forEach(node => node.remove());
             progressBar.style.width = '0%';
@@ -2556,31 +2632,10 @@
                         videoPreviewEl.pause();
                     }
 
-                    const vRect = videoPreviewEl.getBoundingClientRect();
-                    const wRect = videoPreviewWrapper ? videoPreviewWrapper.getBoundingClientRect() : vRect;
-                    
-                    // Account for object-contain letterboxing in video tag
-                    let renderWidth = vRect.width;
-                    let renderHeight = vRect.height;
-                    let offsetX = 0;
-                    let offsetY = 0;
-                    
-                    if (videoPreviewEl.videoWidth && videoPreviewEl.videoHeight) {
-                        const videoRatio = videoPreviewEl.videoWidth / videoPreviewEl.videoHeight;
-                        const boxRatio = vRect.width / vRect.height;
-                        if (boxRatio > videoRatio) {
-                            renderWidth = vRect.height * videoRatio;
-                            offsetX = (vRect.width - renderWidth) / 2;
-                        } else {
-                            renderHeight = vRect.width / videoRatio;
-                            offsetY = (vRect.height - renderHeight) / 2;
-                        }
-                    }
-                    
-                    const clickXInVideo = e.clientX - vRect.left;
-                    const clampedX = Math.max(0, Math.min(renderWidth, clickXInVideo - offsetX));
-                    const normX = clampedX / renderWidth;
-                    
+                    const wRect = videoPreviewWrapper.getBoundingClientRect();
+                    const picture = window.mediaFrame.shown();      // without the bars beside it, and as it is turned
+                    const normX = Math.max(0, Math.min(1, (e.clientX - wRect.left - picture.left) / picture.width));
+
                     if (convTargetX) {
                         convTargetX.value = normX.toFixed(3);
                     }
@@ -3183,7 +3238,8 @@
         }
     </script>
 
-    <script src="/static/media_setups.js?v=1"></script>
+    <script src="/static/media_frame.js?v=1"></script>
+    <script src="/static/media_setups.js?v=2"></script>
     <script src="/static/stories.js?v=1"></script>
 
     <!-- App and download tool updates -->
