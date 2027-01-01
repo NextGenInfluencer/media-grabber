@@ -178,6 +178,9 @@ class PersonRouteTests(unittest.TestCase):
         self.check(self.pictures())
         self.compose(shape='square', zoom=.1)
         self.check(self.pictures())
+        glide = dict(size=1, x=50, y=50, to=dict(size=1.3, x=30, y=60), ease='soft')
+        self.compose(shape='landscape', zoom=0, sequence=[{**own(0, 2), 'frame': dict(size=1.2, x=40, y=50)}, {**own(2, 4), 'frame': glide}])  # larger, and gliding
+        self.check(self.pictures())
         self.assertEqual(RedIsThePerson.looked, looked)  # none of it had to be looked at again
 
     def test_a_layer_behind_and_words_in_front(self):

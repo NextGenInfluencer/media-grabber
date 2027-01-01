@@ -25,6 +25,7 @@ const CaptionPlayer = (() => {
     const Colour = typeof CaptionColour === 'undefined' ? null : CaptionColour;  // captions_colour.js
     const Person = typeof CaptionPerson === 'undefined' ? null : CaptionPerson;  // captions_person.js
     const Crop = typeof CaptionCrop === 'undefined' ? null : CaptionCrop;  // captions_crop.js
+    const Framing = typeof CaptionFraming === 'undefined' ? null : CaptionFraming;  // captions_framing.js
     const Sound = typeof CaptionSound === 'undefined' ? null : CaptionSound;  // captions_sound.js
     const LIGHT = [0.2126, 0.7152, 0.0722];  // how much red, green and blue each add to the light
     const within = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -52,7 +53,7 @@ const CaptionPlayer = (() => {
             const film = {file: asset.file, begin: (better ? better.begin : 0) + (person && person.kind === 'video' ? person.begin : 0)};  // whose pictures these are, and from which second on
             return {film, kind: asset.kind, file: person ? person.view : better ? better.view || better.file : asset.view || asset.file, length: Number(person && person.kind === 'video' ? person.length : better ? better.length : asset.length) || 0, person: Boolean(person), sounds: Boolean(asset.has_audio),
                             start: Number(clip.start) || 0, duration: Number(clip.duration) || 0, second: person && person.kind === 'video' ? Math.max(0, from - person.begin) : from, speed: Number(clip.speed) || 1,
-                            volume: clip.volume ?? 1, muted: Boolean(clip.muted), linked: Boolean(clip.linked), match: clip.match || null};
+                            volume: clip.volume ?? 1, muted: Boolean(clip.muted), linked: Boolean(clip.linked), match: clip.match || null, frame: clip.frame || null};
         };
         const sound = assets.audio?.has_audio === false ? [] : of('audio').filter(clip => clip.asset === 'audio').map(place).filter(Boolean);
         return {clips: of('background').map(place).filter(Boolean), sound, total: Number(project.duration) || 0, repeats: again};
@@ -89,21 +90,34 @@ const CaptionPlayer = (() => {
         return seconds >= 0.05 ? seconds : 0;
     }
 
-    /** How the clip before and the clip after look when a change is `share` done, as the export's `xfade` draws it. */
-    function change(kind, share, width, height) {
+    /**
+     * How the clip before and the clip after look when a change is `share` done, as the export's `xfade` draws it. `gone` and `come` are
+     * the framings of the two: what cuts a clip off is counted on the clip itself, which is larger then.
+     */
+    function change(kind, share, width, height, goneFrame = null, comeFrame = null) {
         const gone = {opacity: 1, transform: '', clip: ''}, come = {opacity: 1, transform: '', clip: ''}, percent = value => `${Math.round(value * 1e4) / 100}%`;
+        /** Where a place of the frame lies on a clip with this framing, in shares. */
+        const on = (frame, key, place) => frame ? frame[key] / 100 + (place - frame[key] / 100) / frame.size : place;
         let cover = '';
-        if (kind === 'wipeleft') come.clip = `inset(0 0 0 ${percent(1 - share)})`;
-        else if (kind === 'wiperight') come.clip = `inset(0 ${percent(1 - share)} 0 0)`;
+        if (kind === 'wipeleft') come.clip = `inset(0 0 0 ${percent(on(comeFrame, 'x', 1 - share))})`;
+        else if (kind === 'wiperight') come.clip = `inset(0 ${percent(1 - on(comeFrame, 'x', share))} 0 0)`;
         else if (kind === 'slideleft') { gone.transform = `translateX(${percent(-share)})`; come.transform = `translateX(${percent(1 - share)})`; }
         else if (kind === 'slideright') { gone.transform = `translateX(${percent(share)})`; come.transform = `translateX(${percent(share - 1)})`; }
         else if (kind === 'circlecrop') {
-            const circle = `circle(${Math.round((2 * Math.abs(share - 0.5)) ** 3 * Math.hypot(width, height) / 2 * 10) / 10}px at center)`;
+            const frame = share < 0.5 ? goneFrame : comeFrame, middle = frame ? `${percent(on(frame, 'x', 0.5))} ${percent(on(frame, 'y', 0.5))}` : 'center';
+            const circle = `circle(${Math.round((2 * Math.abs(share - 0.5)) ** 3 * Math.hypot(width, height) / 2 / (frame?.size || 1) * 10) / 10}px at ${middle})`;
             Object.assign(share < 0.5 ? gone : come, {clip: circle});
             (share < 0.5 ? come : gone).opacity = 0;
             cover = '#000';
         } else come.opacity = share;
         return {gone, come, cover};
+    }
+
+    /** How a clip with a framing of its own is made larger, round the place that stays where it is. */
+    function enlarged(look, frame) {
+        if (!frame) return look;
+        const larger = frame.size === 1 ? '' : `scale(${Number(frame.size.toFixed(5))})`;
+        return {...look, frame, transform: [look.transform, larger].filter(Boolean).join(' '), origin: larger ? `${Number(frame.x.toFixed(3))}% ${Number(frame.y.toFixed(3))}%` : ''};
     }
 
     /** A clip that comes out of black or white and goes back into it: how solid it is `since` its start and `left` before its end. */
@@ -160,7 +174,7 @@ const CaptionPlayer = (() => {
         const EVENTS = ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'ended', 'timeupdate'], listeners = new Map();
         const holder = host.holder, seats = [], pictures = new Map(), voices = [];
         let heldFile = null, live = false, plan = {clips: [], sound: [], total: 0, repeats: false}, time = 0, rolling = false, rate = 1;
-        let last = 0, waiting = 0, seeking = false, told = 0, shown = null, kept = null, looked = null, effects = null, frame = null, behind = null, shade = null, curtain = null, context = null;
+        let last = 0, waiting = 0, seeking = false, told = 0, shown = null, shownFrame = null, kept = null, looked = null, effects = null, frame = null, behind = null, shade = null, curtain = null, context = null;
         const matrices = {}, painters = new Map(), cutters = new Map(), tables = new Map();
         let over = null;  // where the person is shown once more, over the words that lie behind them
         const stacks = new Map();  // two people, one above the other: the canvas that shows both parts of a clip
@@ -316,27 +330,28 @@ const CaptionPlayer = (() => {
         function drawPicture(settings) {
             const {clips} = plan, index = indexAt(clips, Math.min(time, plan.total - 0.001)), width = holder.clientWidth, height = holder.clientHeight;
             const kind = settings.sequence_transition || 'none', both = overlap(clips, settings), drawn = new Map(), needed = new Set();
+            const follows = Crop && host.crop?.(settings), framed = clip => Framing && clip.frame && !follows?.stacked && !settings.whole ? Framing.at(clip.frame, (time - clip.start) / (clip.duration || 1)) : null;
             let cover = '';
             if (looked) {
                 // While an end is dragged, the picture at that end is shown instead.
                 const clip = {...looked, start: 0, duration: 1, speed: 1, length: 0, muted: true}, seat = clip.kind === 'image' ? null : seatFor(seats, 'look', clip, clip.second, 'video', needed);
                 const node = clip.kind === 'image' ? pictureFor(clip) : seat?.node;
                 if (seat) { stop(seat.node); if (Math.abs(seat.node.currentTime - clip.second) > OFF_PAUSED && !seat.node.seeking) set(seat.node, clip.second); }
-                if (node) drawn.set(node, {});
+                if (node) drawn.set(node, enlarged({}, framed({...clip, start: time})));
             } else if (index >= 0) {
                 const clip = clips[index], since = time - clip.start, left = clip.start + clip.duration - time, changing = both && index > 0 && since < both && CROSSFADES.has(kind);
                 needed.add(index);
                 if (changing) needed.add(index - 1);
                 if (clips[index + 1] && left < READY_AHEAD) needed.add(index + 1);
                 if (changing) {
-                    const {gone, come, cover: under} = change(kind, since / both, width, height), before = show(index - 1, time, settings, needed);
+                    const {gone, come, cover: under} = change(kind, since / both, width, height, framed(clips[index - 1]), framed(clip)), before = show(index - 1, time, settings, needed);
                     cover = under;
-                    if (before) drawn.set(before, gone);
+                    if (before) drawn.set(before, enlarged(gone, framed(clips[index - 1])));
                     const node = show(index, time, settings, needed);
-                    if (node) drawn.set(node, come);
+                    if (node) drawn.set(node, enlarged(come, framed(clip)));
                 } else {
                     const node = show(index, time, settings, needed);
-                    if (node) drawn.set(node, both && (kind === 'fadeblack' || kind === 'fadewhite') ? {opacity: dip(both, since, left)} : {});
+                    if (node) drawn.set(node, enlarged(both && (kind === 'fadeblack' || kind === 'fadewhite') ? {opacity: dip(both, since, left)} : {}, framed(clip)));
                     if (kind === 'fadeblack') cover = '#000'; else if (kind === 'fadewhite') cover = '#fff';
                 }
                 if (needed.has(index + 1)) {  // the next clip waits, unseen, on its first picture
@@ -350,30 +365,30 @@ const CaptionPlayer = (() => {
             }
             for (const seat of seats) if (!needed.has(seat.key) && !drawn.has(seat.node)) { stop(seat.node); if (seat.key === 'look' && !looked) seat.key = null; }
             // Until a clip's first picture is there, the picture before it stays, so that nothing flashes.
-            if (drawn.size === 1 && shown && ![...drawn.keys()].every(ready) && !drawn.has(shown) && ready(shown)) { drawn.clear(); drawn.set(shown, {}); }
+            if (drawn.size === 1 && shown && ![...drawn.keys()].every(ready) && !drawn.has(shown) && ready(shown)) { drawn.clear(); drawn.set(shown, enlarged({}, shownFrame)); }
             let order = 0;
-            const size = [fullWidth(settings), Math.round(fullWidth(settings) * height / (width || 1) / 2) * 2], follows = Crop && host.crop?.(settings);
+            const size = [fullWidth(settings), Math.round(fullWidth(settings) * height / (width || 1) / 2) * 2];
             /** Where the crop goes for what an element shows: its middle on every picture, and the second it is at. */
             const cropOf = node => { const film = follows && (looked || clipOf(node))?.film, crop = film && follows.files[film.file]; return crop ? {crop, second: secondOf(node) + film.begin} : null; };
             const fitOf = node => {
-                const at = follows && !follows.stacked ? cropOf(node) : null;
+                const at = follows && !follows.stacked ? cropOf(node) : null, {x, y} = drawn.get(node)?.frame || settings;
                 return {objectFit: settings.fit === 'fill' ? 'cover' : 'contain', backgroundColor: settings.fit === 'fit' ? settings.color : 'transparent',
-                        objectPosition: at?.crop.found ? Crop.position(Crop.middle(at.crop, at.second), [at.crop.width, at.crop.height], size) : `${settings.x}% ${settings.y}%`};
+                        objectPosition: at?.crop.found ? Crop.position(Crop.middle(at.crop, at.second), [at.crop.width, at.crop.height], size) : `${x}% ${y}%`};
             };
             for (const node of [...seats.map(seat => seat.node), ...pictures.values()]) {
                 const look = drawn.get(node);
                 // A clip about to come on is laid under the others already: a window stops drawing the pictures of a video it hides.
                 const soon = !look && rolling && !node.paused;
                 if (node.hidden !== (!look && !soon)) node.hidden = !look && !soon;
-                if (soon) style(node, {opacity: '0.001', zIndex: '-1', transform: '', clipPath: ''});
-                if (look) style(node, {...fitOf(node), opacity: String(look.opacity ?? 1), transform: look.transform || '', clipPath: look.clip || '', zIndex: String([...drawn.keys()].indexOf(node))});
+                if (soon) style(node, {opacity: '0.001', zIndex: '-1', transform: '', transformOrigin: '', clipPath: ''});
+                if (look) style(node, {...fitOf(node), opacity: String(look.opacity ?? 1), transform: look.transform || '', transformOrigin: look.origin || '', clipPath: look.clip || '', zIndex: String([...drawn.keys()].indexOf(node))});
                 order += look ? 1 : 0;
             }
             const seen = layColours(settings, drawn, fitOf, height);
             stackUp(follows?.stacked ? seen || [...drawn] : [], cropOf, size, sharp(height));
             drawBehind(settings, seen || [...drawn], width, height);
             if (kept && order && [...drawn.keys()].every(ready)) { kept.remove(); kept = null; }
-            if (order === 1) shown = [...drawn.keys()][0];
+            if (order === 1) { shown = [...drawn.keys()][0]; shownFrame = drawn.get(shown).frame || null; }
             else if (!order) shown = null;
             drawLook(settings, width, cover, Boolean(seen));
         }
@@ -450,9 +465,9 @@ const CaptionPlayer = (() => {
                 const fits = fitOf(node);
                 painter.canvas.hidden = false;
                 painter.canvas.shows = node;
-                style(painter.canvas, {...fits, ...bars, opacity: String(look.opacity ?? 1), transform: look.transform || '', clipPath: look.clip || '', zIndex: node.style.zIndex});
+                style(painter.canvas, {...fits, ...bars, opacity: String(look.opacity ?? 1), transform: look.transform || '', transformOrigin: look.origin || '', clipPath: look.clip || '', zIndex: node.style.zIndex});
                 style(node, {opacity: '0.001'});  // it goes on playing under its canvas
-                if (withPerson.has(node)) cutOut(node, tableFor(settings, matches.get(node)) || plain, clarity, sharp(height), {...fits, backgroundColor: 'transparent', opacity: String(look.opacity ?? 1), transform: look.transform || '', clipPath: look.clip || '', zIndex: node.style.zIndex});
+                if (withPerson.has(node)) cutOut(node, tableFor(settings, matches.get(node)) || plain, clarity, sharp(height), {...fits, backgroundColor: 'transparent', opacity: String(look.opacity ?? 1), transform: look.transform || '', transformOrigin: look.origin || '', clipPath: look.clip || '', zIndex: node.style.zIndex});
                 seen.push([painter.canvas, look]);
             }
             hidePainters(drawn);
@@ -698,6 +713,18 @@ const CaptionPlayer = (() => {
                 for (let at = 3; at < seen.length; at += 4) sum += seen[at];
                 return sum / 255 / 768;
             },
+            /** Show a clip with another framing before the app has it. `of` is how many clips there are before they repeat. */
+            framed(number, of, frame) {
+                plan.clips.forEach((clip, index) => { if (index % of === number) { if (clip.own === undefined) clip.own = clip.frame; clip.frame = frame === undefined ? clip.own : frame; } });
+            },
+            /** How large the picture at the red line is when it just fills the frame or fits in it, and the frame, in pixels of the export. */
+            fitting() {
+                const settings = host.settings(), node = live ? shown : null, own = node && (node.tagName === 'IMG' ? [node.naturalWidth, node.naturalHeight] : [node.videoWidth, node.videoHeight]);
+                if (!own?.[0]) return null;
+                const wide = fullWidth(settings), box = [wide, wide * holder.clientHeight / (holder.clientWidth || 1)], follows = Crop && host.crop?.(settings);
+                const scale = Math[settings.fit === 'fill' ? 'max' : 'min'](box[0] / own[0], box[1] / own[1]);
+                return {frame: box, picture: follows ? box : own.map(side => side * scale)};
+            },
             /** Show one second of a clip's file while one of its ends is dragged, or with nothing the video again. */
             look(clip) { looked = clip || null; },
             loud, tick,
@@ -705,6 +732,6 @@ const CaptionPlayer = (() => {
         return api;
     }
 
-    return {mount, arrange, betterCopy, indexAt, secondAt, roundabout, overlap, change, dip, tone, shading, mainLoudness, clipLoudness, musicUnder};
+    return {mount, arrange, betterCopy, indexAt, secondAt, roundabout, overlap, change, enlarged, dip, tone, shading, mainLoudness, clipLoudness, musicUnder};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = CaptionPlayer;

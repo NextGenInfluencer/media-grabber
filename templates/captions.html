@@ -18,29 +18,31 @@
 <link rel="stylesheet" href="/static/app_shell.css?v=7.5">
 <link rel="stylesheet" href="/static/ai_setup.css?v=8">
 <link rel="stylesheet" href="/static/library.css?v=8">
-<link rel="stylesheet" href="/static/captions.css?v=7.5">
+<link rel="stylesheet" href="/static/captions.css?v=7.6">
 <script src="/texts.js"></script>
 <script src="/static/i18n.js?v=1"></script>
 <script src="/static/ai_setup.js?v=8" defer></script>
 <script src="/static/app_shell.js?v=7.3" defer></script>
-<script src="/static/captions_layers.js?v=8.3" defer></script>
-<script src="/static/captions_colour.js?v=8.3" defer></script>
-<script src="/static/captions_sound.js?v=8.3" defer></script>
-<script src="/static/captions_person.js?v=8.3" defer></script>
-<script src="/static/captions_crop.js?v=8.3" defer></script>
-<script src="/static/captions_player.js?v=8.3" defer></script>
-<script src="/static/captions_better.js?v=8.3" defer></script>
-<script src="/static/captions_layer_key.js?v=8.3" defer></script>
-<script src="/static/captions_titles.js?v=8.3" defer></script>
-<script src="/static/captions_drawing.js?v=8.3" defer></script>
-<script src="/static/captions_follow.js?v=8.3" defer></script>
-<script src="/static/captions_layer_editor.js?v=8.3" defer></script>
+<script src="/static/captions_layers.js?v=8.4" defer></script>
+<script src="/static/captions_colour.js?v=8.4" defer></script>
+<script src="/static/captions_sound.js?v=8.4" defer></script>
+<script src="/static/captions_person.js?v=8.4" defer></script>
+<script src="/static/captions_curve.js?v=8.4" defer></script>
+<script src="/static/captions_crop.js?v=8.4" defer></script>
+<script src="/static/captions_framing.js?v=8.4" defer></script>
+<script src="/static/captions_player.js?v=8.4" defer></script>
+<script src="/static/captions_better.js?v=8.4" defer></script>
+<script src="/static/captions_layer_key.js?v=8.4" defer></script>
+<script src="/static/captions_titles.js?v=8.4" defer></script>
+<script src="/static/captions_drawing.js?v=8.4" defer></script>
+<script src="/static/captions_follow.js?v=8.4" defer></script>
+<script src="/static/captions_layer_editor.js?v=8.4" defer></script>
 <script src="/static/library.js?v=12" defer></script>
-<script src="/static/captions_colour_panel.js?v=8.3" defer></script>
-<script src="/static/captions_layout.js?v=8.3" defer></script>
-<script src="/static/captions_toolbar.js?v=8.3" defer></script>
-<script src="/static/captions_undo.js?v=8.3" defer></script>
-<script src="/static/captions.js?v=8.3" defer></script>
+<script src="/static/captions_colour_panel.js?v=8.4" defer></script>
+<script src="/static/captions_layout.js?v=8.4" defer></script>
+<script src="/static/captions_toolbar.js?v=8.4" defer></script>
+<script src="/static/captions_undo.js?v=8.4" defer></script>
+<script src="/static/captions.js?v=8.4" defer></script>
 </head>
 <body class="studio no-project">
 <header class="topbar">
@@ -285,7 +287,8 @@
             <button id="splitClip" type="button" hidden></button>
             <details data-part="between"><summary>Clip timing and transitions</summary>
               <div class="two"><label class="field"><span>Between clips</span><select id="comp_sequence_transition"><option value="none">Cut</option><option value="fade">Dissolve</option><option value="fadeblack">Fade to black</option><option value="fadewhite">Flash white</option><option value="slideleft">Slide left</option><option value="slideright">Slide right</option><option value="circlecrop">Circle</option><option value="wipeleft">Wipe left</option><option value="wiperight">Wipe right</option></select></label><label class="field"><span>Seconds</span><input id="comp_sequence_transition_duration" type="number" min="0.1" max="2" step="0.1" value="0.5"></label></div>
-              <div class="row"><button id="seqSyncBeats" type="button">Cut on the beat</button><button id="seqEvenSplit" type="button">Same length each</button></div>
+              <div id="seqBeats" class="group"><label class="field"><span>Change clips</span><select id="seqBeatEvery"><option value="0">On the beat nearest to equal lengths</option><option value="1">Every beat</option><option value="2">Every 2 beats</option><option value="4">Every 4 beats</option><option value="8">Every 8 beats</option></select></label><div class="row"><button id="seqSyncBeats" type="button">Cut on the beat</button><button id="seqEvenSplit" type="button">Same length each</button></div></div>
+              <p id="seqBeatsWhy" class="hint" hidden>These clips carry the sound of your video, so the app does not move them to the beat: what you say would jump. Cut and trim them by hand. They come to rest on a beat while “Snap to beat” is on.</p>
               <label class="check"><input id="comp_loop" type="checkbox"><span>Repeat the clips until the sound ends</span></label><input id="comp_rest" type="hidden" value="last">
             </details>
           </div>
@@ -328,6 +331,26 @@
         <div class="group" data-part="colour"><h3>My colours</h3>
           <div id="gradeSaved" class="savedColours" translate="no"></div>
           <div class="row nowrap"><input id="gradeName" type="text" maxlength="40" placeholder="Name" aria-label="Name for these colours"><button id="gradeSave" type="button">Save these</button></div>
+        </div>
+        <div class="group" data-part="curve">
+          <div class="row" role="group" aria-label="Ready-made curves"><button type="button" data-speed-curve="normal">Normal speed</button><button type="button" data-speed-curve="middle_slow">Fast, slow, fast</button><button type="button" data-speed-curve="middle_fast">Slow, fast, slow</button><button type="button" data-speed-curve="up">Speed up</button><button type="button" data-speed-curve="down">Slow down</button><button type="button" data-speed-curve="flash_in">Flash in</button><button type="button" data-speed-curve="flash_out">Flash out</button></div>
+          <canvas id="curveGraph" class="gradeCurve speedCurve" width="640" height="400" aria-label="Speed over the clip"></canvas>
+          <p class="hint">Click to add a point and drag it. Double-click a point to remove it.</p>
+          <p id="curveLength" class="hint"></p>
+          <label class="check"><input id="curveSmooth" type="checkbox"><span>Smooth slow motion</span></label>
+          <p id="curveNote" class="hint" role="status"></p>
+          <div class="row"><button id="curveApply" type="button" class="primary">Apply</button></div>
+        </div>
+        <div class="group" data-part="framing">
+          <div class="row" role="group" aria-label="Ready-made moves"><button type="button" data-frame-move="none">None</button><button type="button" data-frame-move="punch">Punch in</button><button type="button" data-frame-move="push">Slow push in</button><button type="button" data-frame-move="pull">Pull out</button><button type="button" data-frame-move="left">Slide left</button><button type="button" data-frame-move="right">Slide right</button></div>
+          <label class="check"><input id="frameMoves" type="checkbox"><span>Move during the clip</span></label>
+          <div id="frameWay" class="group" hidden>
+            <div class="seg" role="group" aria-label="Which framing to change"><button type="button" data-frame-end="start">At the start</button><button type="button" data-frame-end="end">At the end</button></div>
+            <label class="field"><span>How it glides</span><select id="frame_ease"><option value="even">Evenly</option><option value="soft">Softly at both ends</option></select></label>
+          </div>
+          <label class="slide"><span>Size</span><input id="frame_size" type="range" min="100" max="400" step="1" value="100"><span id="frameSizeNow" class="rangeVal">100%</span></label>
+          <label class="slide"><span>Left to right</span><input id="frame_x" type="range" min="0" max="100" step="1" value="50"></label><label class="slide"><span>Up and down</span><input id="frame_y" type="range" min="0" max="100" step="1" value="50"></label>
+          <p id="frameNote" class="hint" role="status"></p>
         </div>
         <div class="group" data-part="better">
           <p class="hint">The app makes a better copy of this clip on this PC. Your own file stays as it is.</p>

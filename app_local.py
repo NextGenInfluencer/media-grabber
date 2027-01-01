@@ -514,7 +514,7 @@ def shazam_file(audio_path):
         print("Shazam error:", str(e) or type(e).__name__)
         return None
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 PORT = one_copy.port()
 # The window titles are how the app finds its own windows, so a copy on another port must not share them.
 APP_TITLE = "Media Grabber" if PORT == 5000 else f"Media Grabber {PORT}"
@@ -3576,7 +3576,9 @@ if __name__ == '__main__':
                         ('Open downloads folder', lambda: os.startfile(DEFAULT_SAVE_DIR))], tray_tip)
     shutil.rmtree(_uploads_dir(), ignore_errors=True)  # chosen before the app closed, and never exported
     site_logins.clear_leftovers()
-    library_files.clear_half_copies(DEFAULT_SAVE_DIR)
+    ways = library_files.clear_half_copies(DEFAULT_SAVE_DIR)
+    # It looks into the folders of other drives, which can take a while, so the app does not wait for it.
+    threading.Thread(target=library_files.clear_lost_copies, args=(DEFAULT_SAVE_DIR, ways), daemon=True).start()
     downloads.start()  # links that were not finished when the app closed
     watch.start()
     exit_control.own = own_window()

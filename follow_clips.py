@@ -20,6 +20,7 @@ import creator_composition as model
 import crop_follow
 import export_size
 import face_track
+import speed_curve
 
 RATE = 30
 FARTHEST = 0.2   # seconds of a clip between two known places with the way between them still known
@@ -28,8 +29,8 @@ LARGER = 1.3
 STEADIER = 1.15  # a steadier copy of a clip moves the picture a little, so the cover is larger there
 
 # One clip in the finished video. ``source`` is the second of ``file`` at its beginning and ``speed`` how many seconds of it go by in one: 0 for
-# a still picture, less than 0 when it runs backwards.
-Strip = namedtuple('Strip', 'file start duration source speed width height kind length repeats steady')
+# a still picture, less than 0 when it runs backwards. ``frame`` is the clip's own framing (creator_composition.checked_frame) as text.
+Strip = namedtuple('Strip', 'file start duration source speed width height kind length repeats steady frame', defaults=('',))
 # What is known about pictures of a file, one row each. Where the thing is not in the picture (``gone``), the four places hold which part
 # of the picture could be seen then: left, top, right, bottom.
 SECOND, X, Y, SIZE, TURN, DOUBT, GONE = range(7)
@@ -106,7 +107,7 @@ class Pictures:
         better = model.better_copy(segment, asset, repeats) or {}
         steady = better['file'] if better.get('steady') else ''
         return Strip(asset['file'], segment['start'], segment['duration'], segment.get('source_start') or 0.0, 0.0 if asset['kind'] == 'image' else float(segment.get('speed') or 1),
-                     facts['width'], facts['height'], asset['kind'], facts.get('seconds') or 0.0, repeats, steady)
+                     facts['width'], facts['height'], asset['kind'], facts.get('seconds') or 0.0, repeats, steady, json.dumps(segment['frame'], sort_keys=True) if segment.get('frame') and not self.stacked else '')
 
     def same_as(self, other):
         keys = ('fit', 'follow', 'x', 'y', 'zoom', 'keyframe_end_x', 'keyframe_end_y')
@@ -119,7 +120,10 @@ class Pictures:
         for _ in range(20):
             if not made:
                 break
-            seconds = np.full_like(seconds, made['begin']) if made['kind'] == 'freeze' else made['begin'] + made['length'] - seconds
+            if made['kind'] == 'curve':
+                seconds = made['begin'] + speed_curve.plays(made['points'], made['length'], seconds)
+            else:
+                seconds = np.full_like(seconds, made['begin']) if made['kind'] == 'freeze' else made['begin'] + made['length'] - seconds
             file, made = made['file'], self._made(made['file'])
         return file, seconds
 
@@ -151,6 +155,7 @@ class Pictures:
         """How large a pixel of the clip is in the frame, and where the clip's corner lies, before any zoom. ``half`` counts only in a stacked frame."""
         s, w, h, top = self.settings, self.width, self.height, 0
         crop = crop_follow.of(self.assets, self.folder, self.chosen, strip.file) if self.chosen else None
+        size, across, down = self.framing(strip, times)
         if self.stacked:
             upper, lower, _ = crop_follow.halves(h)
             h, top = (lower, upper) if half else (upper, 0)
@@ -159,10 +164,19 @@ class Pictures:
         if self.stacked and not crop:
             return scale, -float(crop_follow.corner(crop_follow.RESTS[half], wide, w)), top - (high - h) / 2
         if not crop or not (self.stacked or crop.found):
-            return scale, (w - wide) * s['x'] / 100, (h - high) * s['y'] / 100
+            return scale * size, (w - wide * size) * across / 100, (h - high * size) * down / 100
         numbers = crop_follow.shown(crop, strip.source, strip.speed, np.asarray(times, float) - strip.start + 0.5 / RATE, strip.length, strip.repeats)
         x, y = crop.tracks[half]
-        return scale, -crop_follow.corner(x[numbers], wide, w), top - crop_follow.corner(y[numbers], high, h)
+        left, upper = -crop_follow.corner(x[numbers], wide, w), top - crop_follow.corner(y[numbers], high, h)
+        if not strip.frame:
+            return scale, left, upper
+        return scale * size, left * size + w * (1 - size) * across / 100, upper * size + h * (1 - size) * down / 100
+
+    def framing(self, strip, times):
+        """The size and place of the clip's picture at each time: its own, or those of the whole video."""
+        if not strip.frame:
+            return 1, self.settings['x'], self.settings['y']
+        return model.framing(json.loads(strip.frame), (np.asarray(times, float) - strip.start) / strip.duration)
 
     def lies(self, strip, times, pushed=True, half=0):
         """How large a pixel of the clip is in the frame at each time, and where the clip's corner lies, in pixels."""
@@ -214,10 +228,23 @@ class Pictures:
             while (at := strip.start + (turn * strip.length - strip.source) / strip.speed) < stop - 0.002:
                 joins.insert(-1, at)
                 turn += 1
+        if self._bends(strip.file):
+            joins = [at for first, last in zip(joins, joins[1:]) for at in self._straight(strip, first, last)] + [stop]
         for first, last in zip(joins, joins[1:]):
             if last - first > 0.002:
                 file, ends = self.seconds(strip, np.array([first + 1e-5, last - 1e-5]))
                 yield first, last, float(min(ends)), float(max(ends)), file
+
+    def _bends(self, file):
+        """Whether a clip, or one that it was made out of, runs along a speed curve."""
+        made = self._made(file)
+        return bool(made) and (made['kind'] == 'curve' or self._bends(made['file']))
+
+    def _straight(self, strip, first, last):
+        """Where to cut a stretch of a clip that runs along a curve, so that each part runs at about one speed. The end is left out."""
+        times = np.linspace(first + 1e-5, last - 1e-5, max(2, math.ceil((last - first) * RATE) + 1))
+        kept = composition_render._simpler(times, self.seconds(strip, times)[1], 0.02)
+        return [first, *times[kept[1:-1]].tolist()]
 
     def shown(self, parts):
         """Where those seconds are now: (from, to, seconds since the beginning of the first part), and whether all of them are there."""
@@ -439,7 +466,7 @@ def moved(track, since, picks, old, new):
     # Two clips of one file that do not follow each other in it are two shots as well.
     for number, (before, after) in enumerate(zip(new.strips, new.strips[1:])):
         ends = [new.seconds(before, np.array([before.start + before.duration]))[1][0], new.seconds(after, np.array([after.start]))[1][0]]
-        if before.file != after.file or abs(ends[0] - ends[1]) > 0.1:
+        if before.file != after.file or abs(ends[0] - ends[1]) > 0.1 or not _framed_alike(new, before, after):
             cuts.update((np.flatnonzero(which == number + 1)[:1]).tolist())
     also = {}
     for going, coming, begin, end in new.changes():
@@ -519,7 +546,13 @@ def order(pictures, begin, count):
 def _goes_on(pictures, before, after):
     """Whether a clip only goes on with the pictures of the one before it, as after a cut in the middle of a take."""
     (file, last), (other, first) = pictures.seconds(before, np.array([before.start + before.duration])), pictures.seconds(after, np.array([after.start]))
-    return file == other and before.speed == after.speed and before.steady == after.steady and abs(last[0] - first[0]) < 0.05
+    return file == other and before.speed == after.speed and before.steady == after.steady and abs(last[0] - first[0]) < 0.05 and _framed_alike(pictures, before, after)
+
+
+def _framed_alike(pictures, before, after):
+    """Whether a clip begins with the framing that the one before it ends with, so that nothing jumps between them."""
+    ends = pictures.framing(before, before.start + before.duration), pictures.framing(after, after.start)
+    return not before.frame and not after.frame or all(abs(float(one) - float(other)) < limit for one, other, limit in zip(*ends, (0.002, 0.2, 0.2)))
 
 
 def laid_together(track, looked, begin, count, pictures):

@@ -78,6 +78,7 @@ body.studio{margin:0;height:100vh;display:flex;flex-direction:column;overflow:hi
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row.nowrap{flex-wrap:nowrap;align-items:flex-end}.row.end{justify-content:flex-end}
 .row.nowrap>button{flex:none}
 #editor #layerFaceSpot{flex:1 0 auto;width:auto;field-sizing:content}
+#seqBeats{margin-top:4px}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .seg{display:flex;flex-wrap:wrap;gap:4px}
 #editor .seg button{min-height:28px;padding:0 11px;box-shadow:none;color:var(--soft)}
@@ -337,6 +338,7 @@ body:not(.has-lines) .lyricsOffer{display:none}
 .hueDots{display:flex;gap:7px;flex-wrap:wrap}#editor .hueDot{width:30px;height:30px;min-height:30px;padding:0;border-radius:50%;background:hsl(var(--hue) 75% 55%)}
 #editor .hueDot[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}.hueDot.used::after{content:"";width:8px;height:8px;border-radius:50%;background:#fff}
 .gradeCurve{width:100%;max-width:300px;aspect-ratio:1;border-radius:var(--r);background:var(--ground);touch-action:none;cursor:crosshair}
+.speedCurve{max-width:none;aspect-ratio:8/5}.speedCurve.off{opacity:.5;cursor:default}
 .wheels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;text-align:center;font-size:12.5px;color:var(--soft)}
 .wheel{position:relative;aspect-ratio:1;border-radius:50%;margin-bottom:6px;touch-action:none;cursor:pointer;background:radial-gradient(closest-side,#8a8c92,transparent),conic-gradient(from 90deg,#f55,#ff5,#5f5,#5ff,#55f,#f5f,#f55)}
 .wheel i{position:absolute;width:14px;height:14px;margin:-7px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #000a;pointer-events:none}
@@ -419,6 +421,7 @@ body:not(.has-lines) .lyricsOffer{display:none}
 #timeline{position:relative;display:flex;flex-direction:column;gap:4px;min-width:100%}
 #timelineRuler{display:block;height:22px;width:100%;cursor:pointer}
 .lane{position:relative;height:30px;border-radius:var(--r);background:#1d1e21;overflow:hidden}
+.beatMarks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #trBlocks,#romBlocks,#audioTrackLane{height:26px}
 #waveform{display:block;width:100%;height:30px}
 .block,.trBlock,.romBlock,.trackBlock,.audioBlock{position:absolute;top:0;bottom:0;border-radius:var(--r);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:600;cursor:pointer;touch-action:none;user-select:none;box-shadow:inset 0 0 0 1px var(--panel)}
@@ -530,6 +533,7 @@ body:not(.has-lines) .lyricsOffer{display:none}
 /* What a layer can follow: the faces in the picture, to be clicked, and the moments to check on the timeline */
 #followSpots,#cropSpots{position:absolute;inset:0;z-index:8;cursor:crosshair;background:#0004}
 :is(#followSpots,#cropSpots)[hidden]{display:none}
+#stage.framing{cursor:grabbing}[data-tool=framing] #stage{cursor:grab}
 #stage:has(#cropSpots:not([hidden])) :is(#stageLayers,#stageBehind,#captionBehind){visibility:hidden}
 #cropChoices{display:grid;gap:8px}#cropChoices[hidden]{display:none}#cropChoices .hint{margin:0}
 #cropSpots{background:none;outline:2px dashed var(--go);outline-offset:-2px}

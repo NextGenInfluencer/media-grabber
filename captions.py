@@ -2336,6 +2336,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             names = {d['source'],d.get('preview','preview.mp4')}
             names.update(name for a in d['studio']['assets'].values() for name in (a['file'], a.get('view')) if name)
             names.update(f"loud_{Path(a['file']).stem}.npy" for a in d['studio']['assets'].values())
+            names.update(captions_live.beats_name(a) for a in d['studio']['assets'].values())
             # The copy has no undo to bring a deleted layer back, so it takes only the files its layers show.
             shown = {layer['media'] for layer in d['layers'] if layer['media']}
             shown |= {d['layer_media'][key]['cut_from'] for key in shown if d['layer_media'].get(key, {}).get('cut_from') in d['layer_media']}
@@ -2344,6 +2345,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             names.update(captions_live.better_files(d))
             names.update(f"faces_{a['file']}.json" for a in [*d['studio']['assets'].values(), *(a['made_of'] for a in d['studio']['assets'].values() if a.get('made_of'))])
             names.update(person_mask.files_of(d))
+            names.update(a['made_of']['file'] for a in d['studio']['assets'].values() if (a.get('made_of') or {}).get('kind') == 'curve')  # to change the curve later
             try:
                 for name in names:
                     source = composition_model.local_asset(old_folder,dict(file=name))

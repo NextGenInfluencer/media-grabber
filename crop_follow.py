@@ -19,6 +19,7 @@ import numpy as np
 import export_size
 import face_follow
 import job_process as process
+import speed_curve
 
 MODES = face_follow.MODES
 STACKED = 'split_screen'
@@ -239,6 +240,10 @@ def of(assets, folder, chosen, file):
     for made in reversed(turns if crop else []):
         if made['kind'] == 'freeze':
             numbers, rate = numbers_at(crop, np.array([made['begin'] + 0.001])), 1
+        elif made['kind'] == 'curve':
+            rate = crop.rate
+            times = (np.arange(max(1, math.ceil(speed_curve.takes(made['points'], made['length']) * rate))) + 0.5) / rate
+            numbers = numbers_at(crop, made['begin'] + speed_curve.plays(made['points'], made['length'], times))
         else:
             rate = crop.rate
             numbers = numbers_at(crop, made['begin'] + made['length'] - (np.arange(max(1, math.ceil(made['length'] * rate))) + 0.5) / rate)

@@ -36,7 +36,7 @@ let animation;
 const requests=[];
 const project={id:'test',revision:0,duration:185.5,width:1080,height:1920,state:'ready',status:'Ready',timing:'imported',peaks:[],exports:[],style:{font:'Verdana',size:5,color:'#ffffff',highlight:'#ffdc55',outline:2,position:65,background:false,karaoke:true},cues:[{start:30.52,end:32.53,text:'Slowly painting a yellow door',words:[]}]};
 const ctx={document:{documentElement:{dataset:{}},body:{dataset:{},classList:{toggle(){},contains(){return false;}}},getElementById:element,querySelector:()=>({content:'test'}),querySelectorAll:()=>[],createElement:()=>new Element(),createElementNS:()=>new Element(),addEventListener(){}},window:{innerWidth:1200,addEventListener(){}},Event:class{constructor(t){this.type=t;}},requestAnimationFrame:fn=>{animation=fn;},setTimeout:()=>1,clearTimeout(){},setInterval(){},FormData:class{},Option:class{cloneNode(){return this;}},fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>url==='/api/captions'&&options?.method!=='POST'?[]:url==='/api/gallery'?[]:url.startsWith('/api/captions/translation-models')?{models:[],auto:{available:false}}:options?.method==='PUT'?{revision:1}:structuredClone(project)};},console};
-vm.createContext(ctx);for(const script of ['i18n.js','captions_layers.js','captions_colour.js','captions_sound.js','captions_person.js','captions_crop.js','captions_player.js','captions_better.js','captions_layer_key.js','captions_titles.js','captions_drawing.js','captions_follow.js','captions_layer_editor.js','captions_colour_panel.js','captions_layout.js','captions_toolbar.js','captions_undo.js','captions.js'])vm.runInContext(fs.readFileSync(require.resolve('../static/'+script),'utf8'),ctx);
+vm.createContext(ctx);for(const script of ['i18n.js','captions_layers.js','captions_colour.js','captions_sound.js','captions_person.js','captions_curve.js','captions_crop.js','captions_framing.js','captions_player.js','captions_better.js','captions_layer_key.js','captions_titles.js','captions_drawing.js','captions_follow.js','captions_layer_editor.js','captions_colour_panel.js','captions_layout.js','captions_toolbar.js','captions_undo.js','captions.js'])vm.runInContext(fs.readFileSync(require.resolve('../static/'+script),'utf8'),ctx);
 (async()=>{
     await new Promise(resolve=>setImmediate(resolve));
     element('projects').value='test';await element('projects').onchange();
@@ -447,3 +447,56 @@ assert.equal(normState.videoVolume,1.0);
 assert.ok(Math.abs(normState.musicVolume-0.4)<1e-6,'Norm divisor keeps boosted mix bounded in [0,1]');
 
 console.log('Live MP3 preview checks passed.');
+
+globalThis.CaptionFraming??=require('../static/captions_framing.js');
+// Cutting on the beat.
+{
+    const {beatCuts}=require('../static/captions.js'), steady=Array.from({length:59},(_,i)=>.2+i*.5);  // 120 beats a minute, 30 seconds
+    const ends=cuts=>{let at=0;return cuts.map(([,duration])=>Number((at+=duration).toFixed(2)));};
+    assert.deepEqual(ends(beatCuts({beats:steady,total:30,count:3})),[10.2,20.2,30],'the beat nearest to equal lengths');
+    assert.deepEqual(ends(beatCuts({beats:steady,total:30,count:3,every:4})),[2.2,4.2,6.2],'the app stretches the last clip or leaves the rest open, as chosen');
+    assert.deepEqual(ends(beatCuts({beats:steady.map(beat=>beat+5),total:30,count:3,every:4})),[5.2,7.2,9.2],'a long beginning without a beat is a clip of its own');
+    assert.equal(beatCuts({beats:steady,total:30,count:9,every:8}),null,'the clips do not fit');
+    const again=beatCuts({beats:steady,total:30,count:3,every:4,loop:true});
+    assert.deepEqual(again.map(([index])=>index),[0,1,2,0,1,2,0,1,2,0,1,2,0,1,2],'clips that repeat are written out');
+    assert.deepEqual([ends(again)[13],ends(again)[14]],[28.2,30]);
+    // More changes than a video may have clips: the next round starts so that its changes are on the beat again.
+    const most=beatCuts({beats:steady,total:30,count:2,every:1,loop:true,most:10}),round=ends(most)[9];
+    assert.equal(most.length,10);
+    for(const end of ends(most).slice(0,9)) assert.ok(Math.abs((round+end-.2)%.5)<.011||Math.abs((round+end-.2)%.5-.5)<.011,`${round+end}`);
+    for(const [total,count] of [[8,12],[8,20],[30,60],[3,12]]) {
+        const lengths=beatCuts({beats:steady.filter(beat=>beat<total),total,count}).map(([,duration])=>duration);
+        assert.ok(lengths.every(duration=>duration>=.1)&&Math.abs(lengths.reduce((sum,one)=>sum+one,0)-total)<.02,`${count} clips in ${total} seconds: ${lengths}`);
+    }
+
+    // One choice after another: clips that were written out do not count as clips of their own.
+    const {onTheBeat}=require('../static/captions.js'),three=['a','b','c'].map(asset=>({asset,duration:0})),order=clips=>clips.map(clip=>clip.asset).join(''),pace=(clips,every,more={})=>onTheBeat(clips,{beats:steady,total:30,every,loop:true,...more});
+    const every1=pace(three,1);
+    assert.equal(every1.length,60-1);
+    for(const every of [2,4,8]) assert.deepEqual(pace(every1,every),pace(three,every),`every beat, then every ${every}`);
+    assert.deepEqual(pace(pace(every1,8),1),every1,'and back again, in the same order');
+    assert.deepEqual(pace(every1,0,{from:3}),pace(three,0),'equal lengths again for the three clips');
+    assert.equal(pace(every1,0).length,every1.length,'clips that somebody put there are kept');
+    const same=[{asset:'a',duration:0},{asset:'a',duration:0}];
+    assert.deepEqual(pace(pace(same,1),4),pace(same,4),'two copies of one clip');
+    // One copy was changed: it stays, and only copies at the end go. When it would go itself, nothing is done.
+    const changed=at=>every1.map((clip,i)=>i===at?{...clip,frame:{size:2,x:50,y:50}}:clip);
+    assert.deepEqual([pace(changed(4),4).length,pace(changed(4),4)[4].frame.size,order(pace(changed(4),4))],[15,2,'abcabcabcabcabc']);
+    assert.equal(pace(changed(40),4),null);
+    assert.equal(onTheBeat(every1,{beats:steady,total:30,every:4}),null,'clips that do not repeat are all kept, so they do not fit');
+
+    assert.ok(beatCuts({beats:steady,total:30,count:60,every:0}).every(([,duration])=>duration>=.1));
+}
+console.log('Beat cut checks passed.');
+
+// Freeze: the clip, its picture that stands still, and the rest of the clip.
+{
+    const {freezeSequence}=require('../static/captions.js'),held={name:'still',duration:2,make:{kind:'freeze'}},glide={size:1,x:50,y:50,to:{size:2,x:0,y:100},ease:'even'};
+    const plain=[{asset:'x',duration:3},{asset:'a',duration:4,speed:2,source_start:1},{asset:'y',duration:3}],made=freezeSequence(plain,1,1,4,held);
+    assert.equal(made.at,2);
+    assert.deepEqual(made.clips,[plain[0],{...plain[1],duration:1},held,{...plain[1],duration:3,source_start:3},plain[2]]);
+    const framed=freezeSequence([{asset:'a',duration:4,frame:glide}],0,1,4,held);
+    assert.deepEqual(framed.clips.map(clip=>clip.frame.span||clip.frame.size),[[0,.25],1.25,[.25,1]],'the clip stops in the middle of its glide and goes on from there');
+    assert.deepEqual([freezeSequence(plain,1,.05,4,held).at,freezeSequence(plain,1,3.95,4,held).at,freezeSequence(plain,1,.05,4,held).clips.length],[1,2,4],'no sliver at an end');
+}
+console.log('Freeze checks passed.');

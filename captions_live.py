@@ -2,7 +2,7 @@
 
 ``ready`` notes in each asset what the editor has to know: its length, whether it has sound, and its ``view``, the file that a
 browser window plays for it. That is the file itself when a window can play it, and else a small copy. ``peaks`` works out the
-waveform of the whole project from its parts, and ``heard`` writes its sound for speech recognition.
+waveform of the whole project from its parts, ``beats`` the beats of its song, and ``heard`` writes its sound for speech recognition.
 """
 from contextlib import contextmanager
 import hashlib
@@ -16,6 +16,7 @@ import uuid
 import imageio_ffmpeg
 import numpy as np
 
+import beats as beat_finder
 import captions_layer_media as layer_media
 import composition_render
 import creator_composition as model
@@ -28,6 +29,7 @@ MUSIC_UNDER = 0.4  # about how loud music is in the waveform while it makes room
 MOST_SPARES = 60
 STRIP_CELLS = 60  # frames in the picture of a clip on the timeline; captions_toolbar.js counts on it
 STRIP_LOCK = threading.Lock()
+BEATS_LOCK = threading.Lock()
 MOST_EFFECTS = 24  # copies of sounds with different effects that a project keeps
 SOUND_WITH_EFFECTS = re.compile(r'soundfx_[0-9a-f]{16}\.m4a')
 
@@ -208,6 +210,44 @@ def peaks(studio, folder):
     return [round(float(part.max()), 4) for part in parts]
 
 
+def beats_name(asset):
+    """The file that keeps the beats of a sound, beside it."""
+    return f"beats_{Path(asset['file']).stem}.json"
+
+
+def _place(found, start, duration, source, speed, again=0):
+    """The beats of a stretch of a sound, at their times in the project. ``again`` is the length of a sound that starts over."""
+    placed, round_ = [], 0.0
+    while True:
+        times = [start + (beat + round_ - source) / speed for beat in found]
+        placed += [time for time in times if start <= time < start + duration]
+        round_ += again
+        if not again or start + (round_ - source) / speed >= start + duration:
+            return placed
+
+
+def beats(studio, folder):
+    """The times of the beats in the project, in order: of the added music when it is heard, as that is what a talking video is cut to, and else of the main sound."""
+    settings, assets = {**model.DEFAULTS, **studio['settings']}, studio['assets']
+    segments, length, cut = model.timeline(settings, assets)
+    music = 'music' in assets and settings['music_volume'] > 0
+    if not music and (assets['audio'].get('has_audio') is False or settings['volume'] <= 0):
+        return []
+    asset = assets['music' if music else 'audio']
+    with BEATS_LOCK:
+        found = beat_finder.of_file(model.local_asset(folder, asset), folder / beats_name(asset))
+    if not found:
+        return []
+    if music:
+        offset = settings['music_offset']
+        whole = len(_loudness(folder, asset)) / RATE if settings['music_loop'] else 0
+        placed = _place(found, offset, min(settings['music_duration'] or length, length - offset), settings['music_start'], 1, whole)
+    else:
+        placed = [time for piece in model.main_sound(settings, segments, cut)
+                  for time in _place(found, piece['start'], piece['duration'], piece['source_start'], piece['speed'])]
+    return sorted({round(time, 3) for time in placed if 0 <= time < length})
+
+
 @contextmanager
 def heard(project, folder, run_ffmpeg):
     """The name of a file with the project's whole sound, for speech recognition. One is written only while it is needed."""
@@ -241,7 +281,7 @@ def picture_at(project, folder, time, run_ffmpeg):
     name = 'face_' + uuid.uuid4().hex[:12] + '.mp4'
     try:
         run_ffmpeg([*(['-ss', f'{max(0, second):.3f}'] if asset['kind'] == 'video' else []), '-i', asset['file'], '-frames:v', '1',
-                    '-vf', composition_render.fitted(project['studio'], (720, 720), folder, {**clip, 'source_start': max(0, second)}), '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', name], folder)
+                    '-vf', composition_render.fitted(project['studio'], (720, 720), folder, {**clip, 'source_start': max(0, second), 'passed': time - clip['start']}), '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', name], folder)
         yield folder / name
     finally:
         (folder / name).unlink(missing_ok=True)
@@ -253,3 +293,43 @@ def spare(old_assets, assets, spares):
     for asset in old_assets.values():
         kept[asset['file']] = {**kept.pop(asset['file'], {}), **asset}  # your own video is there twice, as the sound and as a clip
     return dict([(name, entry) for name, entry in kept.items() if name not in used][-MOST_SPARES:])
+
+
+MADE = ('curve', 'reverse')  # clips that the app wrote out of another one (clip_copies.py) and can write again
+
+
+def note_unused(old_assets, assets, folder):
+    """Date the made clips that a change just put aside, because undo can ask for them for a while yet."""
+    used = {asset['file'] for asset in assets.values()}
+    for asset in old_assets.values():
+        if (asset.get('made_of') or {}).get('kind') in MADE and asset['file'] not in used:
+            try:
+                os.utime(folder / asset['file'])
+            except OSError:
+                pass  # gone, or held by a player
+
+
+def forget_made(project, folder, older_than):
+    """Delete the made clips that were put aside before ``older_than`` and that nothing else in the project names. Files of a person are never touched."""
+    spares = project.get('spare_assets') or {}
+    for name, asset in list(spares.items()):
+        if (asset.get('made_of') or {}).get('kind') not in MADE or not re.fullmatch(r'asset_[0-9a-f]{32}\.mp4', name):
+            continue
+        if name in json.dumps({**project, 'spare_assets': {key: one for key, one in spares.items() if key != name}}):
+            continue
+        path = folder / name
+        try:
+            if path.stat().st_mtime >= older_than:
+                continue
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            continue  # a player may still hold it
+        del spares[name]
+        for beside in {asset.get('view'), f'loud_{path.stem}.npy', beats_name(asset)} - {None, name}:
+            if beside.startswith(('clipview_', 'loud_', 'beats_')):
+                try:
+                    (folder / beside).unlink(missing_ok=True)
+                except OSError:
+                    pass
