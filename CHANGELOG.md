@@ -21,6 +21,8 @@
 - **Smooth slow motion** works out pictures in between where the clip runs slowly.
 - You can change a curve later. The app makes it again from the first pictures, so nothing gets worse.
 - A clip that was improved and is then turned backwards really runs backwards now.
+- After a speed curve, the app tells you when the clips after it moved off the beat. **Cut on the beat** puts them back.
+- Clips that the app made with a speed curve or backwards, and that you replaced, are deleted after a day, so they don't fill your disk. Undo can't bring them back after that. Your own files are never touched.
 
 ### Library
 - A video that has its link and first frame in two places takes both along when you delete it.
