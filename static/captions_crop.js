@@ -54,7 +54,7 @@ const CaptionCrop = (() => {
         for (let turn = 0; turn < 20; turn += 1) {
             const made = Object.values(assets).find(asset => asset.file === file && asset.made_of)?.made_of;
             if (!made) break;
-            second = made.kind === 'freeze' ? made.begin : made.begin + made.length - second;
+            second = made.kind === 'freeze' ? made.begin : made.kind === 'curve' ? made.begin + CaptionCurve.plays(made.points, made.length, second) : made.begin + made.length - second;
             file = made.file;
         }
         return [file, Math.max(0, second)];

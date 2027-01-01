@@ -46,7 +46,7 @@ assert.ok(body.names.has('shows-captions'));
 
 // A clip brings its own tools and a way back. The main sound's volume shows without letting go of the clip.
 bar.pick('clip');
-assert.deepEqual(words(), ['split', 'mainvolume', 'speed', 'framing', 'better', 'freeze', 'reverse', 'copyclip', 'filters', 'colour', 'movement', 'replace', 'keep', 'remove']);
+assert.deepEqual(words(), ['split', 'mainvolume', 'speed', 'curve', 'framing', 'better', 'freeze', 'reverse', 'copyclip', 'filters', 'colour', 'movement', 'replace', 'keep', 'remove']);
 assert.deepEqual([bar.tool(), panes.at(-1), $('toolbar').children[0].className], ['mainvolume', 'audio/main/video', 'toolBack']);
 press('filters');
 assert.deepEqual([bar.tool(), panes.at(-1)], ['filters', 'video']);

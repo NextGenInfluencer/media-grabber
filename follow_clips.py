@@ -20,6 +20,7 @@ import creator_composition as model
 import crop_follow
 import export_size
 import face_track
+import speed_curve
 
 RATE = 30
 FARTHEST = 0.2   # seconds of a clip between two known places with the way between them still known
@@ -119,7 +120,10 @@ class Pictures:
         for _ in range(20):
             if not made:
                 break
-            seconds = np.full_like(seconds, made['begin']) if made['kind'] == 'freeze' else made['begin'] + made['length'] - seconds
+            if made['kind'] == 'curve':
+                seconds = made['begin'] + speed_curve.plays(made['points'], made['length'], seconds)
+            else:
+                seconds = np.full_like(seconds, made['begin']) if made['kind'] == 'freeze' else made['begin'] + made['length'] - seconds
             file, made = made['file'], self._made(made['file'])
         return file, seconds
 
@@ -224,10 +228,23 @@ class Pictures:
             while (at := strip.start + (turn * strip.length - strip.source) / strip.speed) < stop - 0.002:
                 joins.insert(-1, at)
                 turn += 1
+        if self._bends(strip.file):
+            joins = [at for first, last in zip(joins, joins[1:]) for at in self._straight(strip, first, last)] + [stop]
         for first, last in zip(joins, joins[1:]):
             if last - first > 0.002:
                 file, ends = self.seconds(strip, np.array([first + 1e-5, last - 1e-5]))
                 yield first, last, float(min(ends)), float(max(ends)), file
+
+    def _bends(self, file):
+        """Whether a clip, or one that it was made out of, runs along a speed curve."""
+        made = self._made(file)
+        return bool(made) and (made['kind'] == 'curve' or self._bends(made['file']))
+
+    def _straight(self, strip, first, last):
+        """Where to cut a stretch of a clip that runs along a curve, so that each part runs at about one speed. The end is left out."""
+        times = np.linspace(first + 1e-5, last - 1e-5, max(2, math.ceil((last - first) * RATE) + 1))
+        kept = composition_render._simpler(times, self.seconds(strip, times)[1], 0.02)
+        return [first, *times[kept[1:-1]].tolist()]
 
     def shown(self, parts):
         """Where those seconds are now: (from, to, seconds since the beginning of the first part), and whether all of them are there."""

@@ -36,6 +36,7 @@ import hdr
 import follow_clips
 import job_process as process
 import person_mask
+import speed_curve
 from assets import hwaccel
 import saved_work
 
@@ -115,20 +116,24 @@ def register_video_routes(bp, studio):
                 asset['file'] = settled.name
         added[added.index(path)] = settled
 
-    def composition_work(pid, assets, settings, added, back=None, keep=False, backwards=()):
+    def composition_work(pid, assets, settings, added, back=None, keep=False, made_first=()):
         """Change the project's clips and settings, and take its captions and layers along. The editor plays the clips
         themselves, so no video is made here: a file is only read when it is new.
 
-        ``back`` holds the captions and layers that undo puts back; ``keep`` remembers the project as it is now for "Go back". ``backwards`` are the clips to turn round first,
-        each as the file to make and what of which file it shows.
+        ``back`` holds the captions and layers that undo puts back; ``keep`` remembers the project as it is now for "Go back". ``made_first`` are the clips to make
+        out of others first, each as the file to make and what it is made of (``made_of``).
         """
         settings['visualizer'] = False  # The caption-style visualizer is the only one (no baked FFmpeg waveform).
         def work(d, f):
             made = set()
             try:
-                for target, source, begin, length in backwards:
+                for target, of in made_first:
+                    source, begin, length = of['file'], of['begin'], of['length']
                     has_audio = 'audio_kbps' in export_size.inspect(f / source)
-                    clip_copies.reverse(f, source, begin, length, target, has_audio, ffmpeg, progress_reporter(d, 'Turning your clip round…', length))
+                    if of['kind'] == 'curve':
+                        clip_copies.curve(f, source, begin, length, of['points'], target, has_audio, ffmpeg, bool(of.get('smooth')), progress_reporter(d, 'Changing the speed of your clip…', length))
+                    else:
+                        clip_copies.reverse(f, source, begin, length, target, has_audio, ffmpeg, progress_reporter(d, 'Turning your clip round…', length))
                 new_sound = assets['audio']['file'] != d['studio']['assets']['audio']['file']
                 for path in [path for path in added if path.suffix.lower() in composition_model.VIDEOS and path.is_file()]:
                     settle_colours(d, assets, added, path)
@@ -183,6 +188,30 @@ def register_video_routes(bp, studio):
                 for path in [*added, *(f/name for name in made)]: path.unlink(missing_ok=True)
                 raise
         return work
+
+    def curve_of(f, origin, begin, length, sent):
+        """What a clip with a speed curve is made of. One that has a curve already is made anew from its first pictures, so nothing is stored twice."""
+        points, made = speed_curve.checked(sent.get('points')), origin.get('made_of') or {}
+        file, before = origin['file'], made if made.get('kind') == 'curve' else None
+        if before:
+            if not (f / before['file']).is_file():
+                raise ValueError('The clip that this speed curve was made from is no longer in the project.')
+            first, last = (float(one) for one in speed_curve.plays(before['points'], before['length'], [begin, begin + length]))
+            file, begin, length = before['file'], round(before['begin'] + first, 4), round(max(0.05, last - first), 4)
+        if speed_curve.takes(points, length) > clip_copies.LONGEST_CURVE:
+            raise ValueError('With this curve the clip would be longer than 10 minutes. Make it faster, or split the clip first.')
+        return dict(kind='curve', file=file, begin=begin, length=length, points=points, **({'smooth': True} if sent.get('smooth') is True else {}))
+
+    @bp.post('/api/captions/<pid>/curve')
+    def curve(pid):
+        """About how many seconds it takes to work out the pictures in between for a smooth speed curve. Nothing is made."""
+        sent = request.get_json(silent=True) or {}
+        with lock:
+            asset = ((read(pid).get('studio') or {}).get('assets') or {}).get(str(sent.get('asset')))
+        if not asset or asset.get('kind') != 'video':
+            raise ValueError('Choose a video clip for this.')
+        of = curve_of(folder(pid), asset, composition_model.finite(sent.get('second', 0), 0, 7200), composition_model.finite(sent.get('length'), 0.05, clip_copies.LONGEST_CURVE), sent)
+        return jsonify(seconds=clip_fixes.slowed_estimate(folder(pid) / of['file'], of['length'], of['points']))
 
     def follow_faces(d, settings, assets, f):
         """Look for faces in what the clips show and was not looked at yet, when the crop follows one."""
@@ -276,7 +305,7 @@ def register_video_routes(bp, studio):
                             json.loads(request.form.get('stock_provenance', '{}'))
                         )
                     assets[key] = entry
-                clip_uploads, backwards = request.files.getlist('clip_files'), []
+                clip_uploads, made_first = request.files.getlist('clip_files'), []
                 resolved_seq = []
                 for item in raw_seq:
                     if not isinstance(item, dict):
@@ -292,20 +321,22 @@ def register_video_routes(bp, studio):
                         c_name = str(item.get('name') or assets[a_key].get('name') or assets[a_key]['file'])[:120]
                         resolved_seq.append(dict(asset=a_key, name=c_name, duration=dur, speed=spd, source_start=source_start, **own_sound))
                     elif isinstance(item.get('make'), dict):
-                        # A clip made out of another one: a picture of it that stands still, or a stretch of it that runs backwards.
+                        # A clip made out of another one: a picture of it that stands still, or a stretch of it that runs backwards or along a speed curve.
                         make, origin = item['make'], assets.get(str(item['make'].get('asset')))
-                        if not origin or origin.get('kind') != 'video' or make.get('kind') not in ('freeze', 'reverse'):
+                        if not origin or origin.get('kind') != 'video' or make.get('kind') not in ('freeze', 'reverse', 'curve'):
                             raise ValueError('Choose a video clip for this.')
                         begin, c_key = composition_model.finite(make.get('second', 0), 0, 7200), 'clip_'+uuid.uuid4().hex[:8]
                         c_name = str(item.get('name') or origin.get('name') or origin['file'])[:120]
                         if make['kind'] == 'freeze':
                             fname = clip_copies.still(f, origin['file'], begin, ffmpeg)
+                            made_of = dict(kind='freeze', file=origin['file'], begin=begin)
                         else:
                             fname = 'asset_'+uuid.uuid4().hex+'.mp4'
-                            backwards.append((fname, origin['file'], begin, composition_model.finite(make.get('length'), 0.05, clip_copies.LONGEST_REVERSE)))
+                            length = composition_model.finite(make.get('length'), 0.05, clip_copies.LONGEST_REVERSE)
+                            made_of = curve_of(f, origin, begin, length, make) if make['kind'] == 'curve' else dict(kind='reverse', file=origin['file'], begin=begin, length=length)
+                            made_first.append((fname, made_of))
                         added.append(f/fname)
-                        # What it is made of, so that a layer that follows something stays on it (follow_clips.py).
-                        made_of = dict(kind=make['kind'], file=origin['file'], begin=begin, **({'length': backwards[-1][3]} if make['kind'] == 'reverse' else {}))
+                        # What it is made of is kept, so that a layer that follows something stays on it (follow_clips.py).
                         assets[c_key] = dict(file=fname, kind='image' if make['kind'] == 'freeze' else 'video', name=c_name, made_of=made_of)
                         resolved_seq.append(dict(asset=c_key, name=c_name, duration=dur, speed=spd, source_start=source_start, **own_sound))
                     elif item.get('upload_index') is not None:
@@ -362,7 +393,7 @@ def register_video_routes(bp, studio):
                 settings['sequence'] = resolved_seq
                 composition_model.validate(settings, 7200)
                 if request.form.get('clear_music') == 'true': assets.pop('music',None)
-                coming = {name for name, *_ in backwards}
+                coming = {name for name, _ in made_first}
                 for key,asset in assets.items():
                     if asset['file'] not in coming and not composition_model.local_asset(f,asset).is_file():
                         raise ValueError(f'Missing {key} media. Choose its original file to relink it.')
@@ -373,7 +404,7 @@ def register_video_routes(bp, studio):
             if not added and crop_follow.missing(follow_clips.film_used(settings, assets, f), f):
                 return launch(data,LOOKING,composition_work(pid,assets,settings,added,back,keep))
             if added or not data['studio']['assets']['audio'].get('duration') or captions_live.note_facts(assets,f):
-                return launch(data,'Getting your clips ready…',composition_work(pid,assets,settings,added,back,keep,backwards))
+                return launch(data,'Getting your clips ready…',composition_work(pid,assets,settings,added,back,keep,made_first))
             # Nothing new to read or copy, so the change is there at once.
             composition_work(pid,assets,settings,added,back,keep)(data,f)
             data.pop('setup_hint',None)

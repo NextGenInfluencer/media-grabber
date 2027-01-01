@@ -27,6 +27,7 @@
 <script src="/static/captions_colour.js?v=8.3" defer></script>
 <script src="/static/captions_sound.js?v=8.3" defer></script>
 <script src="/static/captions_person.js?v=8.3" defer></script>
+<script src="/static/captions_curve.js?v=8.3" defer></script>
 <script src="/static/captions_crop.js?v=8.3" defer></script>
 <script src="/static/captions_framing.js?v=8.3" defer></script>
 <script src="/static/captions_player.js?v=8.3" defer></script>
@@ -329,6 +330,15 @@
         <div class="group" data-part="colour"><h3>My colours</h3>
           <div id="gradeSaved" class="savedColours" translate="no"></div>
           <div class="row nowrap"><input id="gradeName" type="text" maxlength="40" placeholder="Name" aria-label="Name for these colours"><button id="gradeSave" type="button">Save these</button></div>
+        </div>
+        <div class="group" data-part="curve">
+          <div class="row" role="group" aria-label="Ready-made curves"><button type="button" data-speed-curve="normal">Normal speed</button><button type="button" data-speed-curve="middle_slow">Fast, slow, fast</button><button type="button" data-speed-curve="middle_fast">Slow, fast, slow</button><button type="button" data-speed-curve="up">Speed up</button><button type="button" data-speed-curve="down">Slow down</button><button type="button" data-speed-curve="flash_in">Flash in</button><button type="button" data-speed-curve="flash_out">Flash out</button></div>
+          <canvas id="curveGraph" class="gradeCurve speedCurve" width="640" height="400" aria-label="Speed over the clip"></canvas>
+          <p class="hint">Click to add a point and drag it. Double-click a point to remove it.</p>
+          <p id="curveLength" class="hint"></p>
+          <label class="check"><input id="curveSmooth" type="checkbox"><span>Smooth slow motion</span></label>
+          <p id="curveNote" class="hint" role="status"></p>
+          <div class="row"><button id="curveApply" type="button" class="primary">Apply</button></div>
         </div>
         <div class="group" data-part="framing">
           <div class="row" role="group" aria-label="Ready-made moves"><button type="button" data-frame-move="none">None</button><button type="button" data-frame-move="punch">Punch in</button><button type="button" data-frame-move="push">Slow push in</button><button type="button" data-frame-move="pull">Pull out</button><button type="button" data-frame-move="left">Slide left</button><button type="button" data-frame-move="right">Slide right</button></div>

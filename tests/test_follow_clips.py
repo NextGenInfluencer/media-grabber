@@ -19,6 +19,7 @@ import clip_follow
 import composition_render
 import creator_composition as comp
 import face_track
+import speed_curve
 from tests.test_clip_follow import MEDIA
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -234,6 +235,25 @@ class FollowedPicturesTests(unittest.TestCase):
         self.start(self.own(0, 6, frame=glide), self.own(6, 12))
         self.change(self.own(0, 12))
         self.check('followed on a clip that glides', 1.0, unsure=1.2)
+
+    def test_a_clip_with_a_speed_curve(self):
+        """What is hidden stays hidden on a clip that runs along a curve, and comes back when the clip is as it was."""
+        for why, points, long in (('fast, slow, fast', [[0, 3], [.4, .5], [.6, .5], [1, 3]], 5.0), ('slower and slower', [[0, 2], [1, .3]], 4.0)):
+            with self.subTest(why):
+                clip_copies.curve(self.folder, 'mine.mp4', 1.0, long, points, 'curved.mp4', True, run)
+                made = dict(file='curved.mp4', kind='video', length=speed_curve.takes(points, long), made_of=dict(kind='curve', file='mine.mp4', begin=1.0, length=long, points=points))
+                assets = {**self.assets, 'clip_curved': made}
+                self.start()
+                self.change(self.clip('clip_curved', round(made['length'], 3)), self.own(6, 9), assets=assets)
+                self.check(why, 1.2, unsure=0.5)
+                self.change(self.own(0, 12), assets=assets)
+                self.check(why + ', and back', 1.2, unsure=0.5)
+        self.start(begin=3.0, end=4.0)  # a layer over a part of the clip stays over the same part of it
+        self.change(self.clip('clip_curved', round(made['length'], 3)), assets=assets)
+        layer = self.project['layers'][0]
+        begins, ends = speed_curve.when(points, long, [2.0, 3.0])
+        self.assertAlmostEqual(layer['start'], begins, delta=0.08)
+        self.assertAlmostEqual(layer['start'] + layer['duration'], ends, delta=0.08)
 
     def test_backwards_still_and_a_change_between_clips(self):
         own = self.own

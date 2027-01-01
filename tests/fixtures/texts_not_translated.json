@@ -92,6 +92,9 @@
   "file start duration source speed width height kind length repeats steady frame",
   "{}+{}*ld(2)+{}*ld(1)",
   "st(1,{}/{});st(2,{});",
+  ".working_{}.raw",
+  "{}*(1-exp({}*(T-{})))",
+  "if(lt(T,{}),{},{}+T-{})",
   "moov atom not found",
   "no space left",
   "not enough space",
@@ -277,6 +280,7 @@
   "no message"
  ],
  "scripts": [
+  "600 20px \"Segoe UI\", system-ui, sans-serif",
   "lib-ask lib-move",
   "(display-mode: browser)",
   ".14em .45em",

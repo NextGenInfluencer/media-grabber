@@ -944,6 +944,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         layerEditor.projectChanged();drawing.projectChanged();syncSoundEffect();crop.load();crop.draw();
         drawTimeline();drawList();fillSelection();drawDownloads();drawCaption();drawKaraokeSummary();drawComposition();
         if(toolbar?.tool()==='framing') framingTools.show();
+        if(toolbar?.tool()==='curve') curveTools.show();
         document.body?.classList.toggle('has-lines',project.cues.length>0);
         $('reviewLyrics').hidden=!project.lyric_proposal;
         drawCheckButton();
@@ -2689,6 +2690,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             if(tool==='draw') drawing.open(); else drawing.close();
             if(tool==='better') betterTools.show();
             if(tool==='framing') framingTools.show();
+            if(tool==='curve') curveTools.show();
             if(tool==='points') layout.timeline(true);  // its points are on the timeline
             showScope();colourPanel?.refresh(tool);document.body?.classList.toggle('other-pane',toolbar?.kind()!=='line');setTimeout(drawTimeline,0);},
     });
@@ -2752,6 +2754,28 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             video.currentTime=end?Math.max(block.start,block.start+block.duration-.04):block.start+.001;
         },
     });
+    /** A speed that changes inside the clip: captions_curve.js. The app makes that once as a file of its own. */
+    const curveTools=CaptionCurve.mount({
+        busy:()=>busy||!project,
+        api:(what,body)=>api(`/api/captions/${project.id}/${what}`,'POST',body),
+        clip:()=>{
+            const here=project?.studio?clipHere():null;
+            if(!here||isPictureClip(here.item)) return null;
+            const {index,item,block}=here,speed=Number(item.speed)||1,second=Number(item.source_start)||0,asset=project.studio.assets[item.asset],length=Math.round(Math.min(block.duration*speed,(asset?.length||Infinity)-second)*1000)/1000;
+            const clip={index,asset:item.asset,second,length,source:length,linked:isLinked(item),id:[project.id,index,asset?.file,second,length].join(' ')},made=asset?.made_of;
+            if(made?.kind!=='curve') return clip;
+            // It is changed from the pictures it was made of; of a clip that was trimmed since then, only from its own part of them.
+            const [from,to]=[second,second+length].map(time=>CaptionCurve.plays(made.points,made.length,time)/made.length);
+            return {...clip,source:(to-from)*made.length,points:from<.002&&to>.998?made.points:CaptionCurve.cut(made.points,from,to),smooth:made.smooth};
+        },
+        make:(clip,{points,smooth,takes})=>{
+            changeClips(clips=>{
+                const item=clips[clip.index],{better,...kept}=clipSound(item);
+                clips[clip.index]={name:item.name||project.name,duration:Math.round(takes*1000)/1000,speed:1,make:{kind:'curve',asset:item.asset,second:clip.second,length:clip.length,points,smooth},...kept};
+            });
+            sayAfter=T('Your clip follows the speed curve now.');
+        },
+    });
     const FREEZE_SECONDS=2;
     /** Let the clip stand still at the red line for two seconds, and go on after that. */
     function freezeClip() {
@@ -2779,7 +2803,8 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         if(length>600) {say(T('Up to 10 minutes can run backwards. Split the clip first.'),true);return;}
         const spoken=isLinked(item)&&project.cues.some(cue=>cue.end>block.start&&cue.start<block.start+block.duration);
         changeClips(clips=>{
-            const turned={name:item.name||project.name,duration:block.duration,speed,make:{kind:'reverse',asset:item.asset,second:Number(item.source_start)||0,length},...clipSound(item)};
+            const {better,...kept}=clipSound(item);  // a better copy of it runs forwards
+            const turned={name:item.name||project.name,duration:block.duration,speed,make:{kind:'reverse',asset:item.asset,second:Number(item.source_start)||0,length},...kept};
             clips[index]=turned;
             if(isLinked(item)) hearClip(turned);
         });

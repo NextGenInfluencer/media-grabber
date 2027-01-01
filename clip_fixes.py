@@ -22,6 +22,7 @@ import numpy as np
 import captions_layer_media as layer_media
 import export_size
 import job_process as process
+import speed_curve
 
 SPARE = 1.0          # seconds before and after the used part, so that a small trim needs no new copy
 LONGEST = 600        # seconds in one go
@@ -101,16 +102,21 @@ class Between:
         down, across = np.mgrid[:height, :width].astype(np.float32)
         return np.dstack([across, down])
 
-    def __call__(self, one, other, factor):
-        """The ``factor - 1`` pictures between two pictures (height x width x 3; the first channel is the brightness)."""
+    def __call__(self, one, other, shares):
+        """The pictures between two pictures (height x width x 3; the first channel is the brightness), each at its share of the way.
+        The first picture itself is given back for 0."""
+        if not any(shares):
+            return [one] * len(shares)
         if not hasattr(self.own, 'flow'):
             self.own.flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
         light = [cv2.resize(picture[..., 0], self.small, interpolation=cv2.INTER_AREA) for picture in (one, other)]
         there, back = self.own.flow.calc(*light, None), self.own.flow.calc(*reversed(light), None)
         trust_one, trust_other = self._trust(there, back), self._trust(back, there)
         made = []
-        for number in range(1, factor):
-            at = number / factor
+        for at in shares:
+            if not at:
+                made.append(one)
+                continue
             from_one, from_other = there * at, back * (1 - at)
             weigh_one = self._weight(trust_one, from_one) * (1 - at) + 1e-3
             weigh_other = self._weight(trust_other, from_other) * at + 1e-3
@@ -142,15 +148,18 @@ def _encoder(rate):
     return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', str(round(rate)), '-pix_fmt', 'yuv420p']
 
 
-def _more_pictures(folder, reading, size, rate, factor, colours, target, count, step):
-    """Read pictures with ``reading``, put new ones between them and write ``target``."""
+def _more_pictures(folder, reading, size, rate, shares_of, colours, target, count, step):
+    """Read ``count`` pictures with ``reading`` and write ``target`` with ``rate`` pictures a second.
+
+    ``shares_of`` says for the number of each picture which pictures to write until the next one: how far each is on the way there, 0 for the picture itself.
+    """
     width, height = size
     full, matrix = colours
     marks = f"setparams=range={'pc' if full else 'tv'}" + (f':colorspace={matrix}' if matrix else '')
     exe = [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-v', 'error', '-y']
     between, waiting, before, long = Between(width, height), deque(), None, width * height * 3
     source = process.Popen([*exe, *reading, '-frames:v', str(count), '-pix_fmt', 'yuv444p', '-f', 'rawvideo', '-'], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    writer = process.Popen([*exe, '-f', 'rawvideo', '-pix_fmt', 'yuv444p', '-s', f'{width}x{height}', '-r', f'{rate * factor:.5f}', '-i', '-', '-vf', marks, *_encoder(rate * factor), target],
+    writer = process.Popen([*exe, '-f', 'rawvideo', '-pix_fmt', 'yuv444p', '-s', f'{width}x{height}', '-r', f'{rate:.5f}', '-i', '-', '-vf', marks, *_encoder(rate), target],
                            cwd=folder, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def write(pictures):
@@ -160,20 +169,20 @@ def _more_pictures(folder, reading, size, rate, factor, colours, target, count, 
 
     try:
         with ThreadPoolExecutor(WORKERS) as pool:
+            number = -1
             while len(data := source.stdout.read(long)) == long:
                 process.check_cancelled()
                 now = np.ascontiguousarray(np.frombuffer(data, np.uint8).reshape(3, height, width).transpose(1, 2, 0))
                 if before is not None:
-                    waiting.append((before, pool.submit(between, before, now, factor)))
-                before = now
+                    waiting.append(pool.submit(between, before, now, shares_of(number)))
+                before, number = now, number + 1
                 if len(waiting) > WORKERS * 2:
-                    one, rest = waiting.popleft()
-                    write([one, *rest.result()])
-            for one, rest in waiting:
-                write([one, *rest.result()])
+                    write(waiting.popleft().result())
+            for made in waiting:
+                write(made.result())
             if before is None:
                 raise ValueError('This part of the clip could not be read.')
-            write([before] * factor)
+            write([before] * sum(len(shares_of(last)) for last in range(number, count)))  # the last picture, and any that the file did not have
         writer.stdin.close()
         if writer.wait():
             raise ValueError('The better copy of the clip could not be written.')
@@ -236,7 +245,7 @@ def make(folder, source, begin, long, wanted, factor, has_audio, run_ffmpeg, pro
             step(count if wanted.get('steady') else 0)
             reading += ['-vf', ','.join([even, *better])]
             if factor > 1:
-                _more_pictures(folder, reading, size, rate, factor, colours, part, count, step)
+                _more_pictures(folder, reading, size, rate * factor, lambda number: [part / factor for part in range(factor)], colours, part, count, step)
             else:
                 before = done[0]
                 run_ffmpeg([*reading, '-frames:v', str(count), '-r', f'{rate:.5f}', *_encoder(rate), part], folder,
@@ -253,6 +262,37 @@ def make(folder, source, begin, long, wanted, factor, has_audio, run_ffmpeg, pro
         for file in [*parts, *extra]:
             (folder / file).unlink(missing_ok=True)
     return copy
+
+
+def slowed(folder, source, begin, length, points, pictures, shown, target, progress=None):
+    """Write a stretch of a clip along a speed curve (speed_curve.py) with ``shown`` pictures a second, and new pictures in between where it runs slowly."""
+    folder, path = Path(folder), Path(folder) / source
+    facts, rate = export_size.inspect(path), rate_of(path)
+    count = max(1, math.ceil(length * rate))
+    places = np.minimum(speed_curve.plays(points, length, np.arange(pictures) / shown) * rate, count - 1)
+    slow = speed_curve.speeds(points, length, places / rate) * rate < shown * 0.95  # there are fewer pictures than are shown
+    numbers = np.floor(places + np.where(slow, 1e-4, 0.5)).astype(int).clip(0, count - 1)
+    cuts = {cut - 1 for cut in cuts_in(path, begin * rate, count, rate)}
+    shares = np.where(slow & ~np.isin(numbers, list(cuts)) & (numbers < count - 1), places - numbers, 0).clip(0, 1)
+    shares[shares < 0.02] = 0
+    wanted, done = {}, [0]
+    for number, share in zip(numbers.tolist(), shares.tolist()):
+        wanted.setdefault(number, []).append(round(share, 4))
+
+    def step(more):
+        done[0] += more
+        if progress:
+            progress(min(1, done[0] / count))
+    _more_pictures(folder, ['-ss', f'{begin:.4f}', '-i', source, '-an', '-vf', f'fps={rate:.5f}:start_time=0'], (facts['width'], facts['height']), shown,
+                   lambda number: wanted.get(number, []), _colours(path, facts['height']), target, count, step)
+
+
+def slowed_estimate(path, length, points) -> float:
+    """About how many seconds of work ``slowed`` is."""
+    facts, rate = export_size.inspect(path), rate_of(path)
+    size, seconds = facts.get('width', 1080) * facts.get('height', 1920) / (1080 * 1920), np.linspace(0, length, 200)
+    slow = speed_curve.speeds(points, length, seconds) * rate < max(rate, 30.0) * 0.95
+    return round(size * (length * rate / 30 * (WORK['copy'] + WORK['moves'] * float(slow.mean())) + speed_curve.takes(points, length) * float(slow.mean()) * WORK['smooth']), 1)
 
 
 def forget_unused(project, folder, older_than):
