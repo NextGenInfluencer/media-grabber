@@ -188,14 +188,14 @@ Clean one file, many or a whole folder. The cleaned copies are saved separately.
 
 You need Windows 10 or 11 (64-bit). Everything else is included.
 
-1. Download **`Media-Grabber-v1.4.1-Setup.exe`** from the [latest release](https://github.com/NextGenInfluencer/media-grabber/releases/latest) and run it. It doesn't need administrator rights.
+1. Download **`Media-Grabber-v1.5.0-Setup.exe`** from the [latest release](https://github.com/NextGenInfluencer/media-grabber/releases/latest) and run it. It doesn't need administrator rights.
 2. Open **Media Grabber** from your desktop or the Start menu.
 
 The app has its own window, made with Microsoft Edge WebView2, which is part of Windows 11. On a PC without it, the app opens in your browser instead, and **Settings** shows where to get it.
 
 When you close the window, you can exit or keep the app running next to the clock, so downloads go on. You can change this in **Settings**.
 
-**Windows may say "Windows protected your PC"** because the installer isn't signed with a paid certificate. To check your download, run `Get-FileHash .\Media-Grabber-v1.4.1-Setup.exe` in PowerShell and compare the result with the `SHA256SUMS` file on the release page. Then choose **More info** and **Run anyway**. [More about security](SECURITY.md).
+**Windows may say "Windows protected your PC"** because the installer isn't signed with a paid certificate. To check your download, run `Get-FileHash .\Media-Grabber-v1.5.0-Setup.exe` in PowerShell and compare the result with the `SHA256SUMS` file on the release page. Then choose **More info** and **Run anyway**. [More about security](SECURITY.md).
 
 **Already have an earlier version?** Install over it without uninstalling first. Your downloads, projects, history and settings stay.
 

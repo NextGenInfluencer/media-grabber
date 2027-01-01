@@ -514,7 +514,7 @@ def shazam_file(audio_path):
         print("Shazam error:", str(e) or type(e).__name__)
         return None
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 PORT = one_copy.port()
 # The window titles are how the app finds its own windows, so a copy on another port must not share them.
 APP_TITLE = "Media Grabber" if PORT == 5000 else f"Media Grabber {PORT}"

@@ -1,5 +1,32 @@
 # Changelog
 
+## [v1.5.0] - 2027-01-01
+
+### Captions Studio: clips on the beat
+- **A beat finder that works in loud songs.** **Cut on the beat** and **Snap to beat** use the real beat of your song, also where everything is loud. It needs no download and takes about a second for a song.
+- **The beats show on the sound's line** while **Snap to beat** is on, every fourth one longer.
+- **Choose how often clips change:** on every beat, every 2, 4 or 8 beats, or on the beat nearest to equal lengths, as before. Clips that repeat keep to the beat until the song ends.
+- With added music, the beat is the one of the music. Where the clips carry the sound of your video, the app says why it does not move them.
+- Many short clips that repeat now show on the timeline until the end, not only the first 60.
+
+### Captions Studio: zoom and position for each clip
+- **Zoom and position** is a new tool for a clip. Make its picture up to four times as large, and drag it on the preview to choose what is seen.
+- **Move during the clip:** choose how the clip begins and how it ends, and it glides from one to the other, evenly or softly.
+- **Ready-made moves:** Punch in, Slow push in, Pull out, Slide left and Slide right.
+- A hidden face, words behind a person and a crop that follows a face go along. Splitting, freezing and copying a clip keeps its framing. Slow moves do not shake in the export.
+
+### Captions Studio: speed curves
+- **Speed curve** makes a clip run fast, slow and fast again, or slowly faster, with six ready-made curves and a small graph with up to five points. It works on clips over a song.
+- The clip's own sound follows and keeps its pitch. Where the clip runs slower than half or faster than twice its speed, it is silent.
+- **Smooth slow motion** works out pictures in between where the clip runs slowly.
+- You can change a curve later. The app makes it again from the first pictures, so nothing gets worse.
+- A clip that was improved and is then turned backwards really runs backwards now.
+
+### Library
+- A video that has its link and first frame in two places takes both along when you delete it.
+- A first frame whose path is too long for the Recycle Bin stays, and now the app says so.
+- Half a copy on another drive that a power cut left behind goes to the Recycle Bin when the app starts again. The original was always whole.
+
 ## [v1.4.1] - 2027-01-01
 
 ### Library

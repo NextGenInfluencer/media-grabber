@@ -2345,6 +2345,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             names.update(captions_live.better_files(d))
             names.update(f"faces_{a['file']}.json" for a in [*d['studio']['assets'].values(), *(a['made_of'] for a in d['studio']['assets'].values() if a.get('made_of'))])
             names.update(person_mask.files_of(d))
+            names.update(a['made_of']['file'] for a in d['studio']['assets'].values() if (a.get('made_of') or {}).get('kind') == 'curve')  # to change the curve later
             try:
                 for name in names:
                     source = composition_model.local_asset(old_folder,dict(file=name))
