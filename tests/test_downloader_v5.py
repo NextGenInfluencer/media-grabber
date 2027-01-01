@@ -178,7 +178,7 @@ class InstagramMediaTests(TempDirTestCase):
 class CookieTests(TempDirTestCase):
     def test_options_per_platform(self):
         windows = ds.browser_options('win32')
-        self.assertEqual([o['value'] for o in windows['options']], ['none', 'firefox', 'cookies.txt'])
+        self.assertEqual([o['value'] for o in windows['options']], ['none', 'connected', 'firefox', 'cookies.txt'])
         self.assertIn('App-Bound Encryption', windows['note'])
         self.assertIn("Get cookies.txt LOCALLY", windows['note'])
         mac = [o['value'] for o in ds.browser_options('darwin')['options']]
@@ -252,7 +252,7 @@ class AppRouteTests(TempDirTestCase):
         self.assertFalse(client.get('/api/cookies/status').json['exists'])
         with patch('download_support.sys.platform', 'win32'):
             options = client.get('/api/cookies/options').json
-        self.assertEqual([o['value'] for o in options['options']], ['none', 'firefox', 'cookies.txt'])
+        self.assertEqual([o['value'] for o in options['options']], ['none', 'connected', 'firefox', 'cookies.txt'])
 
         bad = client.post('/api/cookies/import', headers=headers, data={'file': (io.BytesIO(b'not cookies'), 'c.txt')},
                           content_type='multipart/form-data')

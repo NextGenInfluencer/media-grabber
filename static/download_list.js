@@ -112,7 +112,7 @@
         actions.append(...buttons);
         main.append(actions);
       }
-      if (entry.result.login_required) main.insertAdjacentHTML('beforeend', root.loginActionsHtml());
+      if (entry.result.login_required) main.insertAdjacentHTML('beforeend', root.loginActionsHtml(entry.url));
     }
     if (entry.state === 'done') {
       row.querySelector('.task-status').title = (entry.result.saved_count > 1 ? entry.result.folder : entry.result.file_path || entry.result.already_path) || '';

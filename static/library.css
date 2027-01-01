@@ -64,6 +64,8 @@
 .lib-pile { position: absolute; z-index: 1; inset: 14px 0 0; display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); gap: 2px; border-radius: 12px; background: var(--mg-ground); box-shadow: 0 -2px 0 var(--mg-ground); overflow: hidden; }
 .lib-pile > * { min-width: 0; min-height: 0; background: var(--lib-surface); }
 .lib-stack :is(.lib-mark, .lib-acts) { z-index: 1; margin-top: 14px; }
+.lib-pile > :first-child:last-child { grid-area: 1 / 1 / 3 / 3; }
+.lib-pile > :first-child:nth-last-child(2), .lib-pile > :first-child:nth-last-child(2) + *, .lib-pile > :first-child:nth-last-child(3) { grid-row: 1 / 3; }
 .lib-more { display: flex; justify-content: center; padding-top: 24px; }
 
 .lib-list { display: flex; flex-direction: column; gap: 1px; border-radius: 10px; overflow: hidden; }
@@ -103,6 +105,51 @@
 .lib-song:hover { background: var(--mg-control); }
 .lib-song .lib-name { display: block; font-size: 14px; }
 .lib-chooser .lib-top { position: sticky; top: 0; z-index: 1; padding-top: 4px; background: var(--mg-panel); }
+
+/* Picking several files. The bar stays in sight, because the files can be far down. */
+.lib-tab[hidden] { display: none; }
+.lib-bar.is-picking { position: sticky; top: 0; z-index: 4; margin: -8px -12px 12px; padding: 8px 12px; border-radius: 0 0 10px 10px; background: var(--mg-ground); box-shadow: 0 1px 0 var(--mg-line); }
+.lib-bar.is-picking .lib-where { flex-wrap: wrap; gap: 8px; }
+.lib-bar.is-picking .lib-where > span { margin-right: auto; color: var(--mg-text); font-weight: 500; white-space: normal; }
+.lib-thumb[aria-pressed="mixed"] { outline: 3px dashed var(--mg-accent); outline-offset: -3px; }
+.lib-thumb[aria-pressed="mixed"]::after { content: "–"; }
+.lib-stack .lib-thumb[aria-pressed]::after { inset: auto 10px 10px auto; z-index: 2; box-shadow: none; }
+.lib-stack .lib-thumb[aria-pressed="false"]::after { display: none; }
+.lib-stack .lib-thumb:is([aria-pressed="true"], [aria-pressed="mixed"]) { outline: 0; }
+.lib-stack .lib-thumb:is([aria-pressed="true"], [aria-pressed="mixed"]) .lib-pile::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--mg-accent); border-radius: 12px; }
+.lib-stack .lib-thumb[aria-pressed="mixed"] .lib-pile::after { border-style: dashed; }
+.lib-notice:not(:empty) { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 20px; padding: 12px 12px 12px 16px; border-radius: 10px; background: var(--mg-panel); box-shadow: inset 3px 0 0 var(--mg-warn); }
+.lib-notice p { margin: 2px 0 0; color: var(--mg-muted); font-size: 13px; overflow-wrap: anywhere; }
+
+/* A creator's card and note */
+.lib-name .lib-face { display: inline-block; width: 22px; height: 22px; margin: -4px 7px -6px 0; vertical-align: baseline; }
+p.lib-note { white-space: pre-line; }
+
+/* Questions: delete or only remove, and where to move files */
+.lib-ask { width: min(520px, calc(100% - 48px)); padding: 0; }
+.lib-ask h2 { min-width: 0; overflow-wrap: anywhere; }
+.lib-ask .mg-hint { margin: 0 0 12px; }
+.lib-choice { display: flex; align-items: flex-start; gap: 14px; width: 100%; margin-bottom: 8px; padding: 14px 16px; border: 0; border-radius: 10px; background: var(--mg-control); color: var(--mg-text); font: 400 13px/1.45 var(--mg-font); text-align: left; cursor: pointer; }
+.lib-choice:hover { background: var(--mg-control-hover); }
+.lib-choice i { width: 18px; margin-top: 3px; font-size: 15px; text-align: center; }
+.lib-choice strong { display: block; font-size: 14px; font-weight: 600; }
+.lib-choice span span { color: var(--mg-muted); }
+.lib-choice.is-danger :is(i, strong) { color: var(--mg-bad); }
+:where(.lib-choice, .lib-target):focus-visible { outline: 2px solid var(--mg-text); outline-offset: -2px; }
+.lib-move { height: min(80vh, 640px); --lib-surface: var(--mg-ground); }
+.lib-move .mg-dialog-body { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.lib-move .lib-segment { align-self: flex-start; }
+.lib-targets { flex: 1; min-height: 0; overflow-y: auto; }
+.lib-target { flex-shrink: 0; width: 100%; border: 0; color: var(--mg-text); font: inherit; text-align: left; cursor: pointer; }
+.lib-target:hover { background: var(--mg-control); }
+.lib-target[aria-pressed="true"] { background: var(--mg-control); box-shadow: inset 3px 0 0 var(--mg-accent); }
+.lib-target .lib-face { width: 36px; height: 36px; }
+.lib-target .lib-name { display: block; }
+.lib-target > i { width: 18px; color: var(--mg-muted); text-align: center; }
+.lib-here, .lib-new { display: flex; align-items: center; gap: 8px; }
+.lib-here strong { min-width: 0; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.lib-move .mg-hint { margin-block: 0; }
+.lib-move .is-warning { color: var(--mg-warn); }
 
 @media (max-width: 700px) {
   .lib-row { flex-wrap: wrap; justify-content: flex-end; }

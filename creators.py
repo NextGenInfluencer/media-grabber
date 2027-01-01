@@ -27,6 +27,7 @@ import requests
 import yt_dlp
 
 import download_support as support
+import library_files
 from media_safety import MEDIA_EXTENSIONS, safe_media_name
 import profile_download
 import saved_work
@@ -358,7 +359,7 @@ def look_up_poster(path: str, link: str, browser=None) -> dict:
         if support.is_youtube_bot_check(str(exc), link):
             raise CreatorError(support.YOUTUBE_BLOCKED) from exc
         if _site_of(link) == 'instagram' and not support._uses_login_session(browser):
-            raise CreatorError("Instagram didn't show this post without a login. On the Download screen, choose Firefox "
+            raise CreatorError("Instagram didn't show this post without a login. On the Download screen, choose one "
                                'under "Login for private posts", then try again.') from exc
         raise CreatorError("Couldn't find out who posted this. The post may be private or deleted.") from exc
     profile = poster(link, info or {})
@@ -385,6 +386,17 @@ def remember_download(url: str, path: str) -> None:
     site = _site_of(url)
     if site:
         _remember(site, post_ids(site, url, path))
+
+
+def remember_files(paths: Iterable[str]) -> None:
+    """Record the posts behind downloaded files that are about to be deleted. Versions before the record left some out."""
+    found: dict[str, set[str]] = {}
+    for path in paths:
+        site = next((site for site, name in SITES.items() if name in Path(path).parts), None)
+        if site and saved_work.EXPORTS not in Path(path).parts:
+            found.setdefault(site, set()).update(post_ids(site, _shortcut_link(path), path))
+    for site, ids in found.items():
+        _remember(site, ids)
 
 
 def _remember(site: str, ids: Iterable[str]) -> set[str]:
@@ -475,18 +487,26 @@ def _folder_names(creator: dict) -> set[str]:
     return {name.casefold() for name in names}
 
 
-def creator_files(creator: dict, save_dir: str | os.PathLike, history: list[dict]) -> list[Path]:
-    """Files downloaded from a creator that are still on disk, newest first."""
-    names, site_folder = _folder_names(creator), SITES[creator['site']]
-    folders = set()
-    base = Path(save_dir) / site_folder
-    if base.is_dir():
-        folders.update(folder for folder in base.iterdir() if folder.is_dir() and folder.name.casefold() in names)
-    for entry in history:  # Downloads saved to another folder.
-        path = Path(str(entry.get('file_path') or ''))
-        for parent in path.parents:
-            if parent.name.casefold() in names and parent.parent.name == site_folder:
-                folders.add(parent)
+def _creator_folders(save_dir: str | os.PathLike, history: list[dict]) -> dict[tuple[str, str], set[Path]]:
+    """``{(site folder, name of a creator's folder): folders}``. Looked up once for all creators: a long history takes time."""
+    found: dict[tuple[str, str], set[Path]] = {}
+    for site_folder in SITES.values():
+        base = Path(save_dir) / site_folder
+        for folder in base.iterdir() if base.is_dir() else ():
+            if folder.is_dir():
+                found.setdefault((site_folder, folder.name.casefold()), set()).add(folder)
+    for place in {os.path.dirname(str(entry.get('file_path') or '')) for entry in history}:  # Downloads saved to another folder.
+        for folder in (Path(place), *Path(place).parents) if place else ():
+            if folder.parent.name in SITES.values():
+                found.setdefault((folder.parent.name, folder.name.casefold()), set()).add(folder)
+    return found
+
+
+def creator_files(creator: dict, save_dir: str | os.PathLike, history: list[dict], places: dict | None = None) -> list[Path]:
+    """Files downloaded from a creator that are still on disk, newest first. ``places``: ``_creator_folders``, when it is known."""
+    if places is None:
+        places = _creator_folders(save_dir, history)
+    folders = {folder for name in _folder_names(creator) for folder in places.get((SITES[creator['site']], name), ())}
     dated = []
     for file in {file for folder in folders for file in _media_files(folder)}:
         try:
@@ -494,6 +514,61 @@ def creator_files(creator: dict, save_dir: str | os.PathLike, history: list[dict
         except OSError:
             continue
     return [file for _, file in sorted(dated, reverse=True)]
+
+
+def _handle_of(entry: dict, site: str) -> str:
+    """Who posted a downloaded file by the name that no one else has on the site, or '' when History doesn't say."""
+    try:
+        found, handle, _ = identify((entry.get('profile') or {}).get('url'))
+        if found == site:
+            return handle
+    except CreatorError:
+        pass
+    title = re.fullmatch(r'(?:Video|Photo) by ([\w.]{1,30})', str(entry.get('title') or ''), re.ASCII) if site == 'instagram' else None
+    return title[1].lower() if title else ''
+
+
+def _home_among(place: str, folders: dict, known: dict[str, str | None]) -> str | None:
+    """The creator's folder that ``place`` is in. ``known`` keeps the answers, because many files share a folder."""
+    if place not in known:
+        known[place] = next((parent for parent in (place, *map(str, Path(place).parents)) if parent in folders), None)
+    return known[place]
+
+
+def people_of(homes: Iterable[tuple[str, str]], history: list[dict]) -> dict[str, dict]:
+    """``{folder: {'name', 'id'}}`` for ``(site name, folder of a creator)``: what the Library calls the person.
+
+    Folders carry display names, which people change. Folders of one account get one name here, and stay as they are
+    on disk. ``id`` is the saved creator, if it is one.
+    """
+    sites = {name: site for site, name in SITES.items()}
+    folders = {os.path.normcase(home): (sites.get(place), home) for place, home in homes}
+    seen: dict[str, list[str]] = {}
+    newest: dict[str, float] = {}
+    homes_of: dict[str, str | None] = {}
+    for entry in history:
+        file = '' if entry.get('moved') else str(entry.get('file_path') or '')  # A moved file belongs where the person put it.
+        home = _home_among(os.path.normcase(os.path.dirname(file)), folders, homes_of) if file else None
+        if home:
+            seen.setdefault(home, []).append(_handle_of(entry, folders[home][0] or ''))
+            newest[home] = max(newest.get(home, 0), float(entry.get('timestamp') or 0))
+    rows, groups = _load(), {}
+    names_of = {row['id']: _folder_names(row) for row in rows}
+    for key, (site, home) in folders.items():
+        handles = seen.get(key, [])
+        # A profile's folder also has posts made with others, so the handle has to be that of most files.
+        handle = next((name for name in set(handles) if name and handles.count(name) * 2 > len(handles)), '')
+        name = os.path.basename(home)
+        row = next((row for row in rows if row['site'] == site and handle and row['handle'] == handle), None) or next(
+            (row for row in rows if row['site'] == site and not handle and name.casefold() in names_of[row['id']]), None)
+        account = f"{site} {row['handle'] if row else handle}" if row or handle else key
+        groups.setdefault(account, []).append((newest.get(key, 0), name, key, row))
+    people = {}
+    for group in groups.values():
+        name, row = max(group, key=lambda one: one[0])[1], group[0][3]
+        for _, _, key, _ in group:
+            people[folders[key][1]] = {'name': row['name'] if row else name, 'id': row['id'] if row else None}
+    return people
 
 
 def _thumbnails(site: str, files: list[Path]) -> list[dict]:
@@ -535,8 +610,10 @@ def cards(save_dir: str | os.PathLike, history: list[dict], in_list: Iterable[st
         site = _site_of(url)
         if site in known:
             known[site] |= post_ids(site, url)
+    off_the_list = library_files.removed(str(save_dir))
+    places = _creator_folders(save_dir, history)
     for creator in _load():
-        files = creator_files(creator, save_dir, history)
+        files = [file for file in creator_files(creator, save_dir, history, places) if not off_the_list(str(file))]
         picture = picture_path(creator['id'])
         new = _still_new(creator, known)
         for internal in ('waiting', 'found', 'tried', 'seen'):

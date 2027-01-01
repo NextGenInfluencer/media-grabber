@@ -50,7 +50,7 @@ import math
 from media_safety import contained_path, safe_media_name, MEDIA_EXTENSIONS
 from download_support import (FORMAT_ORDER, MAX_COOKIE_FILE_BYTES, YOUTUBE_BLOCKED, AlreadySavedError, CookieError, InstagramPauseError,
                               LoginRequiredError, atomic_write_json,
-                              browser_options, cookie_options, cookie_status, delete_cookies,
+                              background_login, browser_options, cookie_options, cookie_status, delete_cookies,
                               extract_instagram_preview, ffmpeg_filter_path, format_choice, friendly_download_error,
                               gallery_download, host_matches, import_cookie_bytes,
                               is_instagram_url, migrate_legacy_cookies, platform_folder,
@@ -70,6 +70,7 @@ import creators
 import export_size
 import hdr
 import instagram_stories
+import library_files
 import media_captions
 import media_export
 import media_join
@@ -78,6 +79,7 @@ import media_tools
 from media_tools import format_srt_timestamp, parse_time_seconds
 import quick_download
 import saved_work
+import site_logins
 import upscale
 import upscale_video
 from turns import Turns
@@ -249,6 +251,20 @@ def add_history_entry(url, title, uploader, file_path, platform, kind='download'
             save_history(h)
         except Exception as e:
             print(f"Could not update download history: {e}")
+    show_in_library([file_path])
+
+
+def show_in_library(paths):
+    """A file that is saved or asked for again belongs in the Library, also when one there was taken off the list."""
+    try:
+        library_files.put_back(DEFAULT_SAVE_DIR, [file for path in paths for file in with_first_frame(path)])
+    except Exception as e:
+        print(f"Could not update the Library's list: {e}")
+
+
+def with_first_frame(path):
+    """A file and the first frame the app saved of it, which goes where its video goes in the Library's list."""
+    return [path, *(frame for frame in saved_work.helper_candidates(path, '_first_frame.png') if os.path.isfile(frame))]
 
 
 def record_export(file_path, kind):
@@ -304,10 +320,45 @@ def _lookup_history_index(file_path, index):
     return None
 
 
-def resolve_source_url(file_path, history_index=None):
+_shortcuts = {}  # link file -> (when it was written, its address)
+
+
+def _folder_times():
+    """``when(path)``: when a file was written, or None when it isn't there. Reads each folder once, for many questions."""
+    folders = {}
+
+    def when(path):
+        folder, name = os.path.split(path)
+        if folder not in folders:
+            try:
+                with os.scandir(folder) as entries:
+                    folders[folder] = {entry.name.lower(): entry.stat().st_mtime_ns for entry in entries}
+            except OSError:
+                folders[folder] = {}
+        return folders[folder].get(name.lower())
+    return when
+
+
+def _shortcut_address(path, when):
+    """The address in a link file, or None. An unchanged file is read only once."""
+    written = when(path)
+    if written is None:
+        return None
+    if _shortcuts.get(path, (None,))[0] != written:
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                address = next((line[4:].strip() for line in f if line.startswith("URL=")), None)
+        except OSError:
+            return None
+        _shortcuts[path] = (written, address)
+    return _shortcuts[path][1]
+
+
+def resolve_source_url(file_path, history_index=None, when=None):
     """Attempt to find or infer the source post URL and influencer info for a media file.
 
     ``history_index`` comes from ``build_history_index``; a raw history list is also accepted.
+    ``when`` comes from ``_folder_times`` and is shared by questions about many files.
     """
     if not file_path:
         return None, None
@@ -318,16 +369,11 @@ def resolve_source_url(file_path, history_index=None):
         if base.endswith(suffix):
             url_candidates.extend(saved_work.helper_candidates(base[:-len(suffix)] + ".mp4", ".url"))
 
+    when = when or _folder_times()
     for candidate in url_candidates:
-        if os.path.exists(candidate):
-            try:
-                with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
-                    for line in f:
-                        if line.startswith("URL="):
-                            url = line[4:].strip()
-                            return url, None
-            except Exception:
-                pass
+        address = _shortcut_address(candidate, when)
+        if address is not None:
+            return address, None
 
     file_name = os.path.basename(file_path)
     if isinstance(history_index, list):
@@ -381,7 +427,7 @@ from routes_ai import register_ai_routes
 register_ai_routes(app)
 MEDIA_ROOTS_FILE = os.path.join(DEFAULT_SAVE_DIR, 'media_roots.json')
 GALLERY_MAX_DEPTH = 4
-GALLERY_MAX_FILES = 20000
+GALLERY_MAX_FILES = 100000  # without the first frames of videos
 
 
 def _is_filesystem_root(path):
@@ -468,7 +514,7 @@ def shazam_file(audio_path):
         print("Shazam error:", str(e) or type(e).__name__)
         return None
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 PORT = one_copy.port()
 # The window titles are how the app finds its own windows, so a copy on another port must not share them.
 APP_TITLE = "Media Grabber" if PORT == 5000 else f"Media Grabber {PORT}"
@@ -931,6 +977,50 @@ def api_cookie_import():
 @app.route('/api/cookies', methods=['DELETE'])
 def api_cookie_delete():
     return jsonify(success=True, deleted=delete_cookies())
+
+
+# --- Connect Instagram, Connect TikTok ---
+
+def _webview_loader():
+    return os.path.join(app.root_path, 'assets', 'webview2')
+
+
+def _can_connect():
+    if os.name != 'nt':
+        return False
+    from own_window import webview_version
+    return bool(webview_version(_webview_loader()))
+
+
+def _login_window(title, start, folder, signed_in, on_done):
+    from login_window import LoginWindow
+    return LoginWindow(languages.translate(title), start, folder, _webview_loader(), os.path.join(app.root_path, 'assets', 'app_icon.ico'),
+                       signed_in, on_done)
+
+
+connector = site_logins.Connector(_login_window)
+
+
+@app.route('/api/logins', methods=['GET'])
+def api_logins():
+    """Which sites are connected, and what the login window does. Never names or values of cookies."""
+    return jsonify(**connector.state(), available=_can_connect())
+
+
+@app.route('/api/logins/<site>', methods=['POST', 'DELETE'])
+def api_login(site):
+    if site not in site_logins.SITES:
+        abort(404)
+    if request.method == 'DELETE':
+        connector.disconnect(site)
+    elif not _can_connect():
+        return jsonify(error="This needs Microsoft Edge WebView2, a free part of Windows that this PC doesn't have."), 400
+    else:
+        try:
+            connector.open(site)
+        except RuntimeError as e:
+            return jsonify(error=str(e)), 409
+    return jsonify(**connector.state(), available=True)
 
 
 @app.route('/api/preview', methods=['POST'])
@@ -1423,6 +1513,8 @@ def start_download(data):
                     failure_messages.append(f"{prefix}{error_msg[:300]}")
                     q.put({"status": f"{prefix}Error: {error_msg}"})
 
+            if already_files:
+                show_in_library(already_files)
             invalidate_gallery_cache()
             one_poster = bool(posters and posters[0]) and all(profile == posters[0] for profile in posters)
             result = {"done": True, "posted_by": creators.describe(posters[0]) if one_poster else None, "file_path": saved_paths[-1] if saved_paths else None, "output_path": last_target_dir,
@@ -1734,7 +1826,7 @@ def download_copied_link(text):
         if leads_to_many(link):
             fill_in_link(link)
             return
-        browser = 'cookies.txt' if cookie_status().get('valid') else 'none'
+        browser = background_login(link)
         result = {}
         for message in download_messages({'url': link, 'browser': browser, 'processing_options': quick_download.DEFAULT_OPTIONS}):
             result = message or result
@@ -2247,8 +2339,10 @@ GALLERY_SKIP_FOLDERS = saved_work.INTERNAL_FOLDERS
 def iter_gallery_files(folder_path, budget, max_depth=GALLERY_MAX_DEPTH):
     """Yield (directory, filename) for media under ``folder_path`` with depth and file-count caps.
 
-    ``budget`` is a one-element list holding the remaining number of files for the whole scan.
+    ``budget`` is a one-element list holding the remaining number of files for the whole scan. It goes below zero
+    once a file was left out. First frames and caption projects are free: the Library shows few or none of their files.
     """
+    free = os.path.basename(folder_path) == saved_work.PROJECTS
     for root, dirs, files in os.walk(folder_path):
         relative = os.path.relpath(root, folder_path)
         depth = 0 if relative == '.' else relative.count(os.sep) + 1
@@ -2257,10 +2351,12 @@ def iter_gallery_files(folder_path, budget, max_depth=GALLERY_MAX_DEPTH):
         else:
             dirs[:] = [name for name in dirs if not name.startswith('.')]
         for file in files:
-            if budget[0] <= 0:
-                return
             if os.path.splitext(file)[1].lower() in GALLERY_EXTENSIONS:
-                budget[0] -= 1
+                if not free and not saved_work.is_first_frame(file):
+                    if budget[0] <= 0:
+                        budget[0] = -1
+                        return
+                    budget[0] -= 1
                 yield root, file
 
 
@@ -2281,9 +2377,16 @@ def caption_project_facts(project_folder):
 
 @app.route('/api/gallery', methods=['GET'])
 def list_gallery():
+    """Every saved file. Those a person took off the list are only in it with ``?removed=1``, marked ``removed``."""
     global _gallery_cache
+
+    def answer(items, full):
+        response = jsonify(items if request.args.get('removed') else [item for item in items if not item['removed']])
+        if full:
+            response.headers['X-Library-Full'] = str(GALLERY_MAX_FILES)
+        return response
     if time.time() - _gallery_cache["time"] < GALLERY_CACHE_TTL:
-        return jsonify(_gallery_cache["data"])
+        return answer(_gallery_cache["data"], _gallery_cache.get("full"))
 
     base_dir = DEFAULT_SAVE_DIR
     known_order = ['YouTube', playlist_music.MUSIC, 'Instagram', 'TikTok', 'Twitter', saved_work.EXPORTS, 'Conversions', 'AI Cleaned', 'Other']
@@ -2300,12 +2403,15 @@ def list_gallery():
 
     media = []
     try:
-        history_index = build_history_index(load_history())
+        history = load_history()
     except Exception as e:
         print(f"Gallery: history unavailable ({e}); continuing without source links")
-        history_index = build_history_index([])
+        history = []
+    history_index = build_history_index(history)
     fav_set = load_favorites()
+    is_removed = library_files.removed(DEFAULT_SAVE_DIR)
     budget = [GALLERY_MAX_FILES]
+    when = _folder_times()
     quote = urllib.parse.quote
 
     locations = [(folder, os.path.join(base_dir, folder)) for folder in folders]
@@ -2337,11 +2443,9 @@ def list_gallery():
                 if file in placed_too:
                     continue  # shown once, as the file in Exports, and not again when that one is deleted
                 title = name or title
-            source_url, uploader = resolve_source_url(file_path, history_index)
-            if not uploader and category in ('download', 'frame'):
-                # Downloads live in <site>/<creator>/, so the folder names the creator.
-                parent = item_path.split('/')[0] if '/' in item_path else ''
-                uploader = parent if parent not in ('', saved_work.DETAILS) and not parent.startswith('Gallery-') else None
+            source_url, uploader = resolve_source_url(file_path, history_index, when)
+            home = saved_work.creator_home(folder, item_path) if category in ('download', 'frame') else None
+            home = os.path.join(folder_path, *home.split('/')) if home else None
             norm_fp = os.path.normpath(file_path).lower()
             post_type, group = saved_work.post_type(item_path) if place in ('Instagram', 'TikTok') else (None, None)
             if place == 'TikTok' and ext in ('.mp3', '.m4a'):
@@ -2364,16 +2468,23 @@ def list_gallery():
                 "size": stat.st_size,
                 "source_url": source_url,
                 "uploader": uploader,
-                "liked": norm_fp in fav_set
+                "home": home,
+                "liked": norm_fp in fav_set,
+                "removed": is_removed(file_path, stat)
             })
 
-    if budget[0] <= 0:
+    if budget[0] < 0:
         print(f"Gallery scan stopped at {GALLERY_MAX_FILES} files")
+    # Downloads live in <site>/<creator>/, so the folder says who it is, whatever the site called them that day.
+    people = creators.people_of({(item['place'], item['home']) for item in media if item['home']}, history)
+    for item in media:
+        if item['home']:
+            item['uploader'], item['creator_id'] = people[item['home']]['name'], people[item['home']]['id']
     media = saved_work.without_copies(media)
     media.sort(key=lambda x: x['timestamp'], reverse=True)
     _gallery_cache["time"] = time.time()
-    _gallery_cache["data"] = media
-    return jsonify(media)
+    _gallery_cache["data"], _gallery_cache["full"] = media, budget[0] < 0
+    return answer(media, budget[0] < 0)
 
 @app.route('/api/media/<path:filename>')
 def serve_media(filename):
@@ -2390,14 +2501,14 @@ def serve_media(filename):
 
 @app.route('/api/open_folder', methods=['POST'])
 def open_folder():
-    path = (request.get_json(silent=True) or {}).get('path')
+    path = library_files.where_now(DEFAULT_SAVE_DIR, (request.get_json(silent=True) or {}).get('path'))
     if not path:
         path = DEFAULT_SAVE_DIR
         try:
             os.makedirs(path, exist_ok=True)
         except Exception:
             pass
-    if not is_safe_path(path):
+    if not is_safe_path(path) and not moved_from_library(path):
         return jsonify({"error": "Path not found or forbidden"}), 403
 
     abs_path = os.path.abspath(path)
@@ -2432,8 +2543,8 @@ def open_folder():
 
 @app.route('/api/open_file', methods=['POST'])
 def open_file():
-    path = request.json.get('path') if request.json else None
-    if not path or not is_safe_path(path) or not os.path.isfile(path) or os.path.splitext(path)[1].lower() not in MEDIA_EXTENSIONS:
+    path = library_files.where_now(DEFAULT_SAVE_DIR, request.json.get('path')) if request.json else None
+    if not path or not (is_safe_path(path) or moved_from_library(path)) or not os.path.isfile(path) or os.path.splitext(path)[1].lower() not in MEDIA_EXTENSIONS:
         return jsonify({"error": "File not found or forbidden"}), 404
     abs_path = os.path.abspath(path)
     try:
@@ -2605,26 +2716,168 @@ def delete_history_item(history_id):
     save_history(h)
     return jsonify({"success": True})
 
-@app.route('/api/gallery/delete', methods=['POST'])
-def delete_gallery_item():
-    path = request.json.get('path')
-    if not path or not os.path.isfile(path) or not is_safe_path(path) or os.path.splitext(path)[1].lower() not in MEDIA_EXTENSIONS:
-        return jsonify({"error": "File not found or forbidden"}), 403
+def library_paths():
+    """The files a request of the Library names, as ``(allowed, refused)``. A file that is gone is still allowed."""
+    paths = (request.get_json(silent=True) or {}).get('paths')
+    if not isinstance(paths, list):
+        return [], []
+    paths = list(dict.fromkeys(path for path in paths if isinstance(path, str) and path))
+    allowed = [path for path in paths if is_safe_path(path) and not os.path.isdir(path)
+               and os.path.splitext(path)[1].lower() in MEDIA_EXTENSIONS]
+    return allowed, [path for path in paths if path not in allowed]
 
+
+@app.route('/api/gallery/delete', methods=['POST'])
+def delete_gallery_items():
+    """Move files to the Recycle Bin. Files that can't go stay, and ``stayed`` says why; the others go."""
+    paths, refused = library_paths()
+    if not paths:
+        return jsonify({"error": "File not found or forbidden"}), 403
     try:
-        from send2trash import send2trash
-        send2trash(path)
+        creators.remember_files(paths)  # so that a check of a creator does not offer these posts as new
+    except Exception as e:
+        print(f"Could not record the deleted posts: {e}")
+    try:
+        liked = load_favorites()
+        stayed = library_files.recycle(paths, keep=lambda path: os.path.normpath(path).lower() in liked)
     except Exception as e:
         return jsonify({'error': f'Could not move file to the recycle bin. File preserved: {e}'}), 500
 
-    norm_path = os.path.normpath(path).lower()
+    gone = [path for path in paths if path not in stayed]
+    library_files.put_back(DEFAULT_SAVE_DIR, [file for path in gone for file in (path, *saved_work.helper_candidates(path, library_files.FIRST_FRAME))])
     fav_set = load_favorites()
-    if norm_path in fav_set:
-        fav_set.discard(norm_path)
-        save_favorites(fav_set)
+    left = fav_set - {os.path.normpath(path).lower() for path in gone}
+    if left != fav_set:
+        save_favorites(left)
 
     invalidate_gallery_cache()
+    return jsonify({"gone": gone, "stayed": [{"path": path, "error": why} for path, why in stayed.items()]
+                    + [{"path": path, "error": "File not found or forbidden"} for path in refused]})
+
+
+@app.route('/api/gallery/remove', methods=['POST'])
+def remove_gallery_items():
+    """Take files off the Library's list, or with ``back`` put them on it again. The files stay where they are."""
+    paths, _ = library_paths()
+    if not paths:
+        return jsonify({"error": "File not found or forbidden"}), 403
+    change = library_files.put_back if request.get_json().get('back') is True else library_files.take_off
+    change(DEFAULT_SAVE_DIR, [file for path in paths for file in with_first_frame(path)])
+    invalidate_gallery_cache()
     return jsonify({"success": True})
+
+def moved_from_library(path):
+    """Whether History has this file outside the app's folders because it was moved there in the Library."""
+    norm = os.path.normcase(os.path.normpath(path))
+    return any(entry.get('moved') and os.path.normcase(os.path.normpath(str(entry.get('file_path') or ''))) == norm for entry in load_history())
+
+
+def library_place(folder):
+    """``(may be used, shown in the Library)`` for a folder that files are to be moved to."""
+    if contained_path(folder, DEFAULT_SAVE_DIR):
+        parts = Path(os.path.relpath(os.path.realpath(folder), os.path.realpath(DEFAULT_SAVE_DIR))).parts
+        if not parts:
+            return False, False
+        if parts[0] in GALLERY_SKIP_FOLDERS or parts[0] == saved_work.PROJECTS or saved_work.DETAILS in parts or any(part.startswith('.') for part in parts):
+            return False, False
+        return len(parts) <= GALLERY_MAX_DEPTH, True
+    root = next((root for root in _approved_media_roots if contained_path(folder, root)), None)
+    if root:
+        parts = Path(os.path.relpath(os.path.realpath(folder), os.path.realpath(root))).parts
+        return len(parts) < GALLERY_MAX_DEPTH and saved_work.DETAILS not in parts, True
+    return True, False
+
+
+def home_of(path):
+    """The creator's folder a file or folder is in, or None."""
+    for root in (DEFAULT_SAVE_DIR, *_approved_media_roots):
+        if contained_path(path, root):
+            relative = os.path.relpath(path, root).replace('\\', '/')
+            folder = os.path.basename(root)
+            if root == DEFAULT_SAVE_DIR:
+                folder, _, relative = relative.partition('/')
+                root = os.path.join(root, folder)
+            placed = saved_work.classify(folder, relative) if relative else None
+            home = saved_work.creator_home(folder, relative) if placed and placed[0] in ('download', 'frame') else None
+            return os.path.join(root, *home.split('/')) if home else None
+    return None
+
+
+def moving_to(path, folder, to_creator):
+    """Where in ``folder`` a file goes: with a creator it is sorted as before, and the slides of a carousel stay together."""
+    home, inside = home_of(path), []
+    if home:
+        inside = list(Path(os.path.relpath(os.path.dirname(path), home)).parts)
+    if not to_creator:
+        inside = inside[1:2] if len(inside) > 1 and inside[0] == 'Carousels' else []
+    elif saved_work.DETAILS in inside:
+        inside = [saved_work.DETAILS]
+    return os.path.join(folder, *inside)
+
+
+@app.route('/api/gallery/move', methods=['POST'])
+def move_gallery_items():
+    """Move files to another folder. Likes, History and the app's own notes go with them."""
+    paths, refused = library_paths()
+    folder = request.get_json(silent=True).get('folder') if paths else None
+    if not paths or not isinstance(folder, str) or not os.path.isabs(folder) or not os.path.isdir(folder):
+        return jsonify({"error": "The folder was not found."}), 404
+    folder = os.path.normpath(folder)
+    usable, shown = library_place(folder)
+    if not usable:
+        return jsonify({"error": "The app needs this folder for itself. Choose another one."}), 400
+    try:
+        creators.remember_files(paths)  # so that a check of a creator does not offer these posts as new
+    except Exception as e:
+        print(f"Could not record the moved posts: {e}")
+    to_creator = home_of(os.path.join(folder, 'x.jpg')) == folder
+    moved, stayed = library_files.move([(path, moving_to(path, folder, to_creator)) for path in paths], DEFAULT_SAVE_DIR)
+    if moved:
+        library_files.remember_moves(DEFAULT_SAVE_DIR, moved)
+        library_files.forget_places(DEFAULT_SAVE_DIR, moved.values())
+        places = {os.path.normcase(os.path.normpath(old)): new for old, new in moved.items()}
+        with history_lock:
+            rows = load_history()
+            for row in rows:
+                new = places.get(os.path.normcase(os.path.normpath(str(row.get('file_path') or ''))))
+                if new:
+                    row.update(file_path=new, moved=True)
+            save_history(rows)
+        with favorites_lock:
+            liked = {os.path.normpath(old).lower(): os.path.normpath(new).lower() for old, new in moved.items()}
+            save_favorites({liked.get(path, path) for path in load_favorites()})
+    invalidate_gallery_cache()
+    return jsonify({"moved": [path for path in paths if path in moved], "shown": shown,
+                    "stayed": [{"path": path, "error": why} for path, why in stayed.items()]
+                    + [{"path": path, "error": "File not found or forbidden"} for path in refused]})
+
+
+@app.route('/api/folders', methods=['GET', 'POST'])
+def choose_folder():
+    """The folders in ``path``, for choosing one in the page. POST makes the folder ``name`` in it first."""
+    data = (request.get_json(silent=True) or {}) if request.method == 'POST' else request.args
+    path = str(data.get('path') or DEFAULT_SAVE_DIR)
+    if not os.path.isabs(path) or not os.path.isdir(path):
+        return jsonify({"error": "The folder was not found."}), 404
+    path = os.path.normpath(path)
+    try:
+        if request.method == 'POST':
+            if not str(data.get('name') or '').strip():
+                return jsonify({"error": "Write a name for the folder."}), 400
+            path = os.path.join(path, playlist_music.folder_name(data['name'], 'New folder'))
+            os.makedirs(path, exist_ok=True)
+        names = library_files.folders_in(path)
+    except OSError as e:
+        print(f"Could not open {path}: {e}")
+        return jsonify({"error": "Windows did not allow the app to use this folder."}), 403
+    if path == os.path.normpath(DEFAULT_SAVE_DIR):
+        names = [name for name in names if name not in GALLERY_SKIP_FOLDERS and name != saved_work.PROJECTS]
+    usable, shown = library_place(path)
+    parent = os.path.dirname(path)
+    return jsonify({"path": path, "parent": parent if parent != path else None, "usable": usable, "shown": shown,
+                    "folders": [{"name": name, "path": os.path.join(path, name)} for name in names],
+                    "places": [{"name": "Media Grabber", "path": os.path.normpath(DEFAULT_SAVE_DIR)}, *library_files.usual_folders()]})
+
 
 @app.route('/api/gallery/like', methods=['POST'])
 def toggle_gallery_like():
@@ -3254,7 +3507,7 @@ def own_window():
     if os.name != 'nt' or os.environ.get('MEDIA_GRABBER_WINDOW') == 'browser':
         return None
     from own_window import OwnWindow, webview_version
-    loader = os.path.join(app.root_path, 'assets', 'webview2')
+    loader = _webview_loader()
     version = webview_version(loader)
     if not version:
         print('No Microsoft Edge WebView2 on this PC: the app opens in the browser.', flush=True)
@@ -3322,6 +3575,8 @@ if __name__ == '__main__':
                        [('Open Media Grabber', exit_control.show_window), ('Download copied link', copied_link),
                         ('Open downloads folder', lambda: os.startfile(DEFAULT_SAVE_DIR))], tray_tip)
     shutil.rmtree(_uploads_dir(), ignore_errors=True)  # chosen before the app closed, and never exported
+    site_logins.clear_leftovers()
+    library_files.clear_half_copies(DEFAULT_SAVE_DIR)
     downloads.start()  # links that were not finished when the app closed
     watch.start()
     exit_control.own = own_window()

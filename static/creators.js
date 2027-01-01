@@ -187,7 +187,7 @@
   function card(creator, onPage) {
     const state = stateOf(creator), picking = onPage ? view.picked : null;
     const status = el('p', { class: `creator-state ${state.isNew ? 'is-new' : ''} ${state.bad ? 'is-bad' : ''} ${state.busy ? 'is-busy' : ''}`, role: 'status' }, state.text);
-    if (state.login) status.insertAdjacentHTML('beforeend', window.loginActionsHtml());
+    if (state.login) status.insertAdjacentHTML('beforeend', window.loginActionsHtml(creator.url));
     const node = el('article', { class: 'creator', 'data-id': creator.id },
       el('div', { class: 'creator-top' }, profileLink(creator, { class: 'creator-face', tabindex: '-1', 'aria-hidden': 'true' }, picture(creator)),
         el('div', { class: 'creator-who' },

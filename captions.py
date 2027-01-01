@@ -41,6 +41,7 @@ import face_track
 import font_downloads
 import hdr
 import languages
+import library_files
 import media_export
 import my_sounds
 import own_subtitles
@@ -2140,8 +2141,8 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
             for path in root.glob('*/project.json'):
                 try:
                     d = json.loads(path.read_text(encoding='utf-8'))
-                    last_export = d.get('last_export_path', '')
-                    result.append(dict(id=d['id'], name=d['name'], origin_path=d.get('origin_path', ''),
+                    last_export = library_files.where_now(save_dir, d.get('last_export_path', ''))
+                    result.append(dict(id=d['id'], name=d['name'], origin_path=library_files.where_now(save_dir, d.get('origin_path', '')),
                                        lines=len(d.get('cues', [])), updated=path.stat().st_mtime,
                                        duration=d.get('duration', 0), state=d.get('state', 'ready'), preview=d.get('preview') or 'preview.mp4',
                                        last_export_path=last_export if last_export and Path(last_export).is_file() else ''))
@@ -2398,7 +2399,7 @@ def register_captions(app, save_dir, job_started, job_finished, refresh_gallery,
     def own_subtitles_of(pid):
         """The lines of the subtitles that the creator uploaded with this video. ``language`` is null when there are none."""
         data = read(pid)
-        found = own_subtitles.of(data.get('origin_path'))
+        found = own_subtitles.of(library_files.where_now(save_dir, data.get('origin_path')))
         if not found or data['state'] == 'busy':
             return jsonify(language=None, cues=[])
         path, language = found

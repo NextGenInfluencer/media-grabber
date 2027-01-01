@@ -27,6 +27,7 @@ import yt_dlp
 import yt_dlp.extractor.instagram
 
 import job_process as subprocess
+import site_logins
 from media_safety import MEDIA_EXTENSIONS, safe_media_name
 
 _HEADERS = {
@@ -99,7 +100,8 @@ def browser_options(platform: str | None = None) -> dict:
     anonymous = {'value': ANONYMOUS, 'label': 'Anonymous (public posts)'}
     imported = {'value': COOKIES_FILE, 'label': 'Import cookies.txt…'}
     if platform == 'win32':
-        options = [anonymous, {'value': 'firefox', 'label': 'Firefox (recommended)'}, imported]
+        connected = {'value': site_logins.CONNECTED, 'label': 'Instagram or TikTok account'}
+        options = [anonymous, connected, {'value': 'firefox', 'label': 'Firefox'}, imported]
         note = CHROMIUM_WINDOWS_NOTE
     else:
         browsers = [('chrome', 'Chrome'), ('firefox', 'Firefox'), ('edge', 'Edge')]
@@ -111,7 +113,7 @@ def browser_options(platform: str | None = None) -> dict:
 
 
 def _allowed_browsers(platform: str | None = None) -> set[str]:
-    return {option['value'] for option in browser_options(platform)['options']} - {ANONYMOUS, COOKIES_FILE}
+    return {option['value'] for option in browser_options(platform)['options']} - {ANONYMOUS, COOKIES_FILE, site_logins.CONNECTED}
 
 
 def cookie_options(browser: str | None, platform: str | None = None) -> tuple[dict, list[str]]:
@@ -122,6 +124,8 @@ def cookie_options(browser: str | None, platform: str | None = None) -> tuple[di
     choice = (browser or ANONYMOUS).strip().lower()
     if choice in {ANONYMOUS, ''}:
         return {}, []
+    if choice == site_logins.CONNECTED:
+        return site_logins.tool_options() if site_logins.any_connected() else ({}, [])
     if choice == COOKIES_FILE:
         migrate_legacy_cookies()
         path = stored_cookie_path()
@@ -265,7 +269,7 @@ def migrate_legacy_cookies() -> bool:
 
 
 class LoginRequiredError(RuntimeError):
-    """The site refused anonymous access; the user must choose Firefox or import cookies.txt."""
+    """The site refused anonymous access; the user must choose a login."""
 
     def __init__(self, site: str = 'Instagram', message: str | None = None):
         super().__init__(message or f'{site} shows this only to someone who is logged in. Choose a login under "Login for private posts", then try again.')
@@ -438,7 +442,17 @@ def friendly_download_error(message: str, url: str = '') -> str:
     return message
 
 
+def background_login(link: str) -> str:
+    """The login for a download that starts without the page, such as a copied link."""
+    if any(host_matches(link, site.domain) and site_logins.is_connected(key) for key, site in site_logins.SITES.items()):
+        return site_logins.CONNECTED
+    return COOKIES_FILE if cookie_status().get('valid') else ANONYMOUS
+
+
 def _uses_login_session(browser: str | None) -> bool:
+    """Whether Instagram gets asked with a login."""
+    if browser == site_logins.CONNECTED:
+        return site_logins.is_connected('instagram')
     return bool(browser) and browser != 'none'
 
 
@@ -454,6 +468,8 @@ def _missing_instagram_login(browser: str | None) -> LoginRequiredError | None:
         return None
     if signed_in:
         return None
+    if browser == site_logins.CONNECTED:
+        return LoginRequiredError()
     source = 'Your cookies.txt has no current Instagram sign-in. Export it again' if browser == COOKIES_FILE \
         else 'Firefox is not signed in to Instagram. Sign in to instagram.com in Firefox'
     return LoginRequiredError(message=f'{source}, then try again.')

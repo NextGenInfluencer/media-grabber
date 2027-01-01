@@ -35,7 +35,7 @@ Paste one link or many. You see each one before you download it.
 - **YouTube subtitles made by the creator** are kept with the video, and Captions Studio offers them.
 - **When a download fails,** **Update and try again** gets the newest download tools and tries the link once more.
 - **Instagram stories and highlights** are under **Pick posts** when you use a login. Do it rarely, and best with a second account: Instagram may limit an account that asks often.
-- **Private or age-restricted posts** that your own account can see work with your Firefox login or an imported `cookies.txt` file.
+- **Private or age-restricted posts** that your own account can see work with a login: press **Connect Instagram** or **Connect TikTok** and sign in on the site's own page, or use your Firefox login or a `cookies.txt` file.
 - **Download without opening the app.** Copy a link, right-click the icon next to the clock and choose **Download copied link**.
 
 ![Picking posts from an Instagram profile, with filters for reels, photos and carousels](assets/ui_profile.png)
@@ -155,7 +155,7 @@ A few things look or sound only nearly the same in the preview. **See it as expo
 
 ## Library
 
-Everything you downloaded or made is in one place. Four or more posts of one creator that you saved together are one card, so a whole profile doesn't bury your other downloads. Click it to see them all. Browse by creator, search, like files, reopen projects and look back through your history. Every file shows where it is saved, with a button that opens its folder, and **Edit in Media Tools** opens it there with one click.
+Everything you downloaded or made is in one place. Four or more posts of one creator that you saved together are one card, so a whole profile doesn't bury your other downloads. Click it to see them all. The **Creators** tab has one card for each person, with everything you saved from them. **Select** picks many files at once, to move them to a creator or folder, delete them, or only take them out of the Library. Search, like files, reopen projects and look back through your history. Every file shows where it is saved, with a button that opens its folder, and **Edit in Media Tools** opens it there with one click.
 
 ![Demo: opening a creator's card in the Library, playing a reel and searching the downloads](assets/demo_library.webp)
 
@@ -188,18 +188,18 @@ Clean one file, many or a whole folder. The cleaned copies are saved separately.
 
 You need Windows 10 or 11 (64-bit). Everything else is included.
 
-1. Download **`Media-Grabber-v1.4.0-Setup.exe`** from the [latest release](https://github.com/NextGenInfluencer/media-grabber/releases/latest) and run it. It doesn't need administrator rights.
+1. Download **`Media-Grabber-v1.4.1-Setup.exe`** from the [latest release](https://github.com/NextGenInfluencer/media-grabber/releases/latest) and run it. It doesn't need administrator rights.
 2. Open **Media Grabber** from your desktop or the Start menu.
 
 The app has its own window, made with Microsoft Edge WebView2, which is part of Windows 11. On a PC without it, the app opens in your browser instead, and **Settings** shows where to get it.
 
 When you close the window, you can exit or keep the app running next to the clock, so downloads go on. You can change this in **Settings**.
 
-**Windows may say "Windows protected your PC"** because the installer isn't signed with a paid certificate. To check your download, run `Get-FileHash .\Media-Grabber-v1.4.0-Setup.exe` in PowerShell and compare the result with the `SHA256SUMS` file on the release page. Then choose **More info** and **Run anyway**. [More about security](SECURITY.md).
+**Windows may say "Windows protected your PC"** because the installer isn't signed with a paid certificate. To check your download, run `Get-FileHash .\Media-Grabber-v1.4.1-Setup.exe` in PowerShell and compare the result with the `SHA256SUMS` file on the release page. Then choose **More info** and **Run anyway**. [More about security](SECURITY.md).
 
 **Already have an earlier version?** Install over it without uninstalling first. Your downloads, projects, history and settings stay.
 
-**If you have 1.3.1 or older, 1.4.0 needs this installer once,** because it brings newer versions of the parts inside the app. In 1.3.0 and 1.3.1, **Update** gives you the link. In 1.2.1 and earlier, **Update** says "Update failed" and changes nothing, so download the file above. After that, the app tells you when there is a new version and updates itself again.
+**If you have 1.3.1 or older, you need this installer once,** because 1.4.0 brought newer versions of the parts inside the app. In 1.3.0 and 1.3.1, **Update** gives you the link. In 1.2.1 and earlier, **Update** says "Update failed" and changes nothing, so download the file above. From 1.4.0 on, the app tells you when there is a new version and updates itself.
 
 ### Subtitles and translation
 

@@ -6,10 +6,10 @@
   'use strict';
 
   const PAGE = 60;
-  const VIEWS = [['all', T('Everything')], ['downloads', T('Downloads')], ['made', T('Made here')],
-    ['projects', T('Projects')], ['liked', T('Liked')], ['history', T('History')]];
+  const VIEWS = [['all', T('Everything')], ['creators', T('Creators')], ['downloads', T('Downloads')], ['made', T('Made here')],
+    ['projects', T('Projects')], ['liked', T('Liked')], ['history', T('History')], ['removed', T('Hidden')]];
   /** The views that hold files, for choosing one. */
-  const FILE_VIEWS = VIEWS.filter(([key]) => ['downloads', 'made', 'liked'].includes(key));
+  const FILE_VIEWS = VIEWS.filter(([key]) => ['downloads', 'creators', 'made', 'liked'].includes(key));
   const POST_TYPES = [['', T('All posts')], ['reel', T('Reels')], ['photo', T('Photos')], ['carousel', T('Carousels')]];
   const POST_COUNTS = { reel: count => Tn(count, '{count} reel', '{count} reels'), photo: count => Tn(count, '{count} photo', '{count} photos'),
     carousel: count => Tn(count, '{count} carousel', '{count} carousels') };
@@ -17,12 +17,15 @@
 
   const SITE_ICONS = { Instagram: 'instagram', TikTok: 'tiktok', YouTube: 'youtube', Twitter: 'x-twitter', Pinterest: 'pinterest', Vimeo: 'vimeo-v' };
   const CREATORS_SHOWN = 8;
+  const CREATOR_ORDERS = [['new', T('Newest downloads first')], ['name', T('By name')], ['posts', T('Most posts')]];
+  const AT_ONCE = 40; // Files in one request to delete or move, so that the page can say how far it is.
   /** Posts of one creator saved together, such as a whole profile, share one card. Fewer stay on their own. */
   const STACK_POSTS = 4;
   const STACK_GAP = 6 * 3600; // Seconds without a new post after which a creator's next posts are another stack.
 
   // What the app has saved. Every browser on the page shows the same data.
-  let files = [], projects = [], entries = [], posters = new Map(), carousels = new Map();
+  let most = 0; // How many files the app shows when there are more, else 0.
+  let files = [], removed = [], people = new Map(), projects = [], entries = [], posters = new Map(), carousels = new Map();
   let newest = null, ready = false;
 
   // ─── Small helpers ───
@@ -43,9 +46,10 @@
     el('button', { type: 'button', class: `mg-btn ${extra}`, onclick }, iconName ? icon(iconName) : null, label);
   const toast = (title, message) => window.showToast?.(title, message);
 
-  async function api(url, method = 'GET', body = undefined) {
+  async function api(url, method = 'GET', body = undefined, look = null) {
     const response = await fetch(url, { method, cache: 'no-store',
       ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    look?.(response);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(translateMessage(data.error) || T('The app did not answer. Try again.'));
     return data;
@@ -151,6 +155,48 @@
       .map(card => [card, card.tiles ? card.added : savedAt(card)]).sort((a, b) => b[1] - a[1]).map(([card]) => card);
   }
 
+  /** The people behind downloads: ``{ name, place, items, saved }``. ``saved`` is their card on the Creators screen, if any. */
+  function toCreators(items, saved = new Map()) {
+    const found = new Map();
+    for (const item of items) {
+      if (item.category !== 'download' || !item.uploader) continue;
+      const key = `${item.place}/${item.uploader}`;
+      if (!found.has(key)) found.set(key, { name: item.uploader, place: item.place, items: [], saved: saved.get(item.creator_id) || null });
+      found.get(key).items.push(item);
+    }
+    return [...found.values()]; // Files arrive newest first, so creators do too.
+  }
+
+  /** Those that fit what was typed: every word is in the name, the username, the site or the note. */
+  function findCreators(creators, query, order = 'new') {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = creators.filter(({ name, place, saved }) => {
+      const text = `${name} ${place} ${saved ? `@${saved.handle} ${saved.note}` : ''}`.toLowerCase();
+      return words.every(word => text.includes(word));
+    });
+    if (order === 'name') list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (order === 'posts') list.sort((a, b) => toTiles(b.items).length - toTiles(a.items).length);
+    return list;
+  }
+
+  /** Whether all, some or none of a tile's files are picked, as ``aria-pressed`` says it. */
+  function pressed(items, picked) {
+    const count = items.filter(item => picked.has(item.full_path)).length;
+    return !count ? 'false' : count === items.length ? 'true' : 'mixed';
+  }
+
+  /** A click while picking. ``groups`` are the files of each tile on the screen, ``from`` a file of the tile clicked before.
+   *  With Shift, everything from there to this tile is picked. */
+  function pickTile(groups, index, picked, from = '', shift = false) {
+    const start = shift ? groups.findIndex(items => items.some(item => item.full_path === from)) : -1;
+    if (start >= 0) {
+      groups.slice(Math.min(start, index), Math.max(start, index) + 1).flat().forEach(item => picked.set(item.full_path, item));
+      return;
+    }
+    const all = pressed(groups[index], picked) === 'true';
+    groups[index].forEach(item => (all ? picked.delete(item.full_path) : picked.set(item.full_path, item)));
+  }
+
   const counted = (items, key) => {
     const counts = new Map();
     items.forEach(item => { if (item[key]) counts.set(item[key], (counts.get(item[key]) || 0) + 1); });
@@ -167,6 +213,9 @@
   /** A still picture shows at once; a video without one has to be opened first. */
   const hasStill = item => item.type === 'image' || posters.has(item.full_path);
   const face = creator => el('span', { class: 'lib-face' }, picture(creator.items.find(hasStill) || creator.items[0]));
+  /** The person's own profile picture, where the app has one. */
+  const portrait = creator => (creator.saved?.picture ? el('span', { class: 'lib-face' },
+    el('img', { src: `/api/creators/${creator.saved.id}/picture?v=${creator.saved.picture}`, alt: '', loading: 'lazy' })) : face(creator));
   const postCount = count => Tn(count, '{count} post', '{count} posts');
   const posts = items => postCount(toTiles(items).length);
 
@@ -176,18 +225,30 @@
 
   // ─── Loading ───
   /** Read what is saved. Asked again before the answer is in, the later answer counts for both. */
+  const CREATORS_WAIT = 300; // milliseconds
   function fetchSaved() {
     const request = (async () => {
-      const [gallery, captions, history] = await Promise.allSettled([api('/api/gallery'), api('/api/captions'), api('/api/history')]);
+      // With many creators and a long history their list takes long, so the files don't wait for it.
+      let full = 0;
+      const creators = api('/api/creators').then(list => {
+        if (newest !== request) return false;
+        people = new Map(list.map(creator => [creator.id, creator]));
+        return true;
+      }).catch(() => false);
+      const [gallery, captions, history] = await Promise.allSettled([api('/api/gallery?removed=1', 'GET', undefined, answer => { full = Number(answer.headers.get('X-Library-Full')); }), api('/api/captions'), api('/api/history')]);
+      const inTime = await Promise.race([creators, new Promise(done => setTimeout(done, CREATORS_WAIT, null))]);
       if (newest !== request) return newest;
       if (gallery.status === 'rejected') throw gallery.reason;
-      files = gallery.value.sort((a, b) => b.added - a.added); // Newest in the library first.
+      const everything = gallery.value.sort((a, b) => b.added - a.added); // Newest in the library first.
+      files = everything.filter(item => !item.removed);
+      removed = everything.filter(item => item.removed);
+      most = full;
       projects = captions.status === 'fulfilled' ? captions.value : [];
       entries = history.status === 'fulfilled' ? history.value : [];
       posters = new Map();
       carousels = new Map();
-      const frames = new Map(files.filter(item => item.category === 'frame').map(item => [item.full_path, item.url]));
-      for (const item of files) {
+      const frames = new Map(everything.filter(item => item.category === 'frame').map(item => [item.full_path, item.url]));
+      for (const item of everything) {
         if (item.group) carousels.set(item.group, [...(carousels.get(item.group) || []), item]);
         if (item.type !== 'video') continue;
         const mark = separator(item.full_path), folder = folderOf(item.full_path);
@@ -197,7 +258,7 @@
       }
       carousels.forEach(slides => slides.sort(byName));
       ready = true;
-      return undefined;
+      return { later: inTime === null ? creators : null };
     })();
     newest = request;
     return request;
@@ -207,10 +268,13 @@
   /** Fills ``root`` with tabs, search, filters and files. With ``choose``, a click on a file hands it
    *  over instead of opening its details: that is how another screen lets a person pick a file. */
   function createBrowser(root, { views = VIEWS, choose = null } = {}) {
+    const PLAIN_LISTS = ['projects', 'history']; // Views without files to pick.
+    let pickedFrom = null; // The list that the picked files are on.
     let picked = null; // While several files are picked: the files so far, by their path.
     let kinds = null; // The types of file that may be chosen, such as only songs. Nothing means every type.
-    const state = { view: views[0][0], query: '', place: '', creator: '', post: '', type: '', allCreators: false, stack: null };
+    const state = { view: views[0][0], query: '', place: '', creator: '', post: '', type: '', order: 'new', stack: null };
     let tiles = [], shown = PAGE, open = null, details = null, loadToken = 0;
+    let matching = [], cells = [], lastPicked = '', busy = ''; // For picking: files that fit the filters, tiles on the screen, what runs now.
     let wanted = ''; // The folder of a creator to open with the next load.
 
     const search = el('input', { type: 'search', class: 'mg-input', placeholder: T('Search by name or creator'), autofocus: Boolean(choose),
@@ -218,17 +282,21 @@
       oninput: event => { state.query = event.target.value.trim(); shown = PAGE; render(); } });
     const tabs = views.map(([key, label]) => el('button', { type: 'button', class: 'lib-tab', 'data-view': key,
       onclick: () => { reset(key); render(); } }, label));
-    const people = el('div', { class: 'lib-people' });
+    const crowd = el('div', { class: 'lib-people' });
     const filters = el('div', { class: 'lib-filters' });
     const where = el('div', { class: 'lib-where' });
     const results = el('div');
+    const bar = el('div', { class: 'lib-bar' }, filters, where);
+    const notice = el('div', { class: 'lib-notice', role: 'alert' });
     root.append(
       el('div', { class: 'lib-top' },
         el('div', { class: 'lib-tabs', role: 'group', 'aria-label': T('What to show') }, ...tabs),
         el('label', { class: 'lib-search' }, icon('fa-magnifying-glass'), search)),
-      people,
-      el('div', { class: 'lib-bar' }, filters, where),
-      results);
+      crowd,
+      bar, notice, results);
+    if (!choose) {
+      root.addEventListener('keydown', event => { if (event.key === 'Escape' && picked && !busy) stopPicking(); });
+    }
 
     async function setLiked(item, liked) {
       try {
@@ -240,15 +308,21 @@
 
     // ─── Filtering ───
     function reset(view) {
-      Object.assign(state, { view, place: '', creator: '', post: '', type: '', allCreators: false, stack: null });
+      Object.assign(state, { view, place: '', creator: '', post: '', type: '', stack: null, back: null });
       shown = PAGE;
+      if (!choose && (PLAIN_LISTS.includes(view) || pool() !== pickedFrom)) picked = null;
     }
+
+    /** The files a view is about: everything, or what was taken off the list. */
+    const pool = () => (state.view === 'removed' ? removed : files);
+    const overview = () => state.view === 'creators' && !state.creator;
 
     const fileTypes = () => (kinds ? FILE_TYPES.filter(([key]) => !key || kinds.includes(key)) : FILE_TYPES);
 
     function inView(item) {
       if (kinds && !(kinds.includes(item.type) && item.category !== 'frame')) return false;
       if (state.view === 'downloads') return isDownload(item);
+      if (state.view === 'creators') return item.category === 'download' && Boolean(item.uploader);
       if (state.view === 'made') return item.category === 'export';
       if (state.view === 'liked') return item.liked;
       return true;
@@ -282,43 +356,54 @@
     function renderFilters() {
       const focused = filters.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : '';
       filters.replaceChildren();
-      if (state.view === 'projects' || state.view === 'history') return;
-      if (state.view === 'downloads') {
+      if (PLAIN_LISTS.includes(state.view)) return;
+      if (state.view === 'downloads' || state.view === 'creators') {
         if (!state.creator && !state.stack) {
-          const places = counted(files.filter(item => matches(item, 'place')), 'place');
+          const places = counted(pool().filter(item => matches(item, 'place')), 'place');
           filters.append(select(T('Site'), 'place', [['', T('All sites')], ...places.map(([name]) => [name, translateMessage(name)])]));
         }
-        if (state.place === 'Instagram' && (state.post || files.some(item => item.post_type && matches(item)))) {
+        if (overview()) { filters.append(select(T('Order'), 'order', CREATOR_ORDERS)); return refocus(focused); }
+        if (state.place === 'Instagram' && (state.post || pool().some(item => item.post_type && matches(item)))) {
           filters.append(el('div', { class: 'lib-segment', role: 'group', 'aria-label': T('Kind of post') },
             ...POST_TYPES.map(([key, label]) => el('button', { type: 'button', 'aria-pressed': String(state.post === key),
               onclick: () => { state.post = key; shown = PAGE; render(); } }, label))));
         }
       } else if (state.view === 'made') {
-        const places = counted(files.filter(item => matches(item, 'place')), 'place');
+        const places = counted(pool().filter(item => matches(item, 'place')), 'place');
         filters.append(select(T('Made with'), 'place', [['', T('All tools')], ...places.map(([name]) => [name, translateMessage(name)])]));
       }
       const types = fileTypes().filter(([key]) => state.view !== 'made' || key !== 'frame');
       if (!filters.querySelector('.lib-segment') && types.length > 2) filters.append(select(T('File type'), 'type', types));
-      if (focused) [...filters.children].find(node => node.getAttribute('aria-label') === focused)?.focus();
+      refocus(focused);
     }
+    const refocus = label => { if (label) [...filters.children].find(node => node.getAttribute('aria-label') === label)?.focus(); };
 
     // ─── Creators ───
-    function creatorList() {
-      const found = new Map();
-      for (const item of files) {
-        if (item.category !== 'download' || !item.uploader || (state.place && item.place !== state.place) || (kinds && !kinds.includes(item.type))) continue;
-        const key = `${item.place}/${item.uploader}`;
-        const creator = found.get(key) || { name: item.uploader, place: item.place, items: [] };
-        creator.items.push(item);
-        found.set(key, creator);
-      }
-      return [...found.values()]; // Files arrive newest first, so creators do too.
+    const creatorList = () => toCreators(files.filter(item => (!state.place || item.place === state.place) && (!kinds || kinds.includes(item.type))), people);
+
+    function openCreator(creator) {
+      const back = overview() ? { shown, top: scroller().scrollTop, query: state.query, place: state.place } : null;
+      Object.assign(state, { view: 'creators', creator: creator.name, place: creator.place, post: '', type: '', query: '', back });
+      search.value = '';
+      shown = PAGE;
+      render();
+      scroller().scrollTop = 0;
+      crowd.querySelector('button')?.focus({ preventScroll: true });
+    }
+
+    function closeCreator() {
+      const { back } = state;
+      reset('creators');
+      if (back) Object.assign(state, { query: back.query, place: back.place, back: null });
+      search.value = state.query;
+      shown = back?.shown || PAGE;
+      render();
+      scroller().scrollTop = back?.top || 0;
     }
 
     function renderCreators() {
-      people.replaceChildren();
+      crowd.replaceChildren();
       if (state.stack) return renderStackHead();
-      if (state.view !== 'downloads') return;
       if (state.creator) {
         const creator = creatorList().find(entry => entry.name === state.creator);
         if (!creator) return;
@@ -326,23 +411,23 @@
           const count = toTiles(creator.items.filter(item => item.post_type === key)).length;
           return count ? words(count) : '';
         }).filter(Boolean);
-        people.append(el('div', { class: 'lib-creator' }, face(creator),
+        crowd.append(el('div', { class: 'lib-creator' }, portrait(creator),
           el('div', { class: 'lib-creator-text' }, el('h2', {}, creator.name),
-            el('p', {}, siteIcon(creator.place), [creator.place, ...(kinds.length ? kinds : [posts(creator.items)])].join(' · '))),
-          button(T('All creators'), () => { reset('downloads'); render(); }, 'is-quiet', 'fa-arrow-left')));
+            el('p', {}, siteIcon(creator.place), [creator.place, ...(kinds.length ? kinds : [posts(creator.items)])].join(' · ')),
+            creator.saved?.note ? el('p', { class: 'lib-note' }, creator.saved.note) : null),
+          button(T('All creators'), closeCreator, 'is-quiet', 'fa-arrow-left')));
         return;
       }
-      if (state.query || state.type) return;
+      if (state.view !== 'downloads' || state.query || state.type) return;
       const creators = creatorList();
       if (creators.length < 2) return;
-      const visible = state.allCreators ? creators : creators.slice(0, CREATORS_SHOWN);
-      people.append(el('div', { class: 'lib-creators' }, ...visible.map(creator => el('button', { type: 'button', class: 'lib-creator-card',
-        onclick: () => { Object.assign(state, { creator: creator.name, place: creator.place, post: '' }); shown = PAGE; render();
-          root.closest('.screen, .mg-dialog-body').scrollTop = 0; } },
+      const visible = creators.slice(0, CREATORS_SHOWN);
+      crowd.append(el('div', { class: 'lib-creators' }, ...visible.map(creator => el('button', { type: 'button', class: 'lib-creator-card',
+        onclick: () => openCreator(creator) },
         face(creator), el('span', { class: 'lib-creator-text' }, el('strong', { title: creator.name }, creator.name),
           el('span', {}, siteIcon(creator.place), posts(creator.items)))))));
       if (creators.length > visible.length) {
-        people.append(button(T('Show all {count} creators', { count: creators.length }), () => { state.allCreators = true; render(); }, 'is-quiet is-small'));
+        crowd.append(button(T('Show all {count} creators', { count: creators.length }), () => { const { place } = state; reset('creators'); state.place = place; render(); scroller().scrollTop = 0; }, 'is-quiet is-small'));
       }
     }
 
@@ -356,7 +441,7 @@
       shown = PAGE;
       render();
       scroller().scrollTop = 0;
-      people.querySelector('button')?.focus({ preventScroll: true });
+      crowd.querySelector('button')?.focus({ preventScroll: true });
     }
 
     function closeStack() {
@@ -368,33 +453,126 @@
     }
 
     function renderStackHead() {
-      const { stack } = state, items = files.filter(item => stack.paths.has(item.full_path));
+      const { stack } = state, items = pool().filter(item => stack.paths.has(item.full_path));
       const everything = files.filter(item => item.category === 'download' && item.uploader === stack.creator && item.place === stack.place);
-      people.append(el('div', { class: 'lib-creator' }, face({ items: items.length ? items : stack.items }),
+      crowd.append(el('div', { class: 'lib-creator' }, face({ items: items.length ? items : stack.items }),
         el('div', { class: 'lib-creator-text' }, el('h2', {}, stack.creator),
           el('p', {}, siteIcon(stack.place), `${posts(items)} · ${T('Saved {date}', { date: when(stack.added) })}`)),
         everything.length > items.length ? button(T('All {posts}', { posts: posts(everything) }), () => {
-          reset('downloads'); Object.assign(state, { creator: stack.creator, place: stack.place }); render();
+          reset('creators'); Object.assign(state, { creator: stack.creator, place: stack.place }); render();
         }, 'is-quiet') : null,
         button(T('Back'), closeStack, 'is-quiet', 'fa-arrow-left')));
     }
 
-    function stackTile(card) {
-      const count = card.tiles.length, covers = card.tiles.map(tile => tile[0]);
+    /** A pile of pictures that stands for many posts: posts saved together, or everything of one creator. */
+    function pile(card, { label, open: openPile, from, name = card.creator }) {
+      const items = card.tiles.flat(), count = card.tiles.length, covers = card.tiles.map(tile => tile[0]);
       const shownCovers = [...covers.filter(hasStill), ...covers.filter(item => !hasStill(item))].slice(0, STACK_POSTS);
       return el('div', { class: 'lib-tile lib-stack' },
-        el('button', { type: 'button', class: 'lib-thumb', 'aria-label': T('Open {posts} by {name}', { posts: postCount(count), name: card.creator }), onclick: () => openStack(card) },
+        thumb(items, { choosing: T('Choose {posts} by {name}', { posts: postCount(count), name }), opening: label, open: openPile },
           el('span', { class: 'lib-pile' }, ...shownCovers.map(picture)),
           el('span', { class: 'lib-mark' }, icon('fa-images'), String(count))),
-        el('div', { class: 'lib-acts' }, el('button', { type: 'button', class: 'lib-act', title: T('Show in folder'),
-          'aria-label': T('Show the posts by {name} in their folder', { name: card.creator }),
-          onclick: () => showInFolder(commonFolder(card.tiles.flat().map(item => item.full_path))) }, icon('fa-folder-open'))),
-        el('div', { class: 'lib-name', title: card.creator }, card.creator),
-        el('div', { class: 'lib-from' }, siteIcon(card.place), el('span', {}, postCount(count))));
+        choose ? null : el('div', { class: 'lib-acts' }, picked
+          ? el('button', { type: 'button', class: 'lib-act', title: T('Look inside'), 'aria-label': label, onclick: openPile }, icon('fa-up-right-and-down-left-from-center'))
+          : el('button', { type: 'button', class: 'lib-act', title: T('Show in folder'),
+            'aria-label': T('Show the posts by {name} in their folder', { name }),
+            onclick: () => showInFolder(commonFolder(items.map(item => item.full_path))) }, icon('fa-folder-open'))),
+        el('div', { class: 'lib-name', title: name }, name),
+        el('div', { class: 'lib-from' }, siteIcon(card.place), el('span', {}, from)));
+    }
+
+    const stackTile = card => pile(card, { label: T('Open {posts} by {name}', { posts: postCount(card.tiles.length), name: card.creator }),
+      open: () => openStack(card), from: postCount(card.tiles.length) });
+
+    function creatorTile(creator) {
+      const list = toTiles(creator.items), count = postCount(list.length);
+      const node = pile({ creator: creator.name, place: creator.place, tiles: list }, {
+        label: T('Open {posts} by {name}', { posts: count, name: creator.name }), open: () => openCreator(creator), from: count });
+      if (creator.saved?.picture) node.querySelector('.lib-name').prepend(portrait(creator));
+      if (creator.saved?.note) node.append(el('div', { class: 'lib-from lib-note', title: creator.saved.note }, el('span', {}, creator.saved.note)));
+      return node;
+    }
+
+    // ─── Picking several files ───
+    /** The picture of a tile. While files are picked, a click picks its ``items`` instead of opening them. */
+    function thumb(items, { choosing, opening, open: openIt }, ...children) {
+      const selecting = !choose && picked, index = cells.length;
+      const node = el('button', { type: 'button', class: 'lib-thumb', 'aria-label': selecting ? choosing : opening,
+        'aria-pressed': selecting ? pressed(items, picked) : null,
+        onclick: event => {
+          if (choose || !picked && !event.ctrlKey && !event.metaKey && !(event.shiftKey && lastPicked)) return openIt();
+          if (!picked) startPicking(false);
+          pickTile(cells.map(cell => cell.items), index, picked, lastPicked, event.shiftKey);
+          lastPicked = items[0].full_path;
+          if (selecting) return showPicked();
+          render();
+          return cells[index]?.node.focus({ preventScroll: true });
+        } }, ...children);
+      cells.push({ items, node });
+      return node;
+    }
+
+    function startPicking(draw = true) {
+      picked = new Map();
+      pickedFrom = pool();
+      lastPicked = '';
+      notice.replaceChildren();
+      if (!draw) return;
+      render();
+      where.querySelector('button')?.focus({ preventScroll: true });
+    }
+
+    function stopPicking() {
+      picked = null;
+      lastPicked = '';
+      notice.replaceChildren();
+      render();
+      where.querySelector('.lib-select')?.focus({ preventScroll: true });
+    }
+
+    function showPicked() {
+      cells.forEach(({ items, node }) => node.setAttribute('aria-pressed', pressed(items, picked)));
+      renderPickBar();
+    }
+
+    /** "12 files chosen · 340 MB", and how many of them the filters hide now. */
+    function pickedText(list) {
+      if (!list.length) return T('Click the files you want. Shift and click picks everything in between.');
+      const hidden = outOfSight(list);
+      return [Tn(list.length, '{count} file chosen', '{count} files chosen'), size(list.reduce((sum, item) => sum + item.size, 0)),
+        hidden ? T('{count} not shown here', { count: hidden }) : ''].filter(Boolean).join(' · ');
+    }
+
+    /** How many of these files the filters hide now. */
+    function outOfSight(list) {
+      const here = new Set(matching.map(item => item.full_path));
+      return list.filter(item => !here.has(item.full_path)).length;
+    }
+
+    function renderPickBar() {
+      const list = [...picked.values()], all = matching.length > 0 && matching.every(item => picked.has(item.full_path));
+      const key = where.contains(document.activeElement) ? document.activeElement.dataset.key : '';
+      const act = (name, label, onclick, extra = 'is-quiet', off = !list.length) => {
+        const node = button(label, onclick, `${extra} is-small`);
+        node.dataset.key = name;
+        node.disabled = Boolean(busy) || off;
+        return node;
+      };
+      where.replaceChildren(el('span', { role: 'status' }, busy || pickedText(list)),
+        act('all', all ? T('Select none') : T('Select all'), () => {
+          matching.forEach(item => (all ? picked.delete(item.full_path) : picked.set(item.full_path, item)));
+          showPicked();
+        }, 'is-quiet', !matching.length),
+        state.view === 'removed' ? act('back', T('Show in Library again'), () => putBack(list), '') : act('move', T('Move'), () => askWhere(list), ''),
+        act('delete', T('Delete'), () => askDelete(list), 'is-danger'),
+        act('done', T('Done'), stopPicking, 'is-quiet', false));
+      if (key) where.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
     }
 
     function renderWhere(items) {
       where.replaceChildren();
+      bar.classList.toggle('is-picking', Boolean(!choose && picked));
+      if (!choose && picked) return renderPickBar();
       if (choose) return; // Where a file is kept matters once it is opened, not while picking one.
       if (state.view === 'history') {
         where.append(el('span', {}, T('Everything the app saved, newest first.')));
@@ -407,7 +585,9 @@
       }
       const folder = commonFolder(items.map(item => item.full_path));
       if (!items.length) return;
-      where.append(el('span', { title: folder }, folder ? trail(folder, 3) : ''),
+      if (most) where.append(el('span', { class: 'is-bad' }, T('The Library shows {count} files and leaves out the rest. Move some to another folder to see the others.', { count: most.toLocaleString(APP_LOCALE) })));
+      where.append(el('span', { title: folder }, state.view === 'removed' ? T('Not in the Library any more. The files are still in their folders.') : folder ? trail(folder, 3) : ''),
+        button(T('Select'), () => startPicking(), 'is-small lib-select', 'fa-check'),
         button(T('Open folder'), () => showInFolder(folder), 'is-small', 'fa-folder-open'));
     }
 
@@ -420,11 +600,12 @@
       const slide = carousel ? T('{number} of {total}', { number: carousel.indexOf(item) + 1, total: carousel.length }) : '';
       const playable = item.type === 'video' && !slides;
       const mark = [playable ? icon('fa-play') : slides || carousel ? icon('fa-images') : null, slides ? String(slides) : slide];
+      const inner = [picture(item), mark.some(Boolean) ? el('span', { class: 'lib-mark' }, ...mark) : null];
       return el('div', { class: 'lib-tile' },
-        el('button', { type: 'button', class: 'lib-thumb', 'aria-pressed': picked ? String(picked.has(item.full_path)) : null, 'aria-label': choose ? T('Choose {name}', { name: slide ? `${title}, ${slide}` : title }) : T('Open {name}', { name: title }),
-          onclick: event => (choose ? choose(item, event.currentTarget) : openDetails(tile, 0)) },
-          picture(item), mark.some(Boolean) ? el('span', { class: 'lib-mark' }, ...mark) : null),
-        choose ? null : el('div', { class: 'lib-acts' },
+        choose ? el('button', { type: 'button', class: 'lib-thumb', 'aria-pressed': picked ? String(picked.has(item.full_path)) : null, 'aria-label': T('Choose {name}', { name: slide ? `${title}, ${slide}` : title }),
+          onclick: event => choose(item, event.currentTarget) }, ...inner)
+          : thumb(tile, { choosing: T('Choose {name}', { name: title }), opening: T('Open {name}', { name: title }), open: () => openDetails(tile, 0) }, ...inner),
+        choose || picked ? null : el('div', { class: 'lib-acts' },
           slides ? null : el('button', { type: 'button', class: 'lib-act', title: T('Edit in Media Tools'), 'aria-label': T('Edit {name} in Media Tools', { name: title }),
             onclick: () => window.editInMediaTools(item) }, icon('fa-scissors')),
           el('button', { type: 'button', class: 'lib-act', title: T('Show in folder'), 'aria-label': T('Show {name} in its folder', { name: title }),
@@ -473,6 +654,9 @@
     });
 
     function nothingHere() {
+      if (overview() && !files.some(inView)) {
+        return empty(T('Nobody here yet'), T('Everyone you download from gets a card here, with all their posts in one place.'));
+      }
       if (state.query || state.place || state.creator || state.post || state.type || state.stack) {
         return empty(T('Nothing matches'), T('Try fewer words, or clear the filters.'), clearFilters());
       }
@@ -502,19 +686,25 @@
         }
         grid.append(make(entry));
       });
-      if (list.length > shown) {
-        results.append(el('div', { class: 'lib-more' },
-          button(T('Show more ({count} left)', { count: list.length - shown }), () => { shown += PAGE; render(); })));
-      }
+      results.append(...more(list));
     }
 
+    const more = list => (list.length > shown ? [el('div', { class: 'lib-more' },
+      button(T('Show more ({count} left)', { count: list.length - shown }), () => { shown += PAGE; render(); }))] : []);
+
     function render() {
-      tabs.forEach(choice => choice.setAttribute('aria-pressed', String(choice.dataset.view === state.view)));
+      if (state.view === 'removed' && !removed.length) reset('all');
+      tabs.forEach(choice => {
+        choice.setAttribute('aria-pressed', String(choice.dataset.view === state.view));
+        choice.hidden = choice.dataset.view === 'removed' && !removed.length;
+      });
+      cells = [];
       renderCreators();
       renderFilters();
       if (state.view === 'projects') { renderWhere([]); return renderProjects(); }
       if (state.view === 'history') { renderWhere([]); return renderHistory(); }
-      const items = files.filter(item => matches(item));
+      if (overview()) return renderOverview();
+      const items = matching = pool().filter(item => matches(item));
       tiles = toTiles(items);
       if (choose) tiles = tiles.flat().map(item => [item]);
       renderWhere(items);
@@ -526,6 +716,15 @@
       const cards = stacked ? toCards(tiles) : tiles;
       if (stacked) tiles = cards.filter(card => !card.tiles); // Previous and next in the details skip a stack.
       fill(cards, card => (card.tiles ? card.added : savedAt(card)), card => (card.tiles ? stackTile(card) : fileTile(card)), 'lib-grid');
+    }
+
+    /** One card for each person, with everything that was downloaded from them, whatever day it was. */
+    function renderOverview() {
+      const list = findCreators(creatorList(), state.query, state.order);
+      matching = list.flatMap(creator => creator.items);
+      renderWhere(matching);
+      if (!list.length) return results.replaceChildren(nothingHere());
+      results.replaceChildren(el('div', { class: 'lib-grid' }, ...list.slice(0, shown).map(creatorTile)), ...more(list));
     }
 
     const found = text => state.query.toLowerCase().split(/\s+/).every(word => text.toLowerCase().includes(word));
@@ -632,7 +831,8 @@
           el('span', { class: 'lib-path' }, `${T('Saved in')} `, el('strong', { title: item.full_path }, trail(folderOf(item.full_path), 5)),
             el('button', { type: 'button', class: 'mg-link', onclick: () => copyPath(item.full_path) }, T('Copy location')))),
         el('div', { class: 'mg-dialog-foot' },
-          button(T('Delete'), () => remove(item), 'is-quiet is-danger push'),
+          button(T('Delete'), () => askDelete([item]), 'is-quiet is-danger'),
+          item.removed ? button(T('Show in Library again'), () => { node.close(); putBack([item]); }, 'is-quiet push') : button(T('Move'), () => askWhere([item]), 'is-quiet push'),
           item.source_url ? el('a', { class: 'mg-btn is-quiet', href: item.source_url, target: '_blank', rel: 'noreferrer' }, T('Original post')) : null,
           item.type === 'video' ? button(T('Save this frame'), () => grabFrame(item, player), 'is-quiet') : null,
           button(T('Edit in Media Tools'), () => { node.close(); window.editInMediaTools(item); }),
@@ -650,20 +850,161 @@
       } catch (error) { toast(T('Could not save the frame'), error.message); }
     }
 
-    async function remove(item) {
-      if (!window.confirm(T('Move "{name}" to the Recycle Bin?', { name: item.name }))) return;
+    // ─── Deleting, removing and moving files, one or many ───
+    /** A question on top of the page. ``fill(node)`` puts the parts in; it goes away when it is closed. */
+    function ask(title, extra, fill) {
+      const node = el('dialog', { class: `mg-dialog ${extra}`, 'aria-labelledby': 'libraryAskTitle',
+        onclick: event => { if (event.target === node) node.close(); },
+        onclose: () => node.remove(),
+        onkeydown: event => event.stopPropagation() });
+      node.append(el('div', { class: 'mg-dialog-head' }, el('h2', { id: 'libraryAskTitle' }, title),
+        el('button', { type: 'button', class: 'mg-btn is-quiet is-icon', 'aria-label': T('Close'), onclick: () => node.close() }, icon('fa-xmark'))));
+      fill(node);
+      document.body.append(node);
+      node.showModal();
+      return node;
+    }
+
+    function askDelete(list) {
+      const total = size(list.reduce((sum, item) => sum + item.size, 0));
+      const choice = (name, title, text, onclick, extra = '') => el('button', { type: 'button', class: `lib-choice ${extra}`,
+        onclick: () => { node.close(); onclick(); } }, icon(name), el('span', {}, el('strong', {}, title), el('span', {}, text)));
+      const node = ask(list.length === 1 ? T('Delete "{name}"?', { name: cleanTitle(list[0]) }) : Tn(list.length, 'Delete {count} file?', 'Delete {count} files?'), 'lib-ask', dialog => dialog.append(
+        el('div', { class: 'mg-dialog-body' },
+          picked && outOfSight(list) ? el('p', { class: 'mg-hint' }, pickedText(list)) : null,
+          choice('fa-trash-can', Tn(list.length, 'Delete {count} file', 'Delete {count} files'),
+            T('Goes to the Recycle Bin, and can be restored from there. Frees {size} once the bin is emptied.', { size: total || '0 B' }), () => recycle(list), 'is-danger'),
+          list[0].removed ? null : choice('fa-eye-slash', T('Only remove from the Library'),
+            T('Hides it in the app only. Nothing in the folder changes, and you can bring it back under Hidden.'), () => takeOff(list))),
+        el('div', { class: 'mg-dialog-foot' }, el('button', { type: 'button', class: 'mg-btn is-quiet', autofocus: true, onclick: () => dialog.close() }, T('Cancel')))));
+    }
+
+    /** Close players of these files: Windows neither deletes nor moves a file that the page still plays. */
+    function letGo(list) {
+      const paths = new Set(list.map(item => item.full_path));
+      document.querySelectorAll('video[src], audio[src]').forEach(player => {
+        if (!paths.has(new URL(player.src, location.href).searchParams.get('path'))) return;
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+      });
+    }
+
+    /** Send the files a part at a time. ``collect`` gets each answer; returns the files that stayed, with the reason. */
+    async function inParts(list, words, url, body, collect) {
+      const stayed = [];
+      details?.close();
       try {
-        await api('/api/gallery/delete', 'POST', { path: item.full_path });
-        dialog().close();
-        await load();
-      } catch (error) { toast(T('Could not delete the file'), error.message); }
+        letGo(list);
+        for (let start = 0; start < list.length; start += AT_ONCE) {
+          busy = words(start);
+          if (picked) renderPickBar();
+          const part = list.slice(start, start + AT_ONCE);
+          const answer = await api(url, 'POST', { ...body, paths: part.map(item => item.full_path) });
+          collect(answer);
+          stayed.push(...answer.stayed);
+        }
+      } finally { busy = ''; }
+      return stayed;
+    }
+
+    /** After a change: files that are done leave the choice, and files that stayed are listed with the reason. */
+    async function finish(list, stayed, title) {
+      const left = new Set(stayed.map(one => one.path));
+      if (picked) list.forEach(item => { if (!left.has(item.full_path)) picked.delete(item.full_path); });
+      if (picked && !picked.size) picked = null;
+      await load();
+      notice.replaceChildren(...(stayed.length ? [el('div', {}, el('strong', {}, title(stayed.length)),
+        ...stayed.slice(0, 5).map(one => el('p', {}, `${one.path.split(/[\\/]/).pop()}: ${translateMessage(one.error)}`)),
+        stayed.length > 5 ? el('p', {}, T('And {count} more.', { count: stayed.length - 5 })) : null),
+      el('button', { type: 'button', class: 'mg-btn is-quiet is-icon', 'aria-label': T('Close'), onclick: () => notice.replaceChildren() }, icon('fa-xmark'))] : []));
+    }
+
+    async function recycle(list) {
+      let gone = 0, stayed;
+      try {
+        stayed = await inParts(list, done => T('Deleting {done} of {total}…', { done, total: list.length }), '/api/gallery/delete', {}, answer => { gone += answer.gone.length; });
+      } catch (error) { toast(T('Could not delete the files'), error.message); return load(); }
+      if (gone) toast(T('Deleted'), Tn(gone, '{count} file is in the Recycle Bin.', '{count} files are in the Recycle Bin.'));
+      return finish(list, stayed, count => Tn(count, '{count} file was not deleted', '{count} files were not deleted'));
+    }
+
+    async function changeList(list, back) {
+      details?.close();
+      try { await api('/api/gallery/remove', 'POST', { paths: list.map(item => item.full_path), back }); } catch (error) { toast(T('Not saved'), error.message); return; }
+      if (back) toast(T('Back in the Library'), Tn(list.length, '{count} file shows again.', '{count} files show again.'));
+      else toast(T('Removed from the Library'), T('Nothing was deleted. You find it under Hidden.'));
+      await finish(list, [], String);
+    }
+    const takeOff = list => changeList(list, false);
+    const putBack = list => changeList(list, true);
+
+    async function moveTo(list, folder, name) {
+      let moved = 0, stayed;
+      try {
+        stayed = await inParts(list, done => T('Moving {done} of {total}…', { done, total: list.length }), '/api/gallery/move', { folder }, answer => { moved += answer.moved.length; });
+      } catch (error) { toast(T('Could not move the files'), error.message); return load(); }
+      if (moved) toast(T('Moved to {name}', { name }), Tn(moved, '{count} file moved.', '{count} files moved.'));
+      return finish(list, stayed, count => Tn(count, '{count} file was not moved', '{count} files were not moved'));
+    }
+
+    /** Where to? One of the creators, or any folder of this PC. */
+    function askWhere(list) {
+      ask(list.length === 1 ? T('Move "{name}"', { name: cleanTitle(list[0]) }) : Tn(list.length, 'Move {count} file', 'Move {count} files'), 'lib-ask lib-move', node => {
+        const body = el('div', { class: 'mg-dialog-body' }), line = el('span', { class: 'mg-hint push', role: 'status' });
+        let target = null;
+        const go = button(T('Move here'), () => { node.close(); moveTo(list, target.folder, target.name); }, 'is-main');
+        const aim = (next, hint = '') => { target = next; go.disabled = !next; line.textContent = hint; };
+        const homes = [...new Set(list.map(item => item.home))];
+        const everyone = toCreators(files, people).map(creator => ({ ...creator, home: creator.items.find(item => item.home)?.home }))
+          .filter(creator => creator.home && !(homes.length === 1 && creator.items.some(item => item.home === homes[0])));
+
+        function toPerson() {
+          const rows = el('div', { class: 'lib-list lib-targets' });
+          const draw = query => rows.replaceChildren(...findCreators(everyone, query).map(creator => el('button', { type: 'button', class: 'lib-row lib-target', 'aria-pressed': String(target?.folder === creator.home),
+            onclick: event => {
+              rows.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+              event.currentTarget.setAttribute('aria-pressed', 'true');
+              aim({ folder: creator.home, name: creator.name }, creator.name);
+            } }, portrait(creator), el('span', { class: 'lib-row-main' }, el('span', { class: 'lib-name' }, creator.name),
+            el('span', { class: 'lib-from' }, siteIcon(creator.place), el('span', {}, posts(creator.items)))))));
+          const field = el('input', { type: 'search', class: 'mg-input', placeholder: T('Search creators'), 'aria-label': T('Search creators'), autofocus: true, oninput: () => draw(field.value) });
+          aim(null);
+          draw('');
+          body.replaceChildren(ways(true), field, rows);
+        }
+
+        async function toFolder(path = '', name = undefined) {
+          let place;
+          try { place = name === undefined ? await api(`/api/folders?path=${encodeURIComponent(path)}`) : await api('/api/folders', 'POST', { path, name }); } catch (error) { line.textContent = error.message; return; }
+          const enter = folder => el('button', { type: 'button', class: 'lib-row lib-target', onclick: () => toFolder(folder.path) }, icon('fa-folder'), el('span', { class: 'lib-row-main lib-name' }, folder.name));
+          const label = el('input', { class: 'mg-input', placeholder: T('Name of a new folder'), 'aria-label': T('Name of a new folder'),
+            onkeydown: event => { if (event.key === 'Enter' && label.value.trim()) toFolder(place.path, label.value); } });
+          body.replaceChildren(ways(false),
+            el('div', { class: 'mg-choices' }, ...place.places.map(one => el('button', { type: 'button', class: 'mg-choice', 'aria-pressed': String(one.path === place.path), onclick: () => toFolder(one.path) }, translateMessage(one.name)))),
+            el('div', { class: 'lib-here' }, button(T('Up'), () => toFolder(place.parent), 'is-quiet is-small', 'fa-arrow-up'), el('strong', { title: place.path }, trail(place.path, 4) || place.path)),
+            el('div', { class: 'lib-list lib-targets' }, ...(place.folders.length ? place.folders.map(enter) : [el('p', { class: 'mg-hint' }, T('No folders in here.'))])),
+            el('div', { class: 'lib-new' }, label, button(T('Make folder'), () => toFolder(place.path, label.value), 'is-small')));
+          body.querySelector('.lib-here button').disabled = !place.parent;
+          aim(place.usable ? { folder: place.path, name: trail(place.path, 1) || place.path } : null,
+            !place.usable ? T('Choose a folder inside this one.') : place.shown ? T('The Library shows this folder.') : T("The Library doesn't show this folder. The files will be there, but no longer in the Library."));
+          line.classList.toggle('is-warning', place.usable && !place.shown);
+        }
+
+        const ways = person => el('div', { class: 'lib-segment', role: 'group', 'aria-label': T('Where to') },
+          el('button', { type: 'button', 'aria-pressed': String(person), onclick: toPerson }, T('To a creator')),
+          el('button', { type: 'button', 'aria-pressed': String(!person), onclick: () => toFolder() }, T('To a folder')));
+        node.append(body, el('div', { class: 'mg-dialog-foot' }, line, button(T('Cancel'), () => node.close(), 'is-quiet'), go));
+        if (everyone.length) toPerson(); else toFolder();
+      });
     }
 
     async function load() {
       const token = ++loadToken;
       if (!results.childElementCount) results.append(el('p', { class: 'mg-hint' }, T('Loading your files…')));
+      let saved;
       try {
-        await fetchSaved();
+        saved = await fetchSaved();
       } catch (error) {
         if (token === loadToken) results.replaceChildren(empty(T('The library could not be loaded'), error.message, button(T('Try again'), load)));
         return;
@@ -671,12 +1012,22 @@
       if (token !== loadToken) return;
       if (wanted) {
         const file = files.find(item => item.category === 'download' && item.uploader && item.full_path.startsWith(wanted + separator(wanted)));
-        if (file) Object.assign(state, { creator: file.uploader, place: file.place });
+        if (file) Object.assign(state, { view: 'creators', creator: file.uploader, place: file.place });
         wanted = '';
       }
+      if (picked && !choose) { // Files that are still there, as they are now.
+        pickedFrom = pool();
+        const there = new Map(pickedFrom.map(item => [item.full_path, item]));
+        picked = new Map([...picked.keys()].filter(path => there.has(path)).map(path => [path, there.get(path)]));
+      }
+      // Everything of this creator, or of these posts, was deleted or moved: back to where they were opened.
+      if (state.stack && !pool().some(item => state.stack.paths.has(item.full_path))) state.stack = null;
+      if (state.creator && !files.some(item => item.uploader === state.creator && item.place === state.place)) Object.assign(state, { creator: '', place: '', post: '', back: null });
       // Nothing of the type that should show first: show the other files instead of an empty screen.
       if (kinds && state.type && !files.some(item => item.type === state.type && inView(item))) state.type = '';
       render();
+      // Now with the pictures and names of the saved creators.
+      saved.later?.then(came => { if (came && token === loadToken) render(); });
     }
 
     return {
@@ -687,7 +1038,7 @@
       /** Switch to another view; the next load shows it. */
       show(view) { if (view && view !== state.view) reset(view); },
       /** Open the files of the creator whose downloads are in this folder; the next load shows them. */
-      showCreator(folder) { reset('downloads'); state.query = search.value = ''; wanted = folder; },
+      showCreator(folder) { reset('creators'); state.query = search.value = ''; wanted = folder; },
       /** Back to the first view with nothing typed, showing what is known until the next load is in. */
       restart(types = null, first = '') {
         kinds = types;
@@ -699,7 +1050,7 @@
     };
   }
 
-  if (typeof module !== 'undefined') { module.exports = { toTiles, toCards }; return; } // For tests/test_library.js.
+  if (typeof module !== 'undefined') { module.exports = { toTiles, toCards, toCreators, findCreators, pressed, pickTile }; return; } // For tests/test_library.js.
 
   // ─── The Library screen ───
   let library = null;

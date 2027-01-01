@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import _isolation  # noqa: F401  (storage first)
+import tests._isolation  # Must precede application imports.
 import app_local
 import languages
 
