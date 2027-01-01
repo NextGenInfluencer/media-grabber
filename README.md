@@ -6,11 +6,11 @@
 
 https://github.com/user-attachments/assets/9ee121a0-ce99-4d91-a9ec-8d735f5c69f3
 
-The whole app in about three minutes. GitHub starts the video without sound, so click the speaker to hear the music. The video was made with version 1.3, so what is new in 1.4 isn't in it yet.
+The whole app in about three minutes. GitHub starts the video without sound, so click the speaker to hear the music. The video was made with version 1.3, so what is new since 1.4 isn't in it yet.
 
 - **[Download](#download)** from YouTube, Instagram, TikTok, Twitter / X, Pinterest and Vimeo, and get whole YouTube, Instagram and TikTok profiles. It can also tell you when your [favourite creators](#your-creators) post something new.
 - **[Media Tools](#media-tools)** to trim, crop, join, shrink and convert videos, sound and pictures, put captions on clips, and make pictures larger.
-- **[Captions Studio](#captions-studio)** for captions, lyrics and translations, including songs that mix languages, and to edit the video around them, with a crop that follows a face.
+- **[Captions Studio](#captions-studio)** for captions, lyrics and translations, including songs that mix languages, and to edit the video around them: cut clips on the beat, zoom into them, speed them up and slow them down, and let the crop follow a face.
 - **[Library](#library)** with everything you downloaded or made, and where each file is.
 - **[Metadata Cleaner](#metadata-cleaner)** to remove location, device and other private details.
 
@@ -128,6 +128,36 @@ Every change plays in the preview right away.
 
 ![Demo: trimming a clip, cutting a piece out of the middle and changing the order of the clips](assets/demo_cut.webp)
 
+### Clips on the beat
+
+Put your clips over a song and press **Cut on the beat**. The app finds the beat of the song, also in loud ones, and changes the clips on it. It works on any PC and needs no download.
+
+- **Choose the pace:** a new clip on every beat, or every 2, 4 or 8 beats. Your clips can repeat until the song ends.
+- **See the beats** on the sound's line. With **Snap to beat**, clips you move or trim by hand stop right on them.
+
+![Demo: four clips over a song are cut on every second beat, and then change in time with the beat marks. The demo itself has no sound](assets/demo_beat.webp)
+
+### Zoom and position
+
+Every clip can have its own framing. Make its picture up to four times as large and drag it on the preview to choose what is seen.
+
+- **Move during the clip.** Choose how the clip begins and how it ends, and the picture glides from one to the other.
+- **Or take a ready-made move:** Punch in, Slow push in, Pull out, Slide left or Slide right.
+
+![Demo: Slow push in on a drawn person at the beach. The end is made larger and dragged to the face, and the clip glides there](assets/demo_zoom.webp)
+
+### Speed curves
+
+Let a clip run fast, then slow for the best moment, then fast again. Start from one of six ready-made curves, or draw your own with up to five points.
+
+- **Smooth slow motion** works out the pictures in between, so slow parts don't stutter.
+- **The clip's own sound follows** and keeps its pitch. Where the clip runs slower than half or faster than twice its speed, it is silent.
+- **Change it whenever you like.** The app always starts from the first pictures, so nothing gets worse.
+
+Speed curves are for clips that lie over a song. They change how long a clip is, so make them first and cut on the beat after that.
+
+![Demo: a drawn skater jumps at normal speed. Then a curve makes the clip fast, slow and fast again, and the jump plays in slow motion](assets/demo_curve.webp)
+
 ### Put anything on top
 
 Add up to 40 pictures, videos, GIFs, texts, stickers, drawings and sounds. Each gets its own row on the timeline.
@@ -157,7 +187,7 @@ A few things look or sound only nearly the same in the preview. **See it as expo
 
 Everything you downloaded or made is in one place. Four or more posts of one creator that you saved together are one card, so a whole profile doesn't bury your other downloads. Click it to see them all. The **Creators** tab has one card for each person, with everything you saved from them. **Select** picks many files at once, to move them to a creator or folder, delete them, or only take them out of the Library. Search, like files, reopen projects and look back through your history. Every file shows where it is saved, with a button that opens its folder, and **Edit in Media Tools** opens it there with one click.
 
-![Demo: opening a creator's card in the Library, playing a reel and searching the downloads](assets/demo_library.webp)
+![Demo: the Creators tab in the Library, one creator's posts, playing a reel, and selecting three files to move them](assets/demo_library.webp)
 
 Your files are in `Documents\Media Grabber`:
 
