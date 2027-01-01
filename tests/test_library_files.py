@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -379,7 +380,9 @@ class MoveTests(LibraryFilesTestCase):
     def test_notes_about_copies(self):
         files = [self.picture('My picks', f'{n}.jpg') for n in range(3)]
         notes, real = self.root / library_files.COPIES_FILE, os.rename
-        away = json.dumps([files[0], str(self.outside / 'not there' / 'b.jpg.moving')])   # a drive that is not connected
+        stays = self.picture('My picks', 'stays.jpg')
+        away = json.dumps([stays, str(self.outside / 'not there' / 'b.jpg.moving'), time.time()])   # a drive that is not connected
+        self.addCleanup(Path(stays).unlink, True)
         notes.write_text(away + '\n{"old": 1}\n["cut o', encoding='utf-8')
         self.addCleanup(notes.unlink, True)
 
@@ -394,6 +397,78 @@ class MoveTests(LibraryFilesTestCase):
         self.assertEqual(notes.read_text(encoding='utf-8').splitlines(), [away])
         library_files.clear_half_copies(str(self.root))
         self.assertEqual(notes.read_text(encoding='utf-8').splitlines(), [away])
+
+    def test_notes_that_are_of_no_use_go(self):
+        here, notes = self.picture('My picks', 'a.jpg'), self.root / library_files.COPIES_FILE
+        self.addCleanup(notes.unlink, True)
+        far, now = str(self.outside / 'not there' / 'b.jpg.moving'), time.time()
+        unplugged = next(f'{letter}:' for letter in 'ZYXWVUTSRQPONM' if not os.path.exists(f'{letter}:\\')) if os.name == 'nt' else None
+        rows = {'the original is gone': ([here + 'x', far, now], False), 'old, and the drive is there': ([here, far, now - 31 * 86400], False),
+                'not old': ([here, far, now - 29 * 86400], True), 'from an earlier version': ([here, far], True)}
+        if unplugged:
+            rows['old, but the drive is away'] = ([here, unplugged + '\\x\\b.jpg.moving', now - 99 * 86400], True)
+            rows['the original is on a drive that is away'] = ([unplugged + '\\x\\b.jpg', far, now], True)
+        for name, (row, stays) in rows.items():
+            with self.subTest(name):
+                notes.write_text(json.dumps(row), encoding='utf-8')
+                library_files.clear_half_copies(str(self.root))
+                self.assertEqual(notes.exists(), stays)
+                if stays:
+                    self.assertEqual(len(json.loads(notes.read_text(encoding='utf-8'))), 3, 'from now on it has a time')
+                    notes.unlink()
+
+    def test_half_copies_whose_note_was_lost(self):
+        source = self.picture('My picks', 'a.jpg', content=b'abcdef')
+        folder, made = str(self.outside), {}
+        for name, content in {'a.jpg.moving': b'abc', 'a (2).jpg.moving': b'ab\0\0', 'own.jpg.moving': b'abc', 'a (3).jpg.moving': b'abx',
+                              'a (4).jpg.moving': b'abcdefg', 'a (5).jpg.moving': b'a', 'a (6).jpg': b'abc'}.items():
+            made[name] = self.outside / name
+            made[name].write_bytes(content)
+        notes = self.root / library_files.COPIES_FILE
+        self.addCleanup(notes.unlink, True)
+        with patch.object(library_files.os.path, 'splitdrive', side_effect=lambda path: ('other:' if 'outside' in str(path) else 'this:', str(path))):
+            self.assertEqual(library_files.clear_lost_copies(str(self.root)), {}, 'nothing was ever moved there')
+            self.assertEqual(list(self.bin.iterdir()), [])
+            notes.write_text(json.dumps([source, str(made['a (5).jpg.moving']), 1]), encoding='utf-8')  # its own note looks after it
+            library_files.remember_moves(str(self.root), {str(Path(source).parent / 'moved before.jpg'): str(self.outside / 'moved before.jpg')})
+            with patch.object(library_files, '_bin_of', return_value=(None, None)):
+                library_files.clear_lost_copies(str(self.root))
+        self.assertEqual(sorted(path.name for path in self.bin.iterdir()), ['a (2).jpg.moving', 'a.jpg.moving'])
+        self.assertEqual(sorted(path.name for path in self.outside.iterdir()), ['a (3).jpg.moving', 'a (4).jpg.moving', 'a (5).jpg.moving', 'a (6).jpg', 'own.jpg.moving'])
+        self.assertTrue(os.path.isfile(source))
+        self.assertEqual(library_files.clear_lost_copies(str(self.root), {(folder, folder)}), {}, 'on one drive nothing is copied')
+
+    def test_the_first_note_between_two_folders_is_on_the_disk_at_once(self):
+        copies = library_files._Copies(str(self.root))
+        self.addCleanup((self.root / library_files.COPIES_FILE).unlink, True)
+        with patch.object(library_files.os, 'fsync') as written:
+            for name in ('a', 'b', 'c'):
+                copies.note(str(self.root / 'x' / name), str(self.outside / name))
+            copies.note(str(self.root / 'y' / 'a'), str(self.outside / 'a (2)'))
+        self.assertEqual(written.call_count, 2)
+
+    def test_link_and_first_frame_in_both_places_go(self):
+        for kept in (False, True):
+            video = self.picture('TikTok', 'anna', 'clip.mp4')
+            helpers = [self.picture('TikTok', 'anna', *place, 'clip' + end) for place in ((), ('Details',)) for end in ('.url', '_first_frame.png')]
+            self.assertEqual(library_files.recycle([video], keep=lambda path: kept and path == helpers[3]), {})
+            self.assertEqual([os.path.exists(path) for path in helpers], [kept, False, kept, kept], 'a first frame that stays keeps its link')
+            for path in self.bin.iterdir():
+                path.unlink()
+        library_files.recycle([helpers[3]])
+        self.assertEqual([os.path.exists(path) for path in helpers], [False] * 4)
+        frames = [self.picture('TikTok', 'anna', *place, 'clip_first_frame.png') for place in ((), ('Details',))]
+        library_files.recycle([frames[0]])
+        self.assertEqual([os.path.exists(path) for path in frames], [False, True], 'only the one that was chosen')
+
+    def test_a_first_frame_that_cannot_go_is_named(self):
+        video = self.picture('TikTok', 'anna', 'clip.mp4')
+        link, frame = (self.picture('TikTok', 'anna', 'Details', 'clip' + end) for end in ('.url', '_first_frame.png'))
+        real = library_files._bin_problem
+        with patch.object(library_files, '_bin_problem', side_effect=lambda path, bins: library_files.TOO_LONG if path == frame else real(path, bins)):
+            answer = self.post('/api/gallery/delete', paths=[video]).json
+        self.assertEqual(answer, {'gone': [video], 'stayed': [{'path': frame, 'error': library_files.TOO_LONG}]})
+        self.assertEqual([os.path.exists(path) for path in (video, link, frame)], [False, False, True])
 
     def test_a_first_frame_that_stays_keeps_its_link(self):
         video = self.picture('TikTok', 'anna', 'clip.mp4')
