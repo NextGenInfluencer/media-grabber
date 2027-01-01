@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import numpy as np
+
 LANGUAGES = {'en':'English', 'fr':'French', 'ko':'Korean', 'el':'Greek', 'es':'Spanish',
              'de':'German', 'it':'Italian', 'pt':'Portuguese', 'ja':'Japanese',
              'zh':'Chinese', 'ar':'Arabic', 'hi':'Hindi', 'ru':'Russian', 'tr':'Turkish'}
@@ -196,13 +198,51 @@ def migrate(project, folder):
 
 
 def clip_extras(item) -> dict:
-    """A clip's own volume, speaker switch and matched colours. They are only there when they were changed, so older projects stay as they are."""
+    """A clip's own volume, speaker switch, matched colours and framing. They are only there when they were changed, so older projects stay as they are."""
     volume, muted = finite(item.get('volume', 1), 0, 1), item.get('muted', False)
     if type(muted) is not bool:
         raise ValueError('Invalid clip sequence entry.')
     match = {'match': colour_table.checked_match(item['match'])} if item.get('match') else {}
     better = {'better': checked_better(item['better'])} if item.get('better') else {}
-    return {**({'volume': volume} if volume != 1 else {}), **({'muted': True} if muted else {}), **match, **better}
+    frame = {'frame': checked_frame(item['frame'])} if item.get('frame') else {}
+    return {**({'volume': volume} if volume != 1 else {}), **({'muted': True} if muted else {}), **match, **better, **frame}
+
+
+LARGEST_FRAMING = 4  # times as large as the picture fits by itself
+
+
+def checked_frame(frame) -> dict:
+    """A clip's own framing: how large its picture is, and which part of it is seen, in % of what is too much on each side.
+
+    With ``to`` it is another one at the clip's end, and the clip glides there, evenly or ``soft`` at both ends. ``span`` is the part of
+    that way which the clip goes, after it was split.
+    """
+    def one(part):
+        if not isinstance(part, dict):
+            raise ValueError('Invalid clip sequence entry.')
+        return {key: round(finite(part.get(key, usual), low, high), 4) for key, usual, low, high in (('size', 1, 1, LARGEST_FRAMING), ('x', 50, 0, 100), ('y', 50, 0, 100))}
+    clean = one(frame)
+    if frame.get('to'):
+        clean['to'] = one(frame['to'])
+        if frame.get('ease') not in (None, 'even', 'soft'):
+            raise ValueError('Invalid clip sequence entry.')
+        clean['ease'] = frame.get('ease') or 'even'
+        if frame.get('span'):
+            if not isinstance(frame['span'], list) or len(frame['span']) != 2:
+                raise ValueError('Invalid clip sequence entry.')
+            clean['span'] = [round(finite(end, 0, 1), 5) for end in frame['span']]
+    return clean
+
+
+def framing(frame, share):
+    """The size and place of a clip's picture when ``share`` of the clip is over, as (size, x, y). captions_player.js does the same sum."""
+    if not frame.get('to'):
+        return frame['size'], frame['x'], frame['y']
+    begin, end = frame.get('span') or (0, 1)
+    done = begin + (end - begin) * np.clip(share, 0, 1)
+    if frame.get('ease') == 'soft':
+        done = done * done * (3 - 2 * done)
+    return tuple(frame[key] + (frame['to'][key] - frame[key]) * done for key in ('size', 'x', 'y'))
 
 
 def checked_wishes(wanted) -> dict:
@@ -483,7 +523,7 @@ def schema(assets, settings, style):
     if seq_segments:
         bg_clips = [dict(asset=seg['asset'], name=seg['name'], start=seg['start'], duration=seg['duration'],
                          source_offset=seg.get('source_start', 0), speed=seg.get('speed', s['background_speed']), transform=tf,
-                         **{key: seg[key] for key in ('volume', 'muted', 'match', 'better', 'linked') if key in seg}) for seg in seq_segments]
+                         **{key: seg[key] for key in ('volume', 'muted', 'match', 'better', 'frame', 'linked') if key in seg}) for seg in seq_segments]
     else:
         bg_clips = [dict(asset='background', start=0, duration=length,
                          source_offset=s['background_start'], speed=s['background_speed'], transform=tf)]

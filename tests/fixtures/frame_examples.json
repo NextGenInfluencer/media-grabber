@@ -1,0 +1,13 @@
+{
+  "about": "A clip's own framing at moments of the clip: [framing, share of the clip that is over, size, x, y]. creator_composition.framing and captions_framing.js both have to get these.",
+  "examples": [
+    [{"size": 1.5, "x": 30, "y": 60}, 0.7, 1.5, 30, 60],
+    [{"size": 1, "x": 50, "y": 50, "to": {"size": 2, "x": 0, "y": 100}, "ease": "even"}, 0, 1, 50, 50],
+    [{"size": 1, "x": 50, "y": 50, "to": {"size": 2, "x": 0, "y": 100}, "ease": "even"}, 0.25, 1.25, 37.5, 62.5],
+    [{"size": 1, "x": 50, "y": 50, "to": {"size": 2, "x": 0, "y": 100}, "ease": "even"}, 1.3, 2, 0, 100],
+    [{"size": 1, "x": 50, "y": 50, "to": {"size": 2, "x": 0, "y": 100}, "ease": "soft"}, 0.25, 1.15625, 42.1875, 57.8125],
+    [{"size": 1, "x": 50, "y": 50, "to": {"size": 2, "x": 0, "y": 100}, "ease": "soft"}, 0.5, 1.5, 25, 75],
+    [{"size": 1, "x": 50, "y": 50, "to": {"size": 2, "x": 0, "y": 100}, "ease": "even", "span": [0.5, 1]}, 0.5, 1.75, 12.5, 87.5],
+    [{"size": 1, "x": 50, "y": 50, "to": {"size": 2, "x": 0, "y": 100}, "ease": "soft", "span": [0.25, 0.75]}, 0, 1.15625, 42.1875, 57.8125]
+  ]
+}

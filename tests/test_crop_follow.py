@@ -189,6 +189,17 @@ class CropTests(unittest.TestCase):
                 for number, picture in enumerate(pictures):
                     self.assertAlmostEqual(spot(picture, RED if picture[5, 5].mean() < 75 else BLUE)[0], 0.5, delta=0.09, msg=f'picture {number}')
 
+    def test_a_clip_that_is_made_larger_keeps_its_person(self):
+        glide = dict(size=1, x=50, y=50, to=dict(size=1.6, x=50, y=50), ease='even')
+        for name, frame in (('still', dict(size=1.5, x=50, y=50)), ('glide', glide)):
+            plain, larger = (self.pictures(self.project('largest', {**self.clip('background', 4.0), **more})) for more in ({}, {'frame': frame}))
+            self.centred(larger, BLUE)
+            for number in (0, 60, 115):
+                sides = [np.sqrt((np.abs(pictures[number].astype(int) - np.array(BLUE)).max(2) < 70).sum()) for pictures in (plain, larger)]
+                self.assertAlmostEqual(sides[1] / sides[0], float(comp.framing(frame, number / 120)[0]), delta=0.04, msg=f'{name} {number}')
+        beside = self.pictures(self.project('largest', {**self.clip('background', 4.0), 'frame': dict(size=1.5, x=20, y=50)}))
+        self.assertAlmostEqual(spot(beside[60], BLUE)[0], 0.5 + 0.5 * 0.3, delta=0.09, msg='moved on top of the crop that follows')
+
     def test_a_part_shows_the_same_as_the_whole(self):
         clips = [self.clip('background', 3.0, 0.5), self.clip('clip_cinema', 3.0, 2.0)]
         for who in ('left', 'split_screen'):

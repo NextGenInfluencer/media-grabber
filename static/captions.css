@@ -530,6 +530,7 @@ body:not(.has-lines) .lyricsOffer{display:none}
 /* What a layer can follow: the faces in the picture, to be clicked, and the moments to check on the timeline */
 #followSpots,#cropSpots{position:absolute;inset:0;z-index:8;cursor:crosshair;background:#0004}
 :is(#followSpots,#cropSpots)[hidden]{display:none}
+#stage.framing{cursor:grabbing}[data-tool=framing] #stage{cursor:grab}
 #stage:has(#cropSpots:not([hidden])) :is(#stageLayers,#stageBehind,#captionBehind){visibility:hidden}
 #cropChoices{display:grid;gap:8px}#cropChoices[hidden]{display:none}#cropChoices .hint{margin:0}
 #cropSpots{background:none;outline:2px dashed var(--go);outline-offset:-2px}

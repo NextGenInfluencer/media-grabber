@@ -12,6 +12,7 @@ layers that ``caption_layers.validate`` has already checked.
 """
 import ctypes
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import math
 import os
 from pathlib import Path
@@ -199,9 +200,15 @@ def see_only(plan, start, end):
         second = first.get('source_start', 0) + skipped * _segment_speed(plan, first)
         if plan.repeats and length:
             second %= length
+        first.update(**_on_its_way(first, skipped))
         first.update(start=first['start'] + skipped, duration=first['duration'] - skipped, source_start=round(max(0, second - 0.0005), 4))  # a hair early, or rounding could lose the first picture
         plan.begun = True
     plan.segments, plan.lead = kept, first['start']
+
+
+def _on_its_way(segment, passed):
+    """What a clip that is looked at from a later moment on has to know to glide on from there: how much of it is over, and how long all of it is."""
+    return dict(passed=segment.get('passed', 0) + passed, whole=segment.get('whole') or segment['duration']) if (segment.get('frame') or {}).get('to') else {}
 
 
 def _differs(speed):
@@ -380,15 +387,22 @@ def _sound_graph(plan, primary_has_audio, has_clip_sound, music_index, extra=())
     return graph
 
 
-def _filled(w, h, track, size):
-    """Fill a frame with the part of the picture round the middle that ``track`` gives for each picture. ``size`` is the clip's own."""
-    scale, at = max(w / size[0], h / size[1]), []
-    for middle, side, frame in zip(track, size, (w, h)):
-        edge = crop_follow.corner(middle, side * scale, frame)
+def _filled(w, h, track, size, framing=(1, 50, 50)):
+    """Fill a frame with the part of the picture round the middle that ``track`` gives for each picture. ``size`` is the clip's own.
+
+    A clip's own ``framing`` makes that part larger still.
+    """
+    scale, larger, at = max(w / size[0], h / size[1]), framing[0], []
+    for middle, side, frame, place in zip(track, size, (w, h), framing[1:]):
+        edge = crop_follow.corner(middle, side * scale, frame) * larger + frame * (larger - 1) * place / 100
         numbers = np.arange(len(edge))
         kept = _simpler(numbers, edge, FOLLOWS)
         at.append(_tree(numbers[kept].tolist(), [round(one, 2) for one in edge[kept].tolist()], 'n'))
-    return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}:'{at[0]}':'{at[1]}':exact=1"
+    return f"scale={_times(w, larger)}:{_times(h, larger)}:force_original_aspect_ratio=increase,crop={w}:{h}:'{at[0]}':'{at[1]}':exact=1"
+
+
+def _times(side, larger):
+    return side if larger == 1 else _even(side * larger)
 
 
 def _stacked(plan, name, crop):
@@ -401,27 +415,117 @@ def _stacked(plan, name, crop):
             f'[stackup{name}][stackdown{name}]vstack,drawbox=0:{upper - line // 2}:{w}:{line}:color={plan.divider}:t=fill')
 
 
-def _fit(plan, name='', crop=None):
+def _fit(plan, name='', crop=None, segment=None):
     """Fill the frame and crop, or fit inside it and pad, with a plain colour or a blurred copy of the picture itself.
 
     The blurred copy needs names inside the graph, so every clip that is fitted gives its own ``name``. ``crop`` (``Plan.crop``) says
-    where the crop goes when it follows a face.
+    where the crop goes when it follows a face. ``segment`` can have a framing of its own (``creator_composition.checked_frame``); how
+    one that glides is drawn is in ``_glide``.
     """
-    if plan.follow and plan.follow['who'] == crop_follow.STACKED:
+    if _stacks(plan):
         return _stacked(plan, name, crop)
+    s, w, h, frame = plan.settings, plan.width, plan.height, (segment or {}).get('frame')
+    larger, across, down = model.framing(frame, _share(segment, 0)) if frame else (1, s['x'], s['y'])
     if crop and crop.found:
-        return _filled(plan.width, plan.height, crop.tracks[0], (crop.width, crop.height))
-    s, w, h = plan.settings, plan.width, plan.height
+        return _filled(w, h, crop.tracks[0], (crop.width, crop.height), (float(larger), across, down) if frame else (1, 50, 50))
+    wide, high = _times(w, larger), _times(h, larger)
+    inside = f"crop='min(iw,{w})':'min(ih,{h})':(iw-ow)*{across/100}:(ih-oh)*{down/100}," if larger != 1 else ''  # what is too much on one side
     if s['fit'] == 'blur':
-        # Blurred small and then made large: it looks the same and takes a fraction of the time. captions_player.js draws it the same way.
-        small = f'{_even(w / BEHIND_SCALE)}:{_even(h / BEHIND_SCALE)}'
-        return (f'split=2[behind{name}][before{name}];'
-                f'[behind{name}]scale={small}:force_original_aspect_ratio=increase,crop={small},gblur=sigma={BEHIND_BLUR},scale={w}:{h}:flags=bilinear,setsar=1[wide{name}];'
-                f'[before{name}]scale={w}:{h}:force_original_aspect_ratio=decrease,setsar=1[whole{name}];'
-                f"[wide{name}][whole{name}]overlay=(W-w)*{s['x']/100}:(H-h)*{s['y']/100}:format=yuv444")
+        return (f'split=2[behind{name}][before{name}];{_blurred(plan, name)};'
+                f'[before{name}]scale={wide}:{high}:force_original_aspect_ratio=decrease,{inside}setsar=1[whole{name}];'
+                f"[wide{name}][whole{name}]overlay=(W-w)*{across/100}:(H-h)*{down/100}:format=yuv444")
     if s['fit'] == 'fill':
-        return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}:(iw-ow)*{s['x']/100}:(ih-oh)*{s['y']/100}"
-    return f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)*{s['x']/100}:(oh-ih)*{s['y']/100}:color={s['color']}"
+        return f"scale={wide}:{high}:force_original_aspect_ratio=increase,crop={w}:{h}:(iw-ow)*{across/100}:(ih-oh)*{down/100}"
+    return f"scale={wide}:{high}:force_original_aspect_ratio=decrease,{inside}pad={w}:{h}:(ow-iw)*{across/100}:(oh-ih)*{down/100}:color={s['color']}"
+
+
+def _blurred(plan, name):
+    """``[behind]`` blurred and as large as the frame, as ``[wide]``. Blurred small and then made large: it looks the same and takes a
+    fraction of the time. captions_player.js draws it the same way."""
+    small = f'{_even(plan.width / BEHIND_SCALE)}:{_even(plan.height / BEHIND_SCALE)}'
+    return (f'[behind{name}]scale={small}:force_original_aspect_ratio=increase,crop={small},gblur=sigma={BEHIND_BLUR},'
+            f'scale={plan.width}:{plan.height}:flags=bilinear,setsar=1[wide{name}]')
+
+
+def _stacks(plan):
+    return bool(plan.follow) and plan.follow['who'] == crop_follow.STACKED
+
+
+def _share(segment, seconds):
+    """How much of a clip is over, ``seconds`` after the part of it that is drawn begins."""
+    return np.minimum(1, (segment.get('passed', 0) + np.asarray(seconds, float)) / max(0.001, segment.get('whole') or segment['duration']))
+
+
+def _glides(plan, segment):
+    return bool((segment.get('frame') or {}).get('to')) and not _stacks(plan)
+
+
+def _glide(plan, name, crop, segment, count):
+    """Draw a clip that glides from one framing to another: the steps that are done once for a still picture, and those for every picture.
+
+    The whole clip is made as large as its largest framing needs, and ``perspective`` then reads the part that is seen. It reads between
+    pixels, so a slow move does not shake: ``zoompan`` and ``scale`` only go in whole ones (measured: 0.005 pixels against 0.6).
+    """
+    s, w, h, asset = plan.settings, plan.width, plan.height, plan.assets[segment['asset']]
+    facts = _facts(plan.file(asset))
+    own, follows = (facts.get('width') or w, facts.get('height') or h), bool(crop and crop.found)
+    fit = (max if s['fit'] == 'fill' or follows else min)(w / own[0], h / own[1])
+    size, across, down = model.framing(segment['frame'], _share(segment, np.arange(max(1, count)) / plan.fps))
+    dense = max(1.0, min(float(size.max()), 1 / fit, 2.0))  # no larger than the clip is by itself, or it would only take time
+    canvas, view = [], []
+    for side, (frame, place) in enumerate(((w, across), (h, down))):
+        fitted_side = own[side] * fit
+        made = max(2, math.ceil(fitted_side * dense / 2) * 2)
+        scale = made / fitted_side
+        # Where the seen part begins in the clip, in pixels of the frame before it is made larger. captions_player.js does the same with CSS.
+        edge = crop_follow.corner(crop.tracks[0][side], fitted_side, frame) if follows else 0
+        begin = (edge + (frame - frame / size) * place / 100 if follows else (fitted_side - frame / size) * place / 100) * scale
+        before = max(0, math.ceil(-begin.min() / 2) * 2 + 2) if begin.min() < -0.01 else 0
+        long = max(frame, made + before, math.ceil((before + (begin + frame / size * scale).max()) / 2) * 2 + (2 if before else 0))
+        canvas.append((made, before, long + long % 2))
+        if follows:
+            kept = _simpler(np.arange(len(edge)), edge, FOLLOWS)
+            inner = f'({_tree([number + 1 for number in kept], [round(float(one), 2) for one in edge[kept]], "in")})*{scale:.6f}+{frame}*({scale:.6f}-ld(1))'
+        else:
+            inner = f'({fitted_side * scale:.4f}-{frame}*ld(1))'
+        # The middles of the pixels have to meet, not their corners.
+        view.append([f"{_way(segment, ('x', 'y')[side], scale, plan.fps)}{before - 0.5}+{inner}*ld(2)+{far + 0.5}*ld(1)" for far in (0, canvas[-1][2])])
+    (wide, left, all_wide), (high, top, all_high) = canvas
+    (x0, x1), (y0, y1) = view
+    steps = f"perspective=x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':x2='{x0}':y2='{y1}':x3='{x1}':y3='{y1}':interpolation=linear:sense=source:eval=frame,crop={w}:{h}:0:0"
+    once = f'scale={wide}:{high}'
+    pad = f',pad={all_wide}:{all_high}:{left}:{top}:color=' if (all_wide, all_high) != (wide, high) else ''
+    if s['fit'] == 'blur' and not follows:
+        return once, (f'split=2[behind{name}][before{name}];{_blurred(plan, name)};[before{name}]format=yuva420p{pad and pad + "black@0"},{steps},setsar=1[whole{name}];'
+                      f'[wide{name}][whole{name}]overlay=0:0:format=yuv444')
+    return once, (pad and pad[1:] + s['color'] + ',') + steps
+
+
+def _way(segment, side, scale, fps):
+    """The beginning of an FFmpeg sum for a clip that glides: how far it is from one pixel to the next in ``ld(1)``, and its place, from 0 to 1, in ``ld(2)``.
+
+    The same as ``creator_composition.framing``, for the picture ``in``, which ``perspective`` counts from 1.
+    """
+    frame, whole = segment['frame'], max(0.001, segment.get('whole') or segment['duration'])
+    begin, end = frame.get('span') or (0, 1)
+
+    def between(key, by):
+        return f"({frame[key] / by:.6f}+{(frame['to'][key] - frame[key]) / by:.6f}*ld(0))"
+    steps = [f"clip((in-1)/{fps * whole:.6f}+{segment.get('passed', 0) / whole:.6f},0,1)", f'{begin}+{round(end - begin, 5)}*ld(0)', *(['ld(0)*ld(0)*(3-2*ld(0))'] if frame['ease'] == 'soft' else [])]
+    return ''.join(f'st(0,{step});' for step in steps) + f"st(1,{scale:.6f}/{between('size', 1)});st(2,{between(side, 100)});"
+
+
+@lru_cache(maxsize=256)
+def _read_facts(path, changed):
+    import export_size  # imported here, because only this needs it
+    return export_size.inspect(path)
+
+
+def _facts(path):
+    try:
+        return _read_facts(str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return {}
 
 
 def fitted(studio, within, folder=None, clip=None):
@@ -429,7 +533,7 @@ def fitted(studio, within, folder=None, clip=None):
     width, height = model.frame_size(studio['settings'])
     scale = min(within[0] / width, within[1] / height)
     plan = _plan(studio, folder, (_even(width * scale), _even(height * scale)))
-    return _fit(plan, crop=clip and plan.crop(plan.assets[clip['asset']], clip['source_start'], 1.0, 1, False))
+    return _fit(plan, crop=clip and plan.crop(plan.assets[clip['asset']], clip['source_start'], 1.0, 1, False), segment=clip)
 
 
 def _stored(plan):
@@ -480,15 +584,16 @@ def _sequence_picture(plan, first=1):
         shown = round(segment['duration'] + (overlap if crossfade and number < len(segments) - 1 else 0.0), 3)
         # Counted from the clip's place in the whole video, so that no rounding adds up from clip to clip and the picture stays with the sound.
         count = _picture_at(segment['start'] + shown, fps) - _picture_at(segment['start'], fps)
-        fit = _fit(plan, number, plan.crop(plan.assets[segment['asset']], segment.get('source_start') or 0, _segment_speed(plan, segment), count, plan.repeats))
+        crop = plan.crop(plan.assets[segment['asset']], segment.get('source_start') or 0, _segment_speed(plan, segment), count, plan.repeats)
+        fit, moving = _glide(plan, number, crop, segment, count) if _glides(plan, segment) else (_fit(plan, number, crop, segment), '')
         pictures = f'trim=end_frame={count}'
         if plan.assets.get(segment['asset'], {}).get('kind') == 'image':
-            chain = f"[seqinput{number}]{_matched(plan, segment, still=True)}{fit},setsar=1,{_stored(plan)}loop=loop=-1:size=1:start=0,fps={fps},{pictures},setsar=1,format=yuv420p,settb=1/{fps}"
+            chain = f"[seqinput{number}]{_matched(plan, segment, still=True)}{fit},setsar=1,{_stored(plan)}loop=loop=-1:size=1:start=0,fps={fps},{pictures}{moving and ',' + moving},setsar=1,format=yuv420p,settb=1/{fps}"
         else:
             speed = _segment_speed(plan, segment)
             pts = f"{1.0/speed:.4f}*(PTS-STARTPTS)" if _differs(speed) else 'PTS-STARTPTS'
             chain = (f"[seqinput{number}]{_labelled(plan, segment['asset'])}trim=start={_since(segment.get('source_start', 0), begins[number])},setpts={pts},fps={fps},"
-                     f"tpad=stop_mode=clone:stop_duration={shown},{pictures},{_matched(plan, segment)}{fit},setsar=1,format=yuv420p,settb=1/{fps}")
+                     f"tpad=stop_mode=clone:stop_duration={shown},{pictures},{_matched(plan, segment)}{fit}{moving and ',' + moving},setsar=1,format=yuv420p,settb=1/{fps}")
             # After ``fps`` the times start at 0 and are even. Setting them once more would hide the frame rate from the steps that
             # join the clips, and another ``fps`` to say it again loses the last picture of every clip.
         if transition in ('fadeblack', 'fadewhite') and overlap >= 0.05:
@@ -1077,7 +1182,8 @@ def _person(plan, inputs, person):
             film, since = plan.assets[segment['asset']].get('film') or (file, 0)
             assets['person:' + file] = dict(kind=entry['kind'], file=entry['mask'], length=entry['length'], film=(film, since + (entry['begin'] if entry['kind'] == 'video' else 0)))
         segments.append(dict(asset='person:' + file if found else 'nobody', start=segment['start'], duration=segment['duration'], speed=segment.get('speed') or 1.0,
-                             source_start=round(max(0.0, second - entry['begin']), 5) if found and entry['kind'] == 'video' else 0.0, **({'linked': True} if segment.get('linked') else {})))
+                             source_start=round(max(0.0, second - entry['begin']), 5) if found and entry['kind'] == 'video' else 0.0, **({'linked': True} if segment.get('linked') else {}),
+                             **({key: segment[key] for key in ('frame', 'passed', 'whole') if key in segment} if found else {})))
     # Beside a clip there is nobody, so bars and the blurred copy are black here.
     changes = 'none' if str(s.get('sequence_transition')) in ('fadeblack', 'fadewhite') else s.get('sequence_transition')
     mask = replace(plan, settings={**s, 'fit': 'fill' if s['fit'] == 'fill' else 'fit', 'color': '#000000', 'sequence_transition': changes}, assets=assets, segments=segments, matrix=None, labels=None, divider='black',
@@ -1213,9 +1319,9 @@ def _left_late(plan, seconds):
     plan.settings = {**plan.settings, 'sequence_transition': 'none'}
     if seconds and len(plan.segments) > 1:
         first, *others = plan.segments
-        moved = [dict(one, start=one['start'] + seconds, source_start=one.get('source_start', 0) + seconds * _segment_speed(plan, one)) for one in others]
+        moved = [dict(one, **_on_its_way(one, seconds), start=one['start'] + seconds, source_start=one.get('source_start', 0) + seconds * _segment_speed(plan, one)) for one in others]
         moved[-1]['duration'] = max(0.05, moved[-1]['duration'] - seconds)
-        plan.segments = [dict(first, duration=first['duration'] + seconds), *moved]
+        plan.segments = [dict(first, **_on_its_way(first, 0), duration=first['duration'] + seconds), *moved]
 
 
 def _looped(plan):

@@ -241,7 +241,7 @@ def picture_at(project, folder, time, run_ffmpeg):
     name = 'face_' + uuid.uuid4().hex[:12] + '.mp4'
     try:
         run_ffmpeg([*(['-ss', f'{max(0, second):.3f}'] if asset['kind'] == 'video' else []), '-i', asset['file'], '-frames:v', '1',
-                    '-vf', composition_render.fitted(project['studio'], (720, 720), folder, {**clip, 'source_start': max(0, second)}), '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', name], folder)
+                    '-vf', composition_render.fitted(project['studio'], (720, 720), folder, {**clip, 'source_start': max(0, second), 'passed': time - clip['start']}), '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', name], folder)
         yield folder / name
     finally:
         (folder / name).unlink(missing_ok=True)

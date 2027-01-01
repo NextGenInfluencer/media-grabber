@@ -219,6 +219,22 @@ class FollowedPicturesTests(unittest.TestCase):
                 self.change(self.own(0, 12))
                 self.check(why + ', and back', 1.5, unsure=1.2)
 
+    def test_a_clip_with_a_framing_of_its_own(self):
+        """Zoomed, gliding and split: what is hidden stays hidden on every picture."""
+        glide = dict(size=1.1, x=40, y=50, to=dict(size=1.6, x=60, y=45), ease='soft')
+        for why, clips, more in (('zoomed', [self.own(0, 6, frame=dict(size=1.5, x=45, y=50)), self.own(6, 12)], {}), ('glides', [self.own(0, 9, frame=glide), self.own(9, 12)], {}),
+                                 ('a split glide, in a square', [self.own(0, 4, frame={**glide, 'span': [0, .5]}), self.own(4, 8, frame={**glide, 'span': [.5, 1]})], dict(shape='square', zoom=0.1)),
+                                 ('jumps closer in the middle of a take', [self.own(0, 3), self.own(3, 6, frame=dict(size=1.4, x=50, y=50))], {})):
+            with self.subTest(why):
+                self.start()
+                self.change(*clips, **more)
+                self.check(why, 1.0, unsure=1.2)
+                self.change(self.own(0, 12))
+                self.check(why + ', and back', 1.0, unsure=1.2)
+        self.start(self.own(0, 6, frame=glide), self.own(6, 12))
+        self.change(self.own(0, 12))
+        self.check('followed on a clip that glides', 1.0, unsure=1.2)
+
     def test_backwards_still_and_a_change_between_clips(self):
         own = self.own
         self.start()

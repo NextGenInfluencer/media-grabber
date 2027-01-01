@@ -28,6 +28,7 @@
 <script src="/static/captions_sound.js?v=8.3" defer></script>
 <script src="/static/captions_person.js?v=8.3" defer></script>
 <script src="/static/captions_crop.js?v=8.3" defer></script>
+<script src="/static/captions_framing.js?v=8.3" defer></script>
 <script src="/static/captions_player.js?v=8.3" defer></script>
 <script src="/static/captions_better.js?v=8.3" defer></script>
 <script src="/static/captions_layer_key.js?v=8.3" defer></script>
@@ -328,6 +329,17 @@
         <div class="group" data-part="colour"><h3>My colours</h3>
           <div id="gradeSaved" class="savedColours" translate="no"></div>
           <div class="row nowrap"><input id="gradeName" type="text" maxlength="40" placeholder="Name" aria-label="Name for these colours"><button id="gradeSave" type="button">Save these</button></div>
+        </div>
+        <div class="group" data-part="framing">
+          <div class="row" role="group" aria-label="Ready-made moves"><button type="button" data-frame-move="none">None</button><button type="button" data-frame-move="punch">Punch in</button><button type="button" data-frame-move="push">Slow push in</button><button type="button" data-frame-move="pull">Pull out</button><button type="button" data-frame-move="left">Slide left</button><button type="button" data-frame-move="right">Slide right</button></div>
+          <label class="check"><input id="frameMoves" type="checkbox"><span>Move during the clip</span></label>
+          <div id="frameWay" class="group" hidden>
+            <div class="seg" role="group" aria-label="Which framing to change"><button type="button" data-frame-end="start">At the start</button><button type="button" data-frame-end="end">At the end</button></div>
+            <label class="field"><span>How it glides</span><select id="frame_ease"><option value="even">Evenly</option><option value="soft">Softly at both ends</option></select></label>
+          </div>
+          <label class="slide"><span>Size</span><input id="frame_size" type="range" min="100" max="400" step="1" value="100"><span id="frameSizeNow" class="rangeVal">100%</span></label>
+          <label class="slide"><span>Left to right</span><input id="frame_x" type="range" min="0" max="100" step="1" value="50"></label><label class="slide"><span>Up and down</span><input id="frame_y" type="range" min="0" max="100" step="1" value="50"></label>
+          <p id="frameNote" class="hint" role="status"></p>
         </div>
         <div class="group" data-part="better">
           <p class="hint">The app makes a better copy of this clip on this PC. Your own file stays as it is.</p>

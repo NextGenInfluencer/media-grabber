@@ -13,7 +13,7 @@ const CaptionToolbar = (() => {
         effects: 'M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z', timing: 'M12 4a8 8 0 1 0 .1 0M12 8v4l3 2', join: 'M4 7h6l4 5-4 5H4M20 7h-3M20 17h-3M20 12h-6',
         translate: 'M4 6h9M8 4v2c0 5-2 8-5 9M5 10c2 3 4 4 7 5M12 20l4-10 4 10M13.5 17h5', style: 'M5 19L11 5h2l6 14M8 14h8', copy: 'M8 8h12v12H8zM4 16V4h12', back: 'M15 5l-7 7 7 7',
         follow: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 8a4 4 0 1 0 .1 0', points: 'M3 16l5-8 5 5 8-8M8 8a1 1 0 1 0 .1 0M13 13a1 1 0 1 0 .1 0', cover: 'M4 5h16v14H4zM4 15l5-4 4 3 3-2 4 3M15.5 8.5a1 1 0 1 0 .1 0', freeze: 'M8 5v14M16 5v14', reverse: 'M11 6l-8 6 8 6zM21 6l-8 6 8 6z',
-        bars: 'M5 20v-6M10 20V8M14 20V5M19 20v-9', better: 'M4 20L15 9M13 7l4 4M18 3v4M16 5h4M20 13v3M18.5 14.5h3M8 3v3M6.5 4.5h3', motion: 'M3 17c4 0 4-10 9-10M12 7l-3-2M12 7l-2 3M16 12a4 4 0 1 0 .1 0',
+        bars: 'M5 20v-6M10 20V8M14 20V5M19 20v-9', better: 'M4 20L15 9M13 7l4 4M18 3v4M16 5h4M20 13v3M18.5 14.5h3M8 3v3M6.5 4.5h3', framing: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 9v6M9 12h6', motion: 'M3 17c4 0 4-10 9-10M12 7l-3-2M12 7l-2 3M16 12a4 4 0 1 0 .1 0',
     };
 
     /** `kind` is what is selected: '' for nothing, a caption 'line', a 'clip', the main 'sound', the added 'music' or a 'layer'. */
@@ -35,7 +35,7 @@ const CaptionToolbar = (() => {
             behind: [T('Choose a picture'), 'overlay', pane('video')],
             addclip: [T('Add a clip'), 'overlay', pane('stock')],
             split: [T('Split'), 'split', null, press('splitHere')], remove: [T('Delete'), 'trash', null, press('deleteHere')], keep: [T('Only the sound'), 'keep', null, press('keepSound')],
-            clipvolume: [T('Volume'), 'volume', pane('video')], mainvolume: [T('Volume'), 'volume', () => host.showPane('audio', 'main', 'video')], speed: [T('Speed'), 'speed', pane('video')],
+            clipvolume: [T('Volume'), 'volume', pane('video')], mainvolume: [T('Volume'), 'volume', () => host.showPane('audio', 'main', 'video')], speed: [T('Speed'), 'speed', pane('video')], framing: [T('Zoom and position'), 'framing', pane('video')],
             volume: [T('Volume'), 'volume', pane('audio', 'main')], effects: [T('Effects'), 'effects', pane('audio', 'main')], trim: [T('Trim and fade'), 'timing', pane('audio', 'main')], bars: [T('Sound bars'), 'bars', pane('audio', 'main')],
             songvolume: [T('Volume'), 'volume', pane('audio', 'music')], songeffects: [T('Effects'), 'effects', pane('audio', 'music')], songtime: [T('Start and fades'), 'timing', pane('audio', 'music')], newsong: [T('Replace'), 'replace', pane('audio', 'add')],
             join: [T('Join next'), 'join', null, press('merge')], translate: [T('Translate'), 'translate', null, press('translateSelected')], timing: [T('Timing'), 'timing', pane('style')],
@@ -45,7 +45,7 @@ const CaptionToolbar = (() => {
         const SETS = {
             '': () => ['captions', 'style', 'music', 'text', 'overlay', 'stickers', 'draw', 'filters', 'colour', 'shape', 'cover'],
             line: () => ['captions', 'split', 'join', 'translate', 'timing', 'remove', 'allstyle'],
-            clip: () => host.plainBehind?.() ? ['behind', 'mainvolume', 'filters', 'colour'] : ['split', ...({ main: ['mainvolume'], own: ['clipvolume'] }[host.clipSound()] || []), 'speed', ...(host.clipIsVideo() ? ['better', 'freeze', 'reverse'] : []), 'copyclip', 'filters', 'colour', 'movement', ...(host.severalClips() ? ['between'] : []), 'replace', ...(host.canKeepSound() ? ['keep'] : []), 'remove'],
+            clip: () => host.plainBehind?.() ? ['behind', 'mainvolume', 'filters', 'colour'] : ['split', ...({ main: ['mainvolume'], own: ['clipvolume'] }[host.clipSound()] || []), 'speed', 'framing', ...(host.clipIsVideo() ? ['better', 'freeze', 'reverse'] : []), 'copyclip', 'filters', 'colour', 'movement', ...(host.severalClips() ? ['between'] : []), 'replace', ...(host.canKeepSound() ? ['keep'] : []), 'remove'],
             sound: () => ['volume', 'points', 'effects', 'trim', 'bars'],
             music: () => ['songvolume', 'songeffects', 'songtime', 'newsong', 'remove'],
             layer: () => {

@@ -54,6 +54,8 @@ jobs:
         run: node tests/test_caption_layers.js
       - name: Main video player tests (JS)
         run: node tests/test_caption_player.js
+      - name: Zoom and position of a clip tests (JS)
+        run: node tests/test_caption_framing.js
       - name: Crop that follows a face tests (JS)
         run: node tests/test_caption_crop.js
       - name: Layer editor tests (JS)

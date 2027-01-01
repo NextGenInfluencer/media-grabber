@@ -64,7 +64,7 @@ class PreviewExportParityTests(unittest.TestCase):
     def test_editor_loads_the_layer_sums_before_the_editor_and_at_the_same_version(self):
         html = (ROOT / 'templates' / 'captions.html').read_text(encoding='utf-8')
         scripts = re.findall(r'<script src="/static/(captions\w*\.js)\?v=([\d.]+)" defer>', html)
-        self.assertEqual([name for name, _ in scripts], ['captions_layers.js', 'captions_colour.js', 'captions_sound.js', 'captions_person.js', 'captions_crop.js', 'captions_player.js', 'captions_better.js', 'captions_layer_key.js', 'captions_titles.js', 'captions_drawing.js', 'captions_follow.js', 'captions_layer_editor.js', 'captions_colour_panel.js', 'captions_layout.js', 'captions_toolbar.js', 'captions_undo.js', 'captions.js'],
+        self.assertEqual([name for name, _ in scripts], ['captions_layers.js', 'captions_colour.js', 'captions_sound.js', 'captions_person.js', 'captions_crop.js', 'captions_framing.js', 'captions_player.js', 'captions_better.js', 'captions_layer_key.js', 'captions_titles.js', 'captions_drawing.js', 'captions_follow.js', 'captions_layer_editor.js', 'captions_colour_panel.js', 'captions_layout.js', 'captions_toolbar.js', 'captions_undo.js', 'captions.js'],
                          'The editor uses the layer sums, the layer editor and the toolbar as it starts')
         self.assertEqual(len({version for _, version in scripts}), 1, 'One version for all of them, so a window never mixes an old and a new one')
 
