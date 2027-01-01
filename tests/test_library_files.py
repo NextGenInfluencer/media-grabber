@@ -367,7 +367,7 @@ class MoveTests(LibraryFilesTestCase):
 
         with patch('os.rename', side_effect=OSError(errno.EXDEV, 'another drive')), patch('shutil.copy2', killed), \
                 patch.object(library_files, '_delete'), self.assertRaises(KeyboardInterrupt):
-            library_files._carry(str(source), str(self.outside / 'a.jpg'), str(self.root))
+            library_files._carry(str(source), str(self.outside / 'a.jpg'), library_files._Copies(str(self.root)))
         self.assertTrue(copy.exists())
         library_files.clear_half_copies(str(self.root))
         self.assertFalse(copy.exists() or (self.root / library_files.COPIES_FILE).exists())
@@ -375,6 +375,58 @@ class MoveTests(LibraryFilesTestCase):
         copy.write_bytes(b'x')   # not one of the app's own
         library_files.clear_half_copies(str(self.root))
         self.assertTrue(copy.exists())
+
+    def test_notes_about_copies(self):
+        files = [self.picture('My picks', f'{n}.jpg') for n in range(3)]
+        notes, real = self.root / library_files.COPIES_FILE, os.rename
+        away = json.dumps([files[0], str(self.outside / 'not there' / 'b.jpg.moving')])   # a drive that is not connected
+        notes.write_text(away + '\n{"old": 1}\n["cut o', encoding='utf-8')
+        self.addCleanup(notes.unlink, True)
+
+        def other_drive(old, new):
+            if os.path.dirname(old) != os.path.dirname(new):
+                raise OSError(errno.EXDEV, 'another drive')
+            real(old, new)
+
+        with patch('os.rename', other_drive), patch.object(library_files, 'atomic_write_text', wraps=library_files.atomic_write_text) as written:
+            moved, stayed = library_files.move([(file, str(self.outside)) for file in files], str(self.root))
+        self.assertEqual((len(moved), stayed, written.call_count), (3, {}, 1))
+        self.assertEqual(notes.read_text(encoding='utf-8').splitlines(), [away])
+        library_files.clear_half_copies(str(self.root))
+        self.assertEqual(notes.read_text(encoding='utf-8').splitlines(), [away])
+
+    def test_a_first_frame_that_stays_keeps_its_link(self):
+        video = self.picture('TikTok', 'anna', 'clip.mp4')
+        link = Path(self.picture('TikTok', 'anna', 'Details', 'clip.url'))
+        frame = Path(self.picture('TikTok', 'anna', 'Details', 'clip_first_frame.png'))
+        library_files.recycle([str(frame)])
+        self.assertEqual((link.exists(), frame.exists()), (True, False), 'the video still needs its link')
+        frame.write_bytes(b'x')
+        self.assertEqual(library_files.recycle([video], keep=lambda path: path == str(frame)), {})
+        self.assertEqual((link.exists(), frame.exists()), (True, True))
+        library_files.recycle([str(frame)])
+        self.assertEqual((link.exists(), frame.exists()), (False, False), 'nothing needs the link any more')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows sees no difference between capital and small letters')
+    def test_names_that_differ_only_in_capital_letters(self):
+        song, video = self.picture('YouTube', 'song.mp3'), self.picture('YouTube', 'Song.mp4')
+        link = Path(self.picture('YouTube', 'Details', 'Song.url'))
+        library_files.recycle([video])
+        self.assertTrue(link.exists())
+        library_files.recycle([song])
+        self.assertFalse(link.exists())
+
+    def test_caption_projects_do_not_fill_the_library(self):
+        project = self.root / saved_work.PROJECTS / 'limit-test'
+        self.addCleanup(shutil.rmtree, project, True)
+        for name in ('original.mp4', 'preview.mp4', 'captioned_1.mp4'):
+            self.picture(saved_work.PROJECTS, 'limit-test', name)
+        for n in range(3):
+            self.picture('YouTube', f'{n}.mp4')
+        for limit, full in ((3, None), (2, '2')):
+            app_local.invalidate_gallery_cache()
+            with self.subTest(limit=limit), patch.object(app_local, 'GALLERY_MAX_FILES', limit):
+                self.assertEqual(self.client.get('/api/gallery').headers.get('X-Library-Full'), full)
 
     def test_first_frames_do_not_fill_the_library(self):
         for n in range(3):

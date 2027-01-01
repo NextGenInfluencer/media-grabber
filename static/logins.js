@@ -51,8 +51,8 @@
     connected = Object.fromEntries(Object.entries(state.sites).map(([site, row]) => [site, row.connected]));
     if (state.waiting) looking ??= setInterval(look, LOOK_EVERY);   // also after the page was loaded again
     const chosen = $('browser').value === 'connected', any = Object.values(connected).some(Boolean);
-    $('loginMissing').classList.toggle('hidden', state.available || !chosen);
-    $('loginShort').classList.toggle('hidden', any || chosen || Boolean(state.waiting));
+    $('loginMissing').classList.toggle('hidden', state.available);   // the buttons can't be pressed then
+    $('loginShort').classList.toggle('hidden', any || chosen || !state.available || Boolean(state.waiting));
     $('loginHelp').classList.toggle('hidden', any || !(chosen || state.waiting));   // read once is enough
     $('loginSites').replaceChildren(...Object.entries(state.sites).map(([site, row]) => siteRow(site, row, state, chosen)));
   }

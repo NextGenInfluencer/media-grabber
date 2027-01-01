@@ -7,6 +7,7 @@ import contextlib
 import ctypes
 import errno
 import filecmp
+import json
 import os
 import re
 import shutil
@@ -18,11 +19,11 @@ import time
 from media_safety import MEDIA_EXTENSIONS
 import own_subtitles
 import saved_work
-from storage_utils import atomic_write_json, read_json_with_backup
+from storage_utils import atomic_write_json, atomic_write_text, read_json_with_backup
 
 LIST_FILE = 'library_removed.json'
 MOVES_FILE = 'library_moved.json'
-COPIES_FILE = 'library_moving.json'
+COPIES_FILE = 'library_moving.jsonl'
 HELPER = re.compile(r'\.url|_first_frame\.png|_(?:song|caption|transcript|prompt)\.txt|_subtitles\.srt|' + own_subtitles.SUFFIX + r'\.[\w-]+\.vtt')
 LINK = '.url'
 FIRST_FRAME = '_first_frame.png'
@@ -94,15 +95,25 @@ def _in_use(path):
 
 
 def recycle(paths, keep=lambda path: False):
-    """Move files to the Recycle Bin, each with its link and first frame, except those to ``keep``.
+    """Move files to the Recycle Bin, each with its link and first frame, except first frames to ``keep`` and their links.
 
     Returns what stayed, as ``{path: why}``; one file never stops the others.
     """
     stayed = _to_bin(paths)
     gone = [path for path in paths if path not in stayed and not os.path.exists(path)]
-    folders = _Folders()
-    extras = dict.fromkeys(helper for path in gone if not folders.shares_name(path) for helper, suffix in folders.helpers(path)
-                           if suffix in (LINK, FIRST_FRAME) and not keep(helper))
+    folders, extras = _Folders(), {}
+    for path in gone:
+        home, name = os.path.split(path)
+        if name.endswith(FIRST_FRAME):  # Its link is the one of the video, and stays while the video is there.
+            home = os.path.dirname(home) if os.path.basename(home) == saved_work.DETAILS else home
+            path = os.path.join(home, name.removesuffix(FIRST_FRAME) + '.mp4')
+            if folders.media(path):
+                continue
+        elif folders.shares_name(path):
+            continue
+        found = {suffix: helper for helper, suffix in folders.helpers(path) if suffix in (LINK, FIRST_FRAME)}
+        if FIRST_FRAME not in found or not keep(found[FIRST_FRAME]):
+            extras.update(dict.fromkeys(found.values()))
     if extras:
         _to_bin(list(extras))
     for folder in {os.path.dirname(path) for path in gone}:
@@ -231,32 +242,43 @@ class _Folders:
         self._names = {}
 
     def names(self, folder):
+        """``{name as Windows compares it: name}``"""
         if folder not in self._names:
             try:
-                self._names[folder] = set(os.listdir(folder))
+                self._names[folder] = {os.path.normcase(name): name for name in os.listdir(folder)}
             except OSError:
-                self._names[folder] = set()
+                self._names[folder] = {}
         return self._names[folder]
 
     def note(self, old, new):
         """A file went from ``old`` to ``new``. Either can be None."""
-        for path, change in ((old, set.discard), (new, set.add)):
-            if path:
-                change(self.names(os.path.dirname(path)), os.path.basename(path))
+        if old:
+            self.names(os.path.dirname(old)).pop(os.path.normcase(os.path.basename(old)), None)
+        if new:
+            self.names(os.path.dirname(new))[os.path.normcase(os.path.basename(new))] = os.path.basename(new)
+
+    def _starting(self, folder, stem):
+        start = os.path.normcase(stem)
+        return sorted(name for key, name in self.names(folder).items() if key.startswith(start))
 
     def helpers(self, path):
         """``[(file, suffix)]`` of what the app saved about a download: its link, first frame, song, texts and subtitles."""
         folder, name = os.path.split(path)
         stem = os.path.splitext(name)[0]
         return [(os.path.join(place, other), other[len(stem):]) for place in (os.path.join(folder, saved_work.DETAILS), folder)
-                for other in sorted(self.names(place)) if other.startswith(stem) and HELPER.fullmatch(other[len(stem):])]
+                for other in self._starting(place, stem) if HELPER.fullmatch(other[len(stem):])]
+
+    def media(self, path):
+        """The media files here that have the name of ``path``, with any extension."""
+        folder, name = os.path.split(path)
+        stem = os.path.splitext(name)[0]
+        return [other for other in self._starting(folder, stem) if len(os.path.splitext(other)[0]) == len(stem)
+                and os.path.splitext(other)[1].lower() in MEDIA_EXTENSIONS]
 
     def shares_name(self, path):
         """Whether another media file here has the same name, such as ``Song.mp4`` beside ``Song.mp3``."""
-        folder, name = os.path.split(path)
-        stem = os.path.splitext(name)[0]
-        return any(other.startswith(stem) and other != name and os.path.splitext(other)[0] == stem
-                   and os.path.splitext(other)[1].lower() in MEDIA_EXTENSIONS for other in self.names(folder))
+        mine = os.path.normcase(os.path.basename(path))
+        return any(os.path.normcase(other) != mine for other in self.media(path))
 
     def free_name(self, folder, stem, extension, helpers):
         """``clip``, ``clip (2)``...: a name no file in ``folder`` has, and nothing saved there about another file would fit."""
@@ -293,35 +315,56 @@ def _delete(path):
             raise
 
 
-def _note_copy(save_dir, source, copy):
-    """Remember a copy that is being made, or with ``source`` None that it is done."""
-    if not save_dir:
-        return
+class _Copies:
+    """Notes the copies of one move to another drive, a line for each, so that half a copy can go if the app is closed meanwhile."""
+
+    def __init__(self, save_dir):
+        self._save_dir, self._made = save_dir, set()
+
+    def note(self, source, copy):
+        with _lock, open(os.path.join(self._save_dir, COPIES_FILE), 'a', encoding='utf-8') as file:
+            file.write('\n' + json.dumps([source, copy]))  # A line of its own, also after one that was cut off.
+        self._made.add(copy)
+
+    def done(self):
+        if self._made:
+            _forget_copies(self._save_dir, lambda copy: copy in self._made and not os.path.exists(copy))
+
+
+def _noted_copies(save_dir):
+    """``[[source, copy]]``. A line that was not written to its end is left out."""
+    rows = []
+    with contextlib.suppress(OSError), open(os.path.join(save_dir, COPIES_FILE), encoding='utf-8', errors='replace') as file:
+        for line in file:
+            with contextlib.suppress(ValueError):
+                row = json.loads(line)
+                if isinstance(row, list) and len(row) == 2 and all(isinstance(path, str) for path in row):
+                    rows.append(row)
+    return rows
+
+
+def _forget_copies(save_dir, gone):
     with _lock:
         place = os.path.join(save_dir, COPIES_FILE)
-        rows = read_json_with_backup(place, {}, validate=lambda data: isinstance(data, dict))
-        rows.pop(copy, None)
-        if source:
-            rows[copy] = source
-        if rows:
-            atomic_write_json(place, rows)
-        else:
-            with contextlib.suppress(OSError):
+        left = [row for row in _noted_copies(save_dir) if not gone(row[1])]
+        with contextlib.suppress(OSError):  # A note too many does no harm.
+            if left:
+                atomic_write_text(place, ''.join(json.dumps(row) + '\n' for row in left))
+            else:
                 os.remove(place)
 
 
 def clear_half_copies(save_dir):
     """Remove what a move to another drive left there when the app was closed in the middle. The original is still whole."""
-    rows = read_json_with_backup(os.path.join(save_dir, COPIES_FILE), {}, validate=lambda data: isinstance(data, dict))
-    for copy, source in rows.items():
-        if copy.endswith(COPYING) and isinstance(source, str) and os.path.isfile(source):
+    for source, copy in _noted_copies(save_dir):
+        if copy.endswith(COPYING) and os.path.isfile(source):
             with contextlib.suppress(OSError):
                 _delete(copy)
-        if not os.path.exists(copy) and os.path.isdir(os.path.dirname(copy)):  # A drive that is not there now may come back.
-            _note_copy(save_dir, None, copy)
+    # A drive that is not there now may come back.
+    _forget_copies(save_dir, lambda copy: not os.path.exists(copy) and os.path.isdir(os.path.dirname(copy)))
 
 
-def _carry(source, target, save_dir=None):
+def _carry(source, target, copies=None):
     """Move one file to a name that is free. Never replaces a file, and never leaves half a copy."""
     try:
         if sys.platform != 'win32' and os.path.lexists(target):  # Windows refuses this by itself.
@@ -332,7 +375,8 @@ def _carry(source, target, save_dir=None):
         if exc.errno != errno.EXDEV and getattr(exc, 'winerror', None) != 17:
             raise
     copy = target + COPYING  # Another drive. Under this name half a copy never looks like the file.
-    _note_copy(save_dir, source, copy)
+    if copies:
+        copies.note(source, copy)
     try:
         shutil.copy2(source, copy)
         os.rename(copy, target)
@@ -340,9 +384,6 @@ def _carry(source, target, save_dir=None):
         with contextlib.suppress(OSError):
             _delete(copy)
         raise
-    finally:
-        if not os.path.exists(copy):
-            _note_copy(save_dir, None, copy)
     try:
         _delete(source)
     except BaseException:
@@ -358,6 +399,15 @@ def move(files, save_dir=None):
     Returns ``({old path: new path}, {path: why it stayed})``. One file never stops the others.
     In ``save_dir`` it notes copies to another drive while they are made.
     """
+    copies = _Copies(save_dir) if save_dir else None
+    try:
+        return _move(files, copies)
+    finally:
+        if copies:
+            copies.done()
+
+
+def _move(files, copies):
     moved, stayed, folders = {}, {}, _Folders()
     busy = {path for path, _ in files if os.path.isfile(path) and _in_use(path)}
     if busy:
@@ -379,7 +429,7 @@ def move(files, save_dir=None):
                 if shared and extension.lower() not in VIDEO_EXTENSIONS:  # The first frame shows the video that stays here.
                     helpers = [one for one in helpers if one[1] != FIRST_FRAME]
                 target = os.path.join(folder, folders.free_name(folder, stem, extension, helpers) + extension)
-                _carry(path, target, save_dir)
+                _carry(path, target, copies)
                 folders.note(path, target)
                 moved[path] = target
             except OSError as exc:
@@ -399,7 +449,7 @@ def move(files, save_dir=None):
                         shutil.copy2(helper, new)  # The other file still needs its own.
                         folders.note(None, new)
                     else:
-                        _carry(helper, new, save_dir)
+                        _carry(helper, new, copies)
                         folders.note(helper, new)
                         moved[helper] = new
                 except OSError as exc:  # The file itself is where it should be.

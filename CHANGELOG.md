@@ -9,7 +9,7 @@
 - **Move files to a creator or to any folder.** Their likes, history, link, first frame and subtitles go with them, and the slides of a carousel stay together. The app tells you before you move something to a folder that the Library doesn't show.
 - **A Creators tab** with one card for each person, with everything you downloaded from them, whatever day it was. Search by name, username or note, and sort by newest, name or number of posts. The pictures and notes of your saved creators show there too.
 - Someone who changed their display name is one card, not two. Their folders stay as they are.
-- **Deleting a video takes its link and first frame along,** also to the Recycle Bin, unless another file of the same name still needs them.
+- **Deleting a video takes its link and first frame along,** also to the Recycle Bin, unless another file of the same name still needs them. A first frame you liked stays, with its link.
 - The Library opens faster with many files and saved creators. It shows up to 100,000 files instead of 20,000, no longer counts the first frames of videos, and says so if there are more.
 
 ### Logins for private posts

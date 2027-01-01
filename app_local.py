@@ -2339,8 +2339,10 @@ GALLERY_SKIP_FOLDERS = saved_work.INTERNAL_FOLDERS
 def iter_gallery_files(folder_path, budget, max_depth=GALLERY_MAX_DEPTH):
     """Yield (directory, filename) for media under ``folder_path`` with depth and file-count caps.
 
-    ``budget`` is a one-element list holding the remaining number of files for the whole scan.
+    ``budget`` is a one-element list holding the remaining number of files for the whole scan. It goes below zero
+    once a file was left out. First frames and caption projects are free: the Library shows few or none of their files.
     """
+    free = os.path.basename(folder_path) == saved_work.PROJECTS
     for root, dirs, files in os.walk(folder_path):
         relative = os.path.relpath(root, folder_path)
         depth = 0 if relative == '.' else relative.count(os.sep) + 1
@@ -2349,10 +2351,12 @@ def iter_gallery_files(folder_path, budget, max_depth=GALLERY_MAX_DEPTH):
         else:
             dirs[:] = [name for name in dirs if not name.startswith('.')]
         for file in files:
-            if budget[0] <= 0:
-                return
             if os.path.splitext(file)[1].lower() in GALLERY_EXTENSIONS:
-                budget[0] -= not saved_work.is_first_frame(file)
+                if not free and not saved_work.is_first_frame(file):
+                    if budget[0] <= 0:
+                        budget[0] = -1
+                        return
+                    budget[0] -= 1
                 yield root, file
 
 
@@ -2469,7 +2473,7 @@ def list_gallery():
                 "removed": is_removed(file_path, stat)
             })
 
-    if budget[0] <= 0:
+    if budget[0] < 0:
         print(f"Gallery scan stopped at {GALLERY_MAX_FILES} files")
     # Downloads live in <site>/<creator>/, so the folder says who it is, whatever the site called them that day.
     people = creators.people_of({(item['place'], item['home']) for item in media if item['home']}, history)
@@ -2479,8 +2483,8 @@ def list_gallery():
     media = saved_work.without_copies(media)
     media.sort(key=lambda x: x['timestamp'], reverse=True)
     _gallery_cache["time"] = time.time()
-    _gallery_cache["data"], _gallery_cache["full"] = media, budget[0] <= 0
-    return answer(media, budget[0] <= 0)
+    _gallery_cache["data"], _gallery_cache["full"] = media, budget[0] < 0
+    return answer(media, budget[0] < 0)
 
 @app.route('/api/media/<path:filename>')
 def serve_media(filename):
