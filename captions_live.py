@@ -2,7 +2,7 @@
 
 ``ready`` notes in each asset what the editor has to know: its length, whether it has sound, and its ``view``, the file that a
 browser window plays for it. That is the file itself when a window can play it, and else a small copy. ``peaks`` works out the
-waveform of the whole project from its parts, and ``heard`` writes its sound for speech recognition.
+waveform of the whole project from its parts, ``beats`` the beats of its song, and ``heard`` writes its sound for speech recognition.
 """
 from contextlib import contextmanager
 import hashlib
@@ -16,6 +16,7 @@ import uuid
 import imageio_ffmpeg
 import numpy as np
 
+import beats as beat_finder
 import captions_layer_media as layer_media
 import composition_render
 import creator_composition as model
@@ -28,6 +29,7 @@ MUSIC_UNDER = 0.4  # about how loud music is in the waveform while it makes room
 MOST_SPARES = 60
 STRIP_CELLS = 60  # frames in the picture of a clip on the timeline; captions_toolbar.js counts on it
 STRIP_LOCK = threading.Lock()
+BEATS_LOCK = threading.Lock()
 MOST_EFFECTS = 24  # copies of sounds with different effects that a project keeps
 SOUND_WITH_EFFECTS = re.compile(r'soundfx_[0-9a-f]{16}\.m4a')
 
@@ -206,6 +208,44 @@ def peaks(studio, folder):
         _lay(total, _loudness(folder, assets['music']), offset, settings['music_duration'] or length - offset, settings['music_start'], 1, level, settings['music_loop'])
     parts = np.array_split(np.minimum(np.abs(total), 1), min(4000, len(total)))
     return [round(float(part.max()), 4) for part in parts]
+
+
+def beats_name(asset):
+    """The file that keeps the beats of a sound, beside it."""
+    return f"beats_{Path(asset['file']).stem}.json"
+
+
+def _place(found, start, duration, source, speed, again=0):
+    """The beats of a stretch of a sound, at their times in the project. ``again`` is the length of a sound that starts over."""
+    placed, round_ = [], 0.0
+    while True:
+        times = [start + (beat + round_ - source) / speed for beat in found]
+        placed += [time for time in times if start <= time < start + duration]
+        round_ += again
+        if not again or start + (round_ - source) / speed >= start + duration:
+            return placed
+
+
+def beats(studio, folder):
+    """The times of the beats in the project, in order: of the added music when it is heard, as that is what a talking video is cut to, and else of the main sound."""
+    settings, assets = {**model.DEFAULTS, **studio['settings']}, studio['assets']
+    segments, length, cut = model.timeline(settings, assets)
+    music = 'music' in assets and settings['music_volume'] > 0
+    if not music and (assets['audio'].get('has_audio') is False or settings['volume'] <= 0):
+        return []
+    asset = assets['music' if music else 'audio']
+    with BEATS_LOCK:
+        found = beat_finder.of_file(model.local_asset(folder, asset), folder / beats_name(asset))
+    if not found:
+        return []
+    if music:
+        offset = settings['music_offset']
+        whole = len(_loudness(folder, asset)) / RATE if settings['music_loop'] else 0
+        placed = _place(found, offset, min(settings['music_duration'] or length, length - offset), settings['music_start'], 1, whole)
+    else:
+        placed = [time for piece in model.main_sound(settings, segments, cut)
+                  for time in _place(found, piece['start'], piece['duration'], piece['source_start'], piece['speed'])]
+    return sorted({round(time, 3) for time in placed if 0 <= time < length})
 
 
 @contextmanager

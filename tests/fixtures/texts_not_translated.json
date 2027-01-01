@@ -60,6 +60,8 @@
   "yt-dlp"
  ],
  "python": [
+  ".working_{}.json",
+  "beats_{}.json",
   "No window",
   "WebView2 did not start ({})",
   "WebView2 ended",

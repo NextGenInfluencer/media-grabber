@@ -447,3 +447,22 @@ assert.equal(normState.videoVolume,1.0);
 assert.ok(Math.abs(normState.musicVolume-0.4)<1e-6,'Norm divisor keeps boosted mix bounded in [0,1]');
 
 console.log('Live MP3 preview checks passed.');
+
+// Cutting on the beat.
+{
+    const {beatCuts}=require('../static/captions.js'), steady=Array.from({length:59},(_,i)=>.2+i*.5);  // 120 beats a minute, 30 seconds
+    const ends=cuts=>{let at=0;return cuts.map(([,duration])=>Number((at+=duration).toFixed(2)));};
+    assert.deepEqual(ends(beatCuts({beats:steady,total:30,count:3})),[10.2,20.2,30],'the beat nearest to equal lengths');
+    assert.deepEqual(ends(beatCuts({beats:steady,total:30,count:3,every:4})),[2.2,4.2,6.2],'the app stretches the last clip or leaves the rest open, as chosen');
+    assert.deepEqual(ends(beatCuts({beats:steady.map(beat=>beat+5),total:30,count:3,every:4})),[5.2,7.2,9.2],'a long beginning without a beat is a clip of its own');
+    assert.equal(beatCuts({beats:steady,total:30,count:9,every:8}),null,'the clips do not fit');
+    const again=beatCuts({beats:steady,total:30,count:3,every:4,loop:true});
+    assert.deepEqual(again.map(([index])=>index),[0,1,2,0,1,2,0,1,2,0,1,2,0,1,2],'clips that repeat are written out');
+    assert.deepEqual([ends(again)[13],ends(again)[14]],[28.2,30]);
+    // More changes than a video may have clips: the next round starts so that its changes are on the beat again.
+    const most=beatCuts({beats:steady,total:30,count:2,every:1,loop:true,most:10}),round=ends(most)[9];
+    assert.equal(most.length,10);
+    for(const end of ends(most).slice(0,9)) assert.ok(Math.abs((round+end-.2)%.5)<.011||Math.abs((round+end-.2)%.5-.5)<.011,`${round+end}`);
+    assert.ok(beatCuts({beats:steady,total:30,count:60,every:0}).every(([,duration])=>duration>=.1));
+}
+console.log('Beat cut checks passed.');

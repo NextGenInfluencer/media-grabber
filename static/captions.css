@@ -78,6 +78,7 @@ body.studio{margin:0;height:100vh;display:flex;flex-direction:column;overflow:hi
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row.nowrap{flex-wrap:nowrap;align-items:flex-end}.row.end{justify-content:flex-end}
 .row.nowrap>button{flex:none}
 #editor #layerFaceSpot{flex:1 0 auto;width:auto;field-sizing:content}
+#seqBeats{margin-top:4px}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .seg{display:flex;flex-wrap:wrap;gap:4px}
 #editor .seg button{min-height:28px;padding:0 11px;box-shadow:none;color:var(--soft)}

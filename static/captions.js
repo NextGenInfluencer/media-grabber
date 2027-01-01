@@ -122,6 +122,38 @@ const CaptionTiming = (() => {
         }
         return beats;
     }
+    /**
+     * Lay clips out so that they change on a beat: every `every` beats, or with 0 on the beat nearest to where clips of equal length
+     * would change. Clips that repeat (`loop`) are written out until the video ends, up to `most`, as the first beat is seldom at 0 and
+     * a second round would miss the beat by that much. Returns the clips as [number, seconds], or null when the clips do not fit.
+     */
+    function beatCuts({beats, total, count, every=0, loop=false, most=100}) {
+        const SHORTEST=.35, round=value=>Math.round(value*100)/100, cuts=[];
+        if(every) {
+            const beat=beats.length>1?(beats[beats.length-1]-beats[0])/(beats.length-1):0;
+            // A long beginning without a beat is a stretch of its own.
+            for(let i=beats[0]>=every*beat/2?0:every;i<beats.length;i+=every) {
+                if(beats[i]>=SHORTEST&&beats[i]<=total-SHORTEST&&beats[i]-(cuts[cuts.length-1]||0)>=Math.min(SHORTEST,every*beat*.6)) cuts.push(round(beats[i]));
+            }
+            const clips=loop?Math.min(most,Math.max(count,cuts.length+1)):count;
+            if(cuts.length<clips-1) return null;
+            const result=Array.from({length:clips},(_,i)=>[i%count,round((cuts[i]??total)-(cuts[i-1]||0))]);
+            if(loop&&cuts.length>=clips) {
+                // All of it starts over: take off what the first clip has more than its beats, so that the next round is on the beat again.
+                const span=every*beat, left=result[clips-1][1]-((cuts[0]%span)+span)%span;
+                result[clips-1][1]=round(left<SHORTEST?left+span:left);
+            }
+            return result;
+        }
+        let last=0;
+        return Array.from({length:count},(_,i)=>{
+            if(i===count-1) return [i,Math.max(.1,round(total-last))];
+            const ideal=(i+1)*total/count, least=last+SHORTEST, latest=total-SHORTEST*(count-1-i);
+            const near=beats.filter(b=>b>=least&&b<=latest), before=last;
+            last=round(near.length?near.reduce((best,b)=>Math.abs(b-ideal)<Math.abs(best-ideal)?b:best):ideal);
+            return [i,round(last-before)];
+        });
+    }
     function splitSequence(sequence, total, time, loop=true) {
         const fixed=sequence.reduce((sum,c)=>sum+Math.max(0,Number(c.duration)||0),0);
         const autos=sequence.filter(c=>!(Number(c.duration)>0)).length;
@@ -495,7 +527,7 @@ const CaptionTiming = (() => {
         reach.at(-1).below -= most(used.size ? used : [font], 1) - 1.15 / 2 - middle;  // letters_drop in captions.py
         return reach;
     }
-    return {balanced, fontsOf, lineReach, validate, visualizerBars, detectBeats, splitSequence, trimClip, splitCaption, mergeCaptions,
+    return {balanced, fontsOf, lineReach, validate, visualizerBars, detectBeats, beatCuts, splitSequence, trimClip, splitCaption, mergeCaptions,
         chunkCues, transformCuesText, closeGapsAndFixOverlaps, computeLiveMusicState,
         normalizeWs, sameWords, sourceHash, setCueTranslation, translationState, lineNeed, wantsTranslation, ANIM_DEFAULTS, mergeAnimConstants, entranceScale};
 })();
@@ -939,7 +971,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         sayStatus();
         offerMissingFonts();
         layerEditor.projectChanged();drawing.projectChanged();syncSoundEffect();crop.load();crop.draw();
-        drawTimeline();drawList();fillSelection();drawDownloads();drawCaption();drawKaraokeSummary();drawComposition();
+        drawTimeline();drawList();fillSelection();drawDownloads();drawCaption();drawKaraokeSummary();drawComposition();loadBeats();
         document.body?.classList.toggle('has-lines',project.cues.length>0);
         $('reviewLyrics').hidden=!project.lyric_proposal;
         drawCheckButton();
@@ -1626,11 +1658,25 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
             $('words').append(row);
         });
     }
+    /** The beats of the project's song, from the app. They stay as they were until the ones for a change of the sound are there. */
+    let songBeats={project:'',source:'',times:[]}, beatsComing=null;
+    function loadBeats() {
+        const pid=project?.id, source=project?.studio&&project.state==='ready'?sourceKey():'';
+        if(!source||songBeats.project===pid&&songBeats.source===source) return beatsComing;
+        songBeats={project:pid,source,times:songBeats.project===pid?songBeats.times:[]};
+        const asked=songBeats;
+        return beatsComing=api(`/api/captions/${pid}/beats`).then(times=>{
+            if(songBeats===asked) {asked.times=times;drawTimeline();}
+        }).catch(()=>{if(songBeats===asked) songBeats={project:'',source:'',times:[]};});  // asked again with the next change
+    }
+    const steadyBeats=()=>songBeats.project===project?.id?songBeats.times:[];
+    /** Where a dragged time rests: on the beats, or on loud moments in a sound without a steady beat. */
+    const beatTimes=()=>steadyBeats().length?steadyBeats():CaptionTiming.detectBeats(project.peaks, project.duration);
     /** A dragged time comes to rest on a beat, the red line or a quarter second when it is near one, and first of all
         on one of `moments`. A drag that moves the red line itself passes where the line was when the drag began. */
     function snapTime(val, minBound, maxBound, playhead=video.currentTime, moments=[]) {
         if(!$('snapTimeline')?.checked) return Math.max(minBound, Math.min(maxBound, val));
-        const beats=CaptionTiming.detectBeats(project.peaks, project.duration);
+        const beats=beatTimes();
         const targets=[...moments, 0, project.duration, playhead, ...beats, Math.round(val*4)/4];
         for(const t of targets) {
             if(t>=minBound && t<=maxBound && Math.abs(val-t)<0.08) return t;
@@ -1686,6 +1732,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         block.onclick=()=>{onOpen?.();switchDock(pane);drawTimeline();};
         return block;
     }
+    const MOST_BLOCKS=600;  // as many cuts as the app makes of clips that repeat
     /** Clips as they will play, including changes that are not in the rendered video yet. */
     function plannedClips() {
         if(clipSequence.some(isLinked)) {
@@ -1698,11 +1745,11 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         const plan=[];let t=0;
         do {
             for(const [index,c] of clipSequence.entries()) {
-                if(t>=total-.05||plan.length>=60) break;
+                if(t>=total-.05||plan.length>=MOST_BLOCKS) break;
                 const duration=Math.min(Number(c.duration)>0?Number(c.duration):auto,total-t);
                 plan.push({index,start:t,duration,name:c.name||T('Clip {number}',{number:index+1})});t+=duration;
             }
-        } while($('comp_loop')?.checked&&!autos&&clipSequence.length&&t<total-.05&&plan.length<60);
+        } while($('comp_loop')?.checked&&!autos&&clipSequence.length&&t<total-.05&&plan.length<MOST_BLOCKS);
         // When clips neither repeat nor leave the rest open, the last one goes on to the end.
         if(plan.length&&t<total-.05&&!$('comp_loop').checked&&!leavesOpen())plan[plan.length-1].duration+=total-t;
         if(cut&&plan.length)plan[plan.length-1].duration-=cut;
@@ -1962,6 +2009,19 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         const ctx=canvas.getContext('2d');ctx.fillStyle='#8f97b8';
         const peaks=project.peaks||[], max=Math.max(.01,...peaks);
         peaks.forEach((p,i)=>{const h=Math.max(1,p/max*(height-8));ctx.fillRect(i/peaks.length*width,(height-h)/2,Math.max(1,width/peaks.length),h);});
+        drawBeats(ctx,width,height);
+    }
+    /** A thin mark on every beat, and a longer one on every fourth. Marks that would stand too close together are left out. */
+    function drawBeats(ctx,width,height) {
+        const beats=steadyBeats();
+        if(beats.length<2||!$('snapTimeline').checked) return;
+        const apart=(beats[beats.length-1]-beats[0])/(beats.length-1)/project.duration*width;
+        beats.forEach((beat,i)=>{
+            const strong=i%4===0;
+            if((strong?apart*4:apart)<7) return;
+            ctx.fillStyle=strong?'rgba(255,255,255,.75)':'rgba(255,255,255,.45)';
+            ctx.fillRect(Math.round(beat/project.duration*width),0,1,strong?height:8);
+        });
     }
     function drawCaptionLanes(width) {
         const lang=project.style?.translation_language||'en';
@@ -2850,7 +2910,7 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
         // Where your own video or a song in pieces plays, its clips say what is heard; a start and an end for the whole would mean nothing.
         for(const id of ['comp_start','comp_end']) $(id).parentElement.hidden=pieces||Boolean(studio?.as_linked);
         $('comp_offset').parentElement.hidden=pieces;
-        for(const id of ['seqEvenSplit','seqSyncBeats']) $(id).hidden=linked;
+        $('seqBeats').hidden=linked;$('seqBeatsWhy').hidden=!linked;
         $('comp_loop').parentElement.hidden=linked;
         // A clip has its own speed and beginning, so these only count while there is none.
         for(const id of ['comp_background_speed','comp_background_start','comp_background_duration']) $(id).parentElement.hidden=clipSequence.length>0;
@@ -3143,39 +3203,31 @@ if(typeof module!=="undefined" && module.exports) module.exports=CaptionTiming;
 
     }
     if($('splitClip')) $('splitClip').onclick=()=>splitClipAtPlayhead();
-    if($('seqSyncBeats')) $('seqSyncBeats').onclick=()=>{
+    if($('snapTimeline')) $('snapTimeline').addEventListener('change',()=>drawTimeline());
+    if($('seqSyncBeats')) $('seqSyncBeats').onclick=act(async()=>{
         if(!project?.duration || clipSequence.length < 2) {
             say(T('Add at least 2 clips to sequence to cut to the beat.'), true);
             return;
         }
-        const beats = CaptionTiming.detectBeats(project.peaks, project.duration);
-        if(!beats || !beats.length) {
-            say(T('No distinct beat peaks detected in this audio. Using even split instead.'), true);
+        if(clipSequence.some(isLinked)) return;
+        const pid=project.id;
+        await loadBeats();
+        if(project?.id!==pid||clipSequence.some(isLinked)) return;
+        const every=Number($('seqBeatEvery').value), beats=every?steadyBeats():beatTimes();
+        if(!beats.length) {
+            say(T('No steady beat was found in this sound, so your clips stay as they are.'), true);
             return;
         }
-        if(clipSequence.some(isLinked)) return;
-        rememberVideo();
-        const K = clipSequence.length;
-        const D = project.duration;
-        let lastCut = 0;
-        for (let j = 1; j < K; j++) {
-            const ideal = (j * D) / K;
-            const minTime = lastCut + 0.35;
-            const maxTime = D - 0.35 * (K - j);
-            const candidates = beats.filter(b => b >= minTime && b <= maxTime);
-            let chosen = ideal;
-            if (candidates.length > 0) {
-                chosen = candidates.reduce((prev, curr) => Math.abs(curr - ideal) < Math.abs(prev - ideal) ? curr : prev);
-            }
-            chosen = Math.round(chosen * 100) / 100;
-            const dur = Math.round((chosen - lastCut) * 100) / 100;
-            clipSequence[j - 1].duration = dur;
-            lastCut = chosen;
+        const cuts=CaptionTiming.beatCuts({beats,total:project.duration,count:clipSequence.length,every,loop:$('comp_loop').checked});
+        if(!cuts) {
+            say(T('Your clips do not all fit before the end at this pace. Choose fewer beats.'), true);
+            return;
         }
-        clipSequence[K - 1].duration = Math.max(0.1, Math.round((D - lastCut) * 100) / 100);
+        rememberVideo();
+        clipSequence=cuts.map(([index,duration])=>({...clipSequence[index],duration}));
         clipsChanged();
         say(T('Clips now change on the beat.'));
-    };
+    });
 
 
 

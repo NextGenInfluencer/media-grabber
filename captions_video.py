@@ -496,6 +496,13 @@ def register_video_routes(bp, studio):
                 found[key] = loudness_known[known]
         return jsonify(found)
 
+    @bp.get('/api/captions/<pid>/beats')
+    def beats(pid):
+        """The times of the beats of the project's song. They are empty when it has no steady beat, as when somebody only talks."""
+        with lock:
+            d = read(pid)
+        return jsonify(captions_live.beats(d['studio'], folder(pid)) if d.get('studio') else [])
+
     @bp.get('/api/captions/<pid>/strip/<asset>')
     def clip_strip(pid, asset):
         """Small frames of a clip, for its block on the timeline."""
