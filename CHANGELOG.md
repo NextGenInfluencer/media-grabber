@@ -1,6 +1,6 @@
 # Changelog
 
-## [v1.4.1] - Unreleased
+## [v1.4.1] - 2027-01-01
 
 ### Library
 - **Select many files.** Press **Select**, or hold Ctrl and click. A click picks a file, Shift and click picks everything in between, and **Select all** picks everything that fits the tab, the search and the filters, also what is further down. Posts that share a card can be picked together. The bar shows how many files you picked and how large they are.
