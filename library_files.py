@@ -29,6 +29,7 @@ LINK = '.url'
 FIRST_FRAME = '_first_frame.png'
 VIDEO_EXTENSIONS = ('.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v')
 COPYING = '.moving'
+NOTE_SECONDS = 30 * 86400  # How long a note about a copy is kept while its drive is there.
 LET_GO_SECONDS = 0.6  # The page has just closed its videos; the server needs a moment to close the files too.
 
 IN_USE = 'The file is open in the app or in another program.'
@@ -97,25 +98,29 @@ def _in_use(path):
 def recycle(paths, keep=lambda path: False):
     """Move files to the Recycle Bin, each with its link and first frame, except first frames to ``keep`` and their links.
 
-    Returns what stayed, as ``{path: why}``; one file never stops the others.
+    Returns what stayed, as ``{path: why}``, also a link or first frame; one file never stops the others.
     """
     stayed = _to_bin(paths)
     gone = [path for path in paths if path not in stayed and not os.path.exists(path)]
     folders, extras = _Folders(), {}
     for path in gone:
         home, name = os.path.split(path)
-        if name.endswith(FIRST_FRAME):  # Its link is the one of the video, and stays while the video is there.
+        alone = name.endswith(FIRST_FRAME)
+        if alone:  # Its link is the one of the video, and stays while the video is there.
             home = os.path.dirname(home) if os.path.basename(home) == saved_work.DETAILS else home
             path = os.path.join(home, name.removesuffix(FIRST_FRAME) + '.mp4')
             if folders.media(path):
                 continue
         elif folders.shares_name(path):
             continue
-        found = {suffix: helper for helper, suffix in folders.helpers(path) if suffix in (LINK, FIRST_FRAME)}
-        if FIRST_FRAME not in found or not keep(found[FIRST_FRAME]):
-            extras.update(dict.fromkeys(found.values()))
+        # Both can be in Details and, from earlier versions, beside the video as well.
+        frames = [helper for helper, suffix in folders.helpers(path) if suffix == FIRST_FRAME]
+        kept = frames if alone else [frame for frame in frames if keep(frame)]
+        extras.update(dict.fromkeys(frame for frame in frames if frame not in kept))
+        if not kept:
+            extras.update(dict.fromkeys(helper for helper, suffix in folders.helpers(path) if suffix == LINK))
     if extras:
-        _to_bin(list(extras))
+        stayed.update(_to_bin(list(extras)))
     for folder in {os.path.dirname(path) for path in gone}:
         _clear_post(folder)
     return stayed
@@ -319,34 +324,41 @@ class _Copies:
     """Notes the copies of one move to another drive, a line for each, so that half a copy can go if the app is closed meanwhile."""
 
     def __init__(self, save_dir):
-        self._save_dir, self._made = save_dir, set()
+        self._save_dir, self._made, self._ways = save_dir, set(), set()
 
     def note(self, source, copy):
         with _lock, open(os.path.join(self._save_dir, COPIES_FILE), 'a', encoding='utf-8') as file:
-            file.write('\n' + json.dumps([source, copy]))  # A line of its own, also after one that was cut off.
+            file.write('\n' + json.dumps([source, copy, time.time()]))  # A line of its own, also after one that was cut off.
+            # After a power cut the first note between two folders is enough to find the other half copies. Each on the disk would be slow.
+            way = os.path.dirname(source), os.path.dirname(copy)
+            if way not in self._ways:
+                self._ways.add(way)
+                file.flush()
+                os.fsync(file.fileno())
         self._made.add(copy)
 
     def done(self):
         if self._made:
-            _forget_copies(self._save_dir, lambda copy: copy in self._made and not os.path.exists(copy))
+            _forget_copies(self._save_dir, lambda source, copy, when: copy in self._made and not os.path.exists(copy))
 
 
 def _noted_copies(save_dir):
-    """``[[source, copy]]``. A line that was not written to its end is left out."""
+    """``[[source, copy, when]]``. A line that was not written to its end is left out; before 1.5.0 they had no time."""
     rows = []
     with contextlib.suppress(OSError), open(os.path.join(save_dir, COPIES_FILE), encoding='utf-8', errors='replace') as file:
         for line in file:
             with contextlib.suppress(ValueError):
                 row = json.loads(line)
-                if isinstance(row, list) and len(row) == 2 and all(isinstance(path, str) for path in row):
-                    rows.append(row)
+                if isinstance(row, list) and len(row) in (2, 3) and all(isinstance(path, str) for path in row[:2]):
+                    when = row[2] if len(row) == 3 and isinstance(row[2], (int, float)) else time.time()
+                    rows.append([*row[:2], when])
     return rows
 
 
 def _forget_copies(save_dir, gone):
     with _lock:
         place = os.path.join(save_dir, COPIES_FILE)
-        left = [row for row in _noted_copies(save_dir) if not gone(row[1])]
+        left = [row for row in _noted_copies(save_dir) if not gone(*row)]
         with contextlib.suppress(OSError):  # A note too many does no harm.
             if left:
                 atomic_write_text(place, ''.join(json.dumps(row) + '\n' for row in left))
@@ -355,13 +367,62 @@ def _forget_copies(save_dir, gone):
 
 
 def clear_half_copies(save_dir):
-    """Remove what a move to another drive left there when the app was closed in the middle. The original is still whole."""
-    for source, copy in _noted_copies(save_dir):
+    """Remove what a move to another drive left there when the app was closed in the middle. The original is still whole.
+
+    Returns the ways those moves took, ``{(from folder, to folder)}``, for ``clear_lost_copies``.
+    """
+    noted = _noted_copies(save_dir)
+    for source, copy, _ in noted:
         if copy.endswith(COPYING) and os.path.isfile(source):
             with contextlib.suppress(OSError):
                 _delete(copy)
-    # A drive that is not there now may come back.
-    _forget_copies(save_dir, lambda copy: not os.path.exists(copy) and os.path.isdir(os.path.dirname(copy)))
+
+    def settled(source, copy, when):
+        if not os.path.exists(copy) and os.path.isdir(os.path.dirname(copy)):
+            return True
+        # Without its original a copy is never removed, so the note is of no use. A drive that is not there now may come back.
+        return _drive_there(source) and not os.path.exists(source) or _drive_there(copy) and time.time() - when > NOTE_SECONDS
+    _forget_copies(save_dir, settled)
+    return {(os.path.dirname(source), os.path.dirname(copy)) for source, copy, _ in noted}
+
+
+def clear_lost_copies(save_dir, ways=()):
+    """Move half copies to the Recycle Bin whose note was lost in a power cut. They are looked for where files were moved to before."""
+    with _lock:
+        ways = {*ways, *((os.path.dirname(old), os.path.dirname(new)) for old, new in _moves(save_dir).items() if isinstance(new, str))}
+    sources, lost = {}, []
+    for old, new in ways:
+        if os.path.splitdrive(os.path.normcase(old))[0] != os.path.splitdrive(os.path.normcase(new))[0]:  # Only there a copy is made.
+            sources.setdefault(new, set()).add(old)
+    for folder, places in sources.items():
+        try:
+            names = [name for name in os.listdir(folder) if name.endswith(COPYING)]
+        except OSError:
+            continue
+        for name in names:
+            stem, extension = os.path.splitext(name.removesuffix(COPYING))
+            wanted = {stem + extension, re.sub(r' \(\d+\)$', '', stem) + extension}  # ``free_name`` can have added a number.
+            if any(_begins_like(os.path.join(folder, name), os.path.join(place, one)) for place in places for one in wanted):
+                lost.append(os.path.join(folder, name))
+    noted = {_key(copy) for _, copy, _ in _noted_copies(save_dir)}  # Read last: a copy that is being made now has its note already.
+    lost = [path for path in lost if _key(path) not in noted]
+    return _to_bin(lost) if lost else {}
+
+
+def _drive_there(path):
+    return os.path.exists(os.path.splitdrive(path)[0] + os.sep)
+
+
+def _begins_like(half, whole):
+    """Whether ``half`` can be the beginning of a copy of ``whole``. After a power cut its end can be empty."""
+    try:
+        if not os.path.isfile(whole) or os.path.getsize(half) > os.path.getsize(whole):
+            return False
+        with open(half, 'rb') as one, open(whole, 'rb') as other:
+            start = one.read(1 << 20).rstrip(b'\0')
+            return other.read(len(start)) == start
+    except OSError:
+        return False
 
 
 def _carry(source, target, copies=None):
