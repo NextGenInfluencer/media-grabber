@@ -1,5 +1,9 @@
 # Changelog
 
+## [v1.5.1] - 2027-01-01
+
+- In the Library, under **Creators**, the small round pictures beside the names are whole again. They were cut off at the top and bottom.
+
 ## [v1.5.0] - 2027-01-01
 
 ### Captions Studio: clips on the beat

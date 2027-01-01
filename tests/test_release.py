@@ -28,6 +28,17 @@ class ReleaseTests(unittest.TestCase):
                 text = sheet.read_text(encoding='utf-8')
                 self.assertEqual(text.count('{'), text.count('}'))
 
+    def test_the_picture_beside_a_creators_name_is_not_cut_off(self):
+        """The name hides what does not fit. The picture is taller than the text, so its line needs room above and below."""
+        sheet = (ROOT / 'static' / 'library.css').read_text(encoding='utf-8')
+        size, above, below = map(int, re.search(
+            r'\.lib-name \.lib-face \{[^}]*height: (\d+)px; margin: -(\d+)px \d+px -(\d+)px 0;', sheet).groups())
+        room = int(re.search(r'\.lib-name:has\(> \.lib-face\) \{[^}]*padding-block: (\d+)px;', sheet).group(1))
+        font, line = map(float, re.search(r'\.lib-name \{[^}]*font-size: (\d+)px;[^}]*line-height: ([\d.]+);', sheet).groups())
+        self.assertGreater(size, font * line)
+        self.assertGreaterEqual(2 * room, size - font * line)
+        self.assertGreaterEqual(room, max(above, below) / 2)
+
     def test_installer_deletes_only_retired_program_files(self):
         section = (ROOT / 'installer.iss').read_text(encoding='utf-8-sig').split('[InstallDelete]')[1].split('[Files]')[0]
         shipped = {name.lower() for name in release_files(ROOT)}

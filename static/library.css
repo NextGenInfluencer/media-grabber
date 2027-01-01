@@ -123,6 +123,8 @@
 
 /* A creator's card and note */
 .lib-name .lib-face { display: inline-block; width: 22px; height: 22px; margin: -4px 7px -6px 0; vertical-align: baseline; }
+/* The name cuts off what is too long, so the line needs room for a picture that is taller than its text. */
+.lib-name:has(> .lib-face) { margin-block: 6px -3px; padding-block: 3px; }
 p.lib-note { white-space: pre-line; }
 
 /* Questions: delete or only remove, and where to move files */
