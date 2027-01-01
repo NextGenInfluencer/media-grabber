@@ -399,13 +399,14 @@ def clear_lost_copies(save_dir, ways=()):
             names = [name for name in os.listdir(folder) if name.endswith(COPYING)]
         except OSError:
             continue
+        # Read after the folder: a copy that is being made now has its note already, and must not be opened here, or it could not get its name.
+        noted = {_key(copy) for _, copy, _ in _noted_copies(save_dir)} if names else set()
+        names = [name for name in names if _key(os.path.join(folder, name)) not in noted]
         for name in names:
             stem, extension = os.path.splitext(name.removesuffix(COPYING))
             wanted = {stem + extension, re.sub(r' \(\d+\)$', '', stem) + extension}  # ``free_name`` can have added a number.
             if any(_begins_like(os.path.join(folder, name), os.path.join(place, one)) for place in places for one in wanted):
                 lost.append(os.path.join(folder, name))
-    noted = {_key(copy) for _, copy, _ in _noted_copies(save_dir)}  # Read last: a copy that is being made now has its note already.
-    lost = [path for path in lost if _key(path) not in noted]
     return _to_bin(lost) if lost else {}
 
 
@@ -416,7 +417,7 @@ def _drive_there(path):
 def _begins_like(half, whole):
     """Whether ``half`` can be the beginning of a copy of ``whole``. After a power cut its end can be empty."""
     try:
-        if not os.path.isfile(whole) or os.path.getsize(half) > os.path.getsize(whole):
+        if not os.path.isfile(whole) or not 0 < os.path.getsize(half) <= os.path.getsize(whole):  # An empty file says nothing and takes no room.
             return False
         with open(half, 'rb') as one, open(whole, 'rb') as other:
             start = one.read(1 << 20).rstrip(b'\0')

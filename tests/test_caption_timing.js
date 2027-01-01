@@ -448,6 +448,7 @@ assert.ok(Math.abs(normState.musicVolume-0.4)<1e-6,'Norm divisor keeps boosted m
 
 console.log('Live MP3 preview checks passed.');
 
+globalThis.CaptionFraming??=require('../static/captions_framing.js');
 // Cutting on the beat.
 {
     const {beatCuts}=require('../static/captions.js'), steady=Array.from({length:59},(_,i)=>.2+i*.5);  // 120 beats a minute, 30 seconds
@@ -463,6 +464,39 @@ console.log('Live MP3 preview checks passed.');
     const most=beatCuts({beats:steady,total:30,count:2,every:1,loop:true,most:10}),round=ends(most)[9];
     assert.equal(most.length,10);
     for(const end of ends(most).slice(0,9)) assert.ok(Math.abs((round+end-.2)%.5)<.011||Math.abs((round+end-.2)%.5-.5)<.011,`${round+end}`);
+    for(const [total,count] of [[8,12],[8,20],[30,60],[3,12]]) {
+        const lengths=beatCuts({beats:steady.filter(beat=>beat<total),total,count}).map(([,duration])=>duration);
+        assert.ok(lengths.every(duration=>duration>=.1)&&Math.abs(lengths.reduce((sum,one)=>sum+one,0)-total)<.02,`${count} clips in ${total} seconds: ${lengths}`);
+    }
+
+    // One choice after another: clips that were written out do not count as clips of their own.
+    const {onTheBeat}=require('../static/captions.js'),three=['a','b','c'].map(asset=>({asset,duration:0})),order=clips=>clips.map(clip=>clip.asset).join(''),pace=(clips,every,more={})=>onTheBeat(clips,{beats:steady,total:30,every,loop:true,...more});
+    const every1=pace(three,1);
+    assert.equal(every1.length,60-1);
+    for(const every of [2,4,8]) assert.deepEqual(pace(every1,every),pace(three,every),`every beat, then every ${every}`);
+    assert.deepEqual(pace(pace(every1,8),1),every1,'and back again, in the same order');
+    assert.deepEqual(pace(every1,0,{from:3}),pace(three,0),'equal lengths again for the three clips');
+    assert.equal(pace(every1,0).length,every1.length,'clips that somebody put there are kept');
+    const same=[{asset:'a',duration:0},{asset:'a',duration:0}];
+    assert.deepEqual(pace(pace(same,1),4),pace(same,4),'two copies of one clip');
+    // One copy was changed: it stays, and only copies at the end go. When it would go itself, nothing is done.
+    const changed=at=>every1.map((clip,i)=>i===at?{...clip,frame:{size:2,x:50,y:50}}:clip);
+    assert.deepEqual([pace(changed(4),4).length,pace(changed(4),4)[4].frame.size,order(pace(changed(4),4))],[15,2,'abcabcabcabcabc']);
+    assert.equal(pace(changed(40),4),null);
+    assert.equal(onTheBeat(every1,{beats:steady,total:30,every:4}),null,'clips that do not repeat are all kept, so they do not fit');
+
     assert.ok(beatCuts({beats:steady,total:30,count:60,every:0}).every(([,duration])=>duration>=.1));
 }
 console.log('Beat cut checks passed.');
+
+// Freeze: the clip, its picture that stands still, and the rest of the clip.
+{
+    const {freezeSequence}=require('../static/captions.js'),held={name:'still',duration:2,make:{kind:'freeze'}},glide={size:1,x:50,y:50,to:{size:2,x:0,y:100},ease:'even'};
+    const plain=[{asset:'x',duration:3},{asset:'a',duration:4,speed:2,source_start:1},{asset:'y',duration:3}],made=freezeSequence(plain,1,1,4,held);
+    assert.equal(made.at,2);
+    assert.deepEqual(made.clips,[plain[0],{...plain[1],duration:1},held,{...plain[1],duration:3,source_start:3},plain[2]]);
+    const framed=freezeSequence([{asset:'a',duration:4,frame:glide}],0,1,4,held);
+    assert.deepEqual(framed.clips.map(clip=>clip.frame.span||clip.frame.size),[[0,.25],1.25,[.25,1]],'the clip stops in the middle of its glide and goes on from there');
+    assert.deepEqual([freezeSequence(plain,1,.05,4,held).at,freezeSequence(plain,1,3.95,4,held).at,freezeSequence(plain,1,.05,4,held).clips.length],[1,2,4],'no sliver at an end');
+}
+console.log('Freeze checks passed.');

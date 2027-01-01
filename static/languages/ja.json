@@ -1951,6 +1951,7 @@
     "{before} seconds become {after} seconds.": "{before}秒が{after}秒になります。",
     "Apply makes the clip once. A short clip takes a few seconds.": "「適用」でクリップを一度作ります。短いクリップなら数秒です。",
     "Your clip follows the speed curve now.": "クリップが速さのカーブに沿うようになりました。",
+    "Your clip follows the speed curve now. It has another length, so the clips after it moved. Cut on the beat again puts them back on the beat.": "クリップが速さのカーブに沿うようになりました。長さが変わったので、後ろのクリップがずれています。もう一度ビートに合わせて切ると、ビートに戻ります。",
     "This clip carries the sound of your video. A speed curve would bend your words and the captions, so it only works on clips over a song.": "このクリップには動画の音声が入っています。速さのカーブを使うと言葉と字幕がゆがむので、曲の上に置いたクリップでだけ使えます。",
     "With this curve the clip would be longer than 10 minutes. Make it faster, or split the clip first.": "このカーブではクリップが10分を超えます。もっと速くするか、先にクリップを分けてください。",
     "Changing the speed of your clip…": "クリップの速さを変えています…",

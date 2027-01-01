@@ -293,3 +293,43 @@ def spare(old_assets, assets, spares):
     for asset in old_assets.values():
         kept[asset['file']] = {**kept.pop(asset['file'], {}), **asset}  # your own video is there twice, as the sound and as a clip
     return dict([(name, entry) for name, entry in kept.items() if name not in used][-MOST_SPARES:])
+
+
+MADE = ('curve', 'reverse')  # clips that the app wrote out of another one (clip_copies.py) and can write again
+
+
+def note_unused(old_assets, assets, folder):
+    """Date the made clips that a change just put aside, because undo can ask for them for a while yet."""
+    used = {asset['file'] for asset in assets.values()}
+    for asset in old_assets.values():
+        if (asset.get('made_of') or {}).get('kind') in MADE and asset['file'] not in used:
+            try:
+                os.utime(folder / asset['file'])
+            except OSError:
+                pass  # gone, or held by a player
+
+
+def forget_made(project, folder, older_than):
+    """Delete the made clips that were put aside before ``older_than`` and that nothing else in the project names. Files of a person are never touched."""
+    spares = project.get('spare_assets') or {}
+    for name, asset in list(spares.items()):
+        if (asset.get('made_of') or {}).get('kind') not in MADE or not re.fullmatch(r'asset_[0-9a-f]{32}\.mp4', name):
+            continue
+        if name in json.dumps({**project, 'spare_assets': {key: one for key, one in spares.items() if key != name}}):
+            continue
+        path = folder / name
+        try:
+            if path.stat().st_mtime >= older_than:
+                continue
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            continue  # a player may still hold it
+        del spares[name]
+        for beside in {asset.get('view'), f'loud_{path.stem}.npy', beats_name(asset)} - {None, name}:
+            if beside.startswith(('clipview_', 'loud_', 'beats_')):
+                try:
+                    (folder / beside).unlink(missing_ok=True)
+                except OSError:
+                    pass

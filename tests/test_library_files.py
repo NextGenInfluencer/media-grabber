@@ -421,7 +421,7 @@ class MoveTests(LibraryFilesTestCase):
         source = self.picture('My picks', 'a.jpg', content=b'abcdef')
         folder, made = str(self.outside), {}
         for name, content in {'a.jpg.moving': b'abc', 'a (2).jpg.moving': b'ab\0\0', 'own.jpg.moving': b'abc', 'a (3).jpg.moving': b'abx',
-                              'a (4).jpg.moving': b'abcdefg', 'a (5).jpg.moving': b'a', 'a (6).jpg': b'abc'}.items():
+                              'a (4).jpg.moving': b'abcdefg', 'a (5).jpg.moving': b'a', 'a (6).jpg': b'abc', 'a (7).jpg.moving': b''}.items():
             made[name] = self.outside / name
             made[name].write_bytes(content)
         notes = self.root / library_files.COPIES_FILE
@@ -431,10 +431,12 @@ class MoveTests(LibraryFilesTestCase):
             self.assertEqual(list(self.bin.iterdir()), [])
             notes.write_text(json.dumps([source, str(made['a (5).jpg.moving']), 1]), encoding='utf-8')  # its own note looks after it
             library_files.remember_moves(str(self.root), {str(Path(source).parent / 'moved before.jpg'): str(self.outside / 'moved before.jpg')})
-            with patch.object(library_files, '_bin_of', return_value=(None, None)):
+            real, opened = library_files._begins_like, []
+            with patch.object(library_files, '_bin_of', return_value=(None, None)), patch.object(library_files, '_begins_like', side_effect=lambda half, whole: opened.append(os.path.basename(half)) or real(half, whole)):
                 library_files.clear_lost_copies(str(self.root))
+        self.assertNotIn('a (5).jpg.moving', opened, 'a copy that is being made now is not even opened, or it could not get its name')
         self.assertEqual(sorted(path.name for path in self.bin.iterdir()), ['a (2).jpg.moving', 'a.jpg.moving'])
-        self.assertEqual(sorted(path.name for path in self.outside.iterdir()), ['a (3).jpg.moving', 'a (4).jpg.moving', 'a (5).jpg.moving', 'a (6).jpg', 'own.jpg.moving'])
+        self.assertEqual(sorted(path.name for path in self.outside.iterdir()), ['a (3).jpg.moving', 'a (4).jpg.moving', 'a (5).jpg.moving', 'a (6).jpg', 'a (7).jpg.moving', 'own.jpg.moving'])
         self.assertTrue(os.path.isfile(source))
         self.assertEqual(library_files.clear_lost_copies(str(self.root), {(folder, folder)}), {}, 'on one drive nothing is copied')
 

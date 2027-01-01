@@ -421,6 +421,7 @@ body:not(.has-lines) .lyricsOffer{display:none}
 #timeline{position:relative;display:flex;flex-direction:column;gap:4px;min-width:100%}
 #timelineRuler{display:block;height:22px;width:100%;cursor:pointer}
 .lane{position:relative;height:30px;border-radius:var(--r);background:#1d1e21;overflow:hidden}
+.beatMarks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #trBlocks,#romBlocks,#audioTrackLane{height:26px}
 #waveform{display:block;width:100%;height:30px}
 .block,.trBlock,.romBlock,.trackBlock,.audioBlock{position:absolute;top:0;bottom:0;border-radius:var(--r);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:600;cursor:pointer;touch-action:none;user-select:none;box-shadow:inset 0 0 0 1px var(--panel)}

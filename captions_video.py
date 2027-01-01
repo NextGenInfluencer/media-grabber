@@ -171,6 +171,7 @@ def register_video_routes(bp, studio):
                 if keep or not d.get('composition_backup'):
                     d['composition_backup'] = composition_snapshot(read(pid))
                 spares = captions_live.spare(d['studio']['assets'], assets, d.get('spare_assets'))
+                captions_live.note_unused(d['studio']['assets'], assets, f)
                 if new_sound:
                     d.pop('karaoke_backup',None)
                     if not back:
@@ -184,6 +185,7 @@ def register_video_routes(bp, studio):
                          live=True,arrangement='arr_'+uuid.uuid4().hex[:12])
                 prune_renders(d, f)
                 clip_fixes.forget_unused(d, f, time.time() - 86400)
+                captions_live.forget_made(d, f, time.time() - 86400)
             except BaseException:
                 for path in [*added, *(f/name for name in made)]: path.unlink(missing_ok=True)
                 raise
@@ -192,6 +194,10 @@ def register_video_routes(bp, studio):
     def curve_of(f, origin, begin, length, sent):
         """What a clip with a speed curve is made of. One that has a curve already is made anew from its first pictures, so nothing is stored twice."""
         points, made = speed_curve.checked(sent.get('points')), origin.get('made_of') or {}
+        whole = origin.get('length') or export_size.inspect(f / origin['file']).get('seconds') or begin + length
+        if begin > whole - 0.05:
+            raise ValueError('There is no picture at this moment of the clip.')
+        length = min(length, whole - begin)
         file, before = origin['file'], made if made.get('kind') == 'curve' else None
         if before:
             if not (f / before['file']).is_file():
@@ -333,8 +339,12 @@ def register_video_routes(bp, studio):
                         else:
                             fname = 'asset_'+uuid.uuid4().hex+'.mp4'
                             length = composition_model.finite(make.get('length'), 0.05, clip_copies.LONGEST_REVERSE)
+                            if make['kind'] == 'curve' and item.get('linked') is True:
+                                raise ValueError('This clip carries the sound of your video. A speed curve would bend your words and the captions, so it only works on clips over a song.')
                             made_of = curve_of(f, origin, begin, length, make) if make['kind'] == 'curve' else dict(kind='reverse', file=origin['file'], begin=begin, length=length)
                             made_first.append((fname, made_of))
+                            if make['kind'] == 'curve':
+                                dur = min(dur, round(speed_curve.takes(made_of['points'], made_of['length']), 3))  # no longer than its pictures last
                         added.append(f/fname)
                         # What it is made of is kept, so that a layer that follows something stays on it (follow_clips.py).
                         assets[c_key] = dict(file=fname, kind='image' if make['kind'] == 'freeze' else 'video', name=c_name, made_of=made_of)

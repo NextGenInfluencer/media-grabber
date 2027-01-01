@@ -47,6 +47,8 @@ jobs:
         run: python tools/extract_inline_js.py
       - name: ESLint no-undef on inline template scripts
         run: npx eslint build/inline-js
+      - name: ESLint no-undef on the static scripts
+        run: npx eslint static
 
       - name: Caption timing tests (JS)
         run: node tests/test_caption_timing.js

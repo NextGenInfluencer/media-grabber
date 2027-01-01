@@ -1951,6 +1951,7 @@
     "{before} seconds become {after} seconds.": "{before} 秒变成 {after} 秒。",
     "Apply makes the clip once. A short clip takes a few seconds.": "“应用”会生成一次片段。短片段只需几秒。",
     "Your clip follows the speed curve now.": "你的片段现在会按速度曲线播放。",
+    "Your clip follows the speed curve now. It has another length, so the clips after it moved. Cut on the beat again puts them back on the beat.": "你的片段现在会按速度曲线播放。它的长度变了，所以后面的片段移动了。再按一次“按节拍剪切”，它们就会回到节拍上。",
     "This clip carries the sound of your video. A speed curve would bend your words and the captions, so it only works on clips over a song.": "这个片段带有你视频的声音。速度曲线会让你说的话和字幕变形，所以只能用于歌曲上的片段。",
     "With this curve the clip would be longer than 10 minutes. Make it faster, or split the clip first.": "用这条曲线，片段会超过 10 分钟。请调快一些，或先拆分片段。",
     "Changing the speed of your clip…": "正在更改片段的速度…",

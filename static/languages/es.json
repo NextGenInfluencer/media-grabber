@@ -2005,6 +2005,7 @@
     "{before} seconds become {after} seconds.": "{before} segundos pasan a ser {after} segundos.",
     "Apply makes the clip once. A short clip takes a few seconds.": "«Aplicar» crea el clip una vez. Un clip corto tarda unos segundos.",
     "Your clip follows the speed curve now.": "Tu clip sigue ahora la curva de velocidad.",
+    "Your clip follows the speed curve now. It has another length, so the clips after it moved. Cut on the beat again puts them back on the beat.": "Tu clip sigue ahora la curva de velocidad. Su duración ha cambiado, así que los clips siguientes se han movido. Vuelve a cortar al ritmo para que caigan otra vez en el pulso.",
     "This clip carries the sound of your video. A speed curve would bend your words and the captions, so it only works on clips over a song.": "Este clip lleva el sonido de tu vídeo. Una curva de velocidad deformaría tus palabras y los subtítulos, así que solo funciona en clips sobre una canción.",
     "With this curve the clip would be longer than 10 minutes. Make it faster, or split the clip first.": "Con esta curva el clip duraría más de 10 minutos. Hazlo más rápido o divide el clip antes.",
     "Changing the speed of your clip…": "Cambiando la velocidad de tu clip…",

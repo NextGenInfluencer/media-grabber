@@ -1,9 +1,11 @@
 """Speed curves: the sums, which picture and which sound of a clip play when, and the clip in a real project."""
 import tests._isolation  # Must precede application imports.
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ import cv2
 import imageio_ffmpeg
 import numpy as np
 
+import captions_live
 import clip_copies
 import clip_fixes
 import speed_curve
@@ -189,10 +192,52 @@ class RouteTests(unittest.TestCase):
         self.assertGreater(ask().json['seconds'], 0)
         self.assertEqual(self.help.client.post(f'/api/captions/{self.help.pid}/curve', json=dict(asset='audio2', length=5, points=CURVES['slower'])).status_code, 400)
 
+    def test_a_stretch_ends_where_the_file_ends(self):
+        self.assertLess(self.help.change([self.make(CURVES['slower'], second=3, length=5)]).status_code, 300)
+        made = self.first()[1]['made_of']
+        self.assertAlmostEqual(made['begin'] + made['length'], 5, delta=0.1)
+        self.assertLess(self.first()[0]['duration'], self.first()[1]['length'])
+
+    def test_curves_that_were_put_aside_go_after_a_day(self):
+        self.help.change([self.make(CURVES['slower'])])
+        first, settings = self.first()[1]['file'], self.help.project['studio']['settings']
+        (self.help.folder / first).touch()
+        yesterday = time.time() - 2 * 86400
+        os.utime(self.help.folder / first, (yesterday, yesterday))
+        self.help.change([self.make(CURVES['faster'], self.first()[0]['asset'], 0, 3)])  # only now is it put aside, so undo can still have it
+        second = self.first()[1]['file']
+        self.assertTrue((self.help.folder / first).is_file())
+        self.assertIn(first, self.help.project['spare_assets'])
+        kept = sorted(path.name for path in self.help.folder.glob('*') if 'original' in path.name or path.name == second)
+        os.utime(self.help.folder / first, (yesterday, yesterday))
+        self.help.change(self.help.project['studio']['settings']['sequence'], volume=0.9)
+        # The project as it was before the change is kept for "Go back", and the file with it.
+        named = first in json.dumps(self.help.project.get('composition_backup'))
+        self.assertEqual((self.help.folder / first).is_file(), named)
+        self.assertEqual(first in self.help.project['spare_assets'], named)
+        self.assertFalse(named, 'the backup is of the project before its first change')
+        self.assertEqual(sorted(path.name for path in self.help.folder.glob('*') if 'original' in path.name or path.name == second), kept)
+        self.assertEqual(settings['sequence'][0]['speed'], 1)
+
+    def test_only_made_clips_that_nothing_names_are_tidied_away(self):
+        folder, old = self.help.folder, time.time() - 99999
+        names = {kind: f'asset_{number:032x}.mp4' for number, kind in enumerate(('curve', 'own', 'inside', 'backup', 'young', 'freeze'), 1)}
+        for kind, name in names.items():
+            (folder / name).write_bytes(b'x')
+            if kind != 'young':
+                os.utime(folder / name, (old, old))
+        made = lambda file='original.mp4', kind='curve': dict(made_of=dict(kind=kind, file=file, begin=0, length=1))
+        project = dict(spare_assets={names['curve']: dict(file=names['curve'], **made()), names['own']: dict(file=names['own']), names['inside']: dict(file=names['inside'], **made()),
+                                     names['backup']: dict(file=names['backup'], **made()), names['young']: dict(file=names['young'], **made()), names['freeze']: dict(file=names['freeze'], **made(kind='freeze'))},
+                       studio=dict(assets=dict(clip_a=dict(file='other.mp4', **made(names['inside'])))), composition_backup=dict(studio=dict(assets=dict(clip_b=dict(file=names['backup'])))))
+        captions_live.forget_made(project, folder, time.time() - 86400)
+        self.assertEqual([kind for kind, name in names.items() if not (folder / name).is_file()], ['curve'])
+        self.assertEqual([kind for kind, name in names.items() if name not in project['spare_assets']], ['curve'])
+
     def test_what_cannot_be_made_is_refused_and_leaves_nothing(self):
         before = sorted(path.name for path in self.help.folder.iterdir())
-        for wrong in (self.make(CURVES['slower'], 'nothing'), self.make(CURVES['slower'], length=5, duration=3) | {'make': dict(kind='curve', asset='background', second=0, length=5)},
-                      dict(name='x', duration=1000, make=dict(kind='curve', asset='background', second=0, length=500, points=[[0, 0.1], [1, 0.1]]))):
+        for wrong in (self.make(CURVES['slower'], 'nothing'), {**self.make(CURVES['slower']), 'linked': True}, self.make(CURVES['slower'], second=8), self.make(CURVES['slower'], length=5, duration=3) | {'make': dict(kind='curve', asset='background', second=0, length=5)},
+                      dict(name='x', duration=1000, make=dict(kind='curve', asset='background', second=0, length=500, points=[[0, 1], [0.5, 9], [1, 1]]))):
             self.assertEqual(self.help.change([wrong]).status_code, 400)
         with patch('clip_copies._curved_sound', side_effect=ValueError('The sound of this clip could not be read.')):
             answer = self.help.client.post(f'/api/captions/{self.help.pid}/composition', data={'revision': self.help.project['revision'], 'settings': json.dumps({**self.help.project['studio']['settings'], 'sequence': [self.make(CURVES['slower'])]})})

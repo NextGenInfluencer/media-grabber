@@ -1951,6 +1951,7 @@
     "{before} seconds become {after} seconds.": "{before}초가 {after}초가 돼요.",
     "Apply makes the clip once. A short clip takes a few seconds.": "‘적용’을 누르면 클립을 한 번 만들어요. 짧은 클립은 몇 초면 돼요.",
     "Your clip follows the speed curve now.": "이제 클립이 속도 곡선을 따라가요.",
+    "Your clip follows the speed curve now. It has another length, so the clips after it moved. Cut on the beat again puts them back on the beat.": "이제 클립이 속도 곡선을 따라가요. 길이가 바뀌어 뒤의 클립들이 밀렸어요. 박자에 맞춰 자르기를 다시 누르면 박자에 맞아요.",
     "This clip carries the sound of your video. A speed curve would bend your words and the captions, so it only works on clips over a song.": "이 클립에는 영상의 소리가 들어 있어요. 속도 곡선을 쓰면 말과 자막이 뒤틀리기 때문에 노래 위에 놓은 클립에서만 쓸 수 있어요.",
     "With this curve the clip would be longer than 10 minutes. Make it faster, or split the clip first.": "이 곡선을 쓰면 클립이 10분보다 길어져요. 더 빠르게 하거나 먼저 클립을 나누세요.",
     "Changing the speed of your clip…": "클립의 속도를 바꾸는 중…",

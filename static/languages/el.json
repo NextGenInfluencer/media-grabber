@@ -1956,6 +1956,7 @@
     "{before} seconds become {after} seconds.": "Τα {before} δευτερόλεπτα γίνονται {after} δευτερόλεπτα.",
     "Apply makes the clip once. A short clip takes a few seconds.": "Η «Εφαρμογή» φτιάχνει το κλιπ μία φορά. Ένα σύντομο κλιπ θέλει λίγα δευτερόλεπτα.",
     "Your clip follows the speed curve now.": "Το κλιπ σου ακολουθεί τώρα την καμπύλη ταχύτητας.",
+    "Your clip follows the speed curve now. It has another length, so the clips after it moved. Cut on the beat again puts them back on the beat.": "Το κλιπ σου ακολουθεί τώρα την καμπύλη ταχύτητας. Άλλαξε η διάρκειά του, γι’ αυτό μετακινήθηκαν τα επόμενα κλιπ. Πάτησε ξανά «Αλλαγή στον ρυθμό» για να ξαναπέσουν στον χτύπο.",
     "This clip carries the sound of your video. A speed curve would bend your words and the captions, so it only works on clips over a song.": "Αυτό το κλιπ έχει τον ήχο του βίντεό σου. Μια καμπύλη ταχύτητας θα χαλούσε τα λόγια και τους υπότιτλους, γι’ αυτό γίνεται μόνο σε κλιπ πάνω από τραγούδι.",
     "With this curve the clip would be longer than 10 minutes. Make it faster, or split the clip first.": "Με αυτή την καμπύλη το κλιπ θα ξεπερνούσε τα 10 λεπτά. Κάν’ το πιο γρήγορο ή κόψε το πρώτα.",
     "Changing the speed of your clip…": "Αλλάζει η ταχύτητα του κλιπ σου…",
